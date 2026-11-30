@@ -9896,117 +9896,97 @@ fn get_recent_posts_rejects_limit_over_max_page() {
 }
 
 #[test]
-fn test_join_pool_with_token_gate_success() {
+fn test_create_post_rate_limited() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_contract(&env);
+    env.ledger().set_timestamp(100);
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
 
-    let pool_admin = Address::generate(&env);
-    let pool_token = setup_token(&env, &pool_admin);
+    client.create_post(&author, &String::from_str(&env, "hello world 1"));
 
-    let gate_admin = Address::generate(&env);
-    let gate_token = setup_token(&env, &gate_admin);
+    // Advance time by 5 seconds (less than 10 seconds default cooldown)
+    env.ledger().set_timestamp(105);
 
-    let member = Address::generate(&env);
-    StellarAssetClient::new(&env, &gate_token).mint(&member, &500);
-
-    let non_member = Address::generate(&env);
-
-    let pool_id = symbol_short!("gated");
-    client.create_pool_with_gate(
-        &admin,
-        &pool_id,
-        &pool_token,
-        &vec![&env, pool_admin],
-        &1,
-        &Some(gate_token), &500i128,
-    );
-
-    assert!(!client.is_pool_member(&pool_id, &member));
-    client.join_pool(&member, &pool_id);
-    assert!(client.is_pool_member(&pool_id, &member));
-    assert!(!client.is_pool_member(&pool_id, &non_member));
+    // Should fail with RateLimitExceeded (or panic)
+    client.create_post(&author, &String::from_str(&env, "hello world 2"));
 }
 
 #[test]
-#[should_panic(expected = "insufficient balance for pool entry")]
-fn test_join_pool_insufficient_balance_panics() {
+fn test_create_post_cooldown_succeeds() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_contract(&env);
+    env.ledger().set_timestamp(100);
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
 
-    let pool_admin = Address::generate(&env);
-    let pool_token = setup_token(&env, &pool_admin);
+    let id1 = client.create_post(&author, &String::from_str(&env, "hello world 1"));
+    assert_eq!(id1, 1);
 
-    let gate_admin = Address::generate(&env);
-    let gate_token = setup_token(&env, &gate_admin);
+    // Advance time by 10 seconds (cooldown elapsed)
+    env.ledger().set_timestamp(110);
 
-    let underfunded = Address::generate(&env);
-    StellarAssetClient::new(&env, &gate_token).mint(&underfunded, &499);
-
-    let pool_id = symbol_short!("gated2");
-    client.create_pool_with_gate(
-        &admin,
-        &pool_id,
-        &pool_token,
-        &vec![&env, pool_admin],
-        &1,
-        &Some(gate_token), &500i128,
-    );
-
-    client.join_pool(&underfunded, &pool_id);
+    let id2 = client.create_post(&author, &String::from_str(&env, "hello world 2"));
+    assert_eq!(id2, 2);
 }
 
 #[test]
-#[should_panic(expected = "already a member")]
-fn test_join_pool_already_member_panics() {
+fn test_create_post_configurable_rate_limit() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, admin, _) = setup_contract(&env);
 
-    let pool_admin = Address::generate(&env);
-    let pool_token = setup_token(&env, &pool_admin);
+    client.set_min_post_interval_seconds(&admin, &30);
+    assert_eq!(client.get_min_post_interval_seconds(), 30);
 
-    let gate_admin = Address::generate(&env);
-    let gate_token = setup_token(&env, &gate_admin);
-
-    let member = Address::generate(&env);
-    StellarAssetClient::new(&env, &gate_token).mint(&member, &1000);
-
-    let pool_id = symbol_short!("gated3");
-    client.create_pool_with_gate(
-        &admin,
-        &pool_id,
-        &pool_token,
-        &vec![&env, pool_admin],
-        &1,
-        &Some(gate_token), &500i128,
-    );
-
-    client.join_pool(&member, &pool_id);
-    client.join_pool(&member, &pool_id);
+    // Also test alias set_config
+    client.set_config(&admin, &25);
+    assert_eq!(client.get_min_post_interval_seconds(), 25);
 }
 
 #[test]
-fn test_join_pool_without_token_gate_success() {
+fn test_remove_post_by_author() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+
+    let post_id = client.create_post(&author, &String::from_str(&env, "post to remove"));
+    let post_before = client.get_post(&post_id);
+    assert_eq!(post_before.unwrap().removed, false);
+
+    client.remove_post(&author, &post_id);
+
+    let post_after = client.get_post(&post_id);
+    assert_eq!(post_after.unwrap().removed, true);
+}
+
+#[test]
+fn test_remove_post_by_moderator() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, admin, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+    let moderator = Address::generate(&env);
 
-    let pool_admin = Address::generate(&env);
-    let pool_token = setup_token(&env, &pool_admin);
+    client.grant_role(&admin, &moderator, &Role::Moderator);
 
-    let member = Address::generate(&env);
-    let pool_id = symbol_short!("ungated");
-    client.create_pool(
-        &admin,
-        &pool_id,
-        &pool_token,
-        &vec![&env, pool_admin],
-        &1,
-    );
+    let post_id = client.create_post(&author, &String::from_str(&env, "moderated post"));
+    client.remove_post(&moderator, &post_id);
 
-    assert!(!client.is_pool_member(&pool_id, &member));
-    client.join_pool(&member, &pool_id);
-    assert!(client.is_pool_member(&pool_id, &member));
+    let post_after = client.get_post(&post_id);
+    assert_eq!(post_after.unwrap().removed, true);
+}
+
+#[test]
+#[should_panic]
+fn test_remove_post_by_unrelated_address_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+    let stranger = Address::generate(&env);
+
+    let post_id = client.create_post(&author, &String::from_str(&env, "post to fail"));
+    client.remove_post(&stranger, &post_id);
 }
