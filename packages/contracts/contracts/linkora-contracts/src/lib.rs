@@ -401,6 +401,32 @@ pub struct GovConfig {
     pub proposal_expiry_ledgers: u32,
 }
 
+/// Every governance-tunable value in one struct, returned by
+/// `gov_get_all_config` (Issue #2012) so clients can read the whole
+/// configuration in a single RPC call. Each field reads the same storage slot,
+/// with the same default, as the matching individual getter.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct GovSettings {
+    /// `false` until `gov_init_config` runs. While `false`, every field of
+    /// `gov` is zero and `gov_get_config` panics.
+    pub gov_configured: bool,
+    /// Proposal rules, as returned by `gov_get_config`. Holds the
+    /// `GovQuorum`, `GovTimeLock` and `GovVoteWindow` parameters.
+    pub gov: GovConfig,
+    /// Protocol fee in basis points (`get_fee_bps`; `GovParameter::FeeBps`).
+    pub fee_bps: u32,
+    /// Fee recipient (`get_treasury`; `GovParameter::Treasury`).
+    pub treasury: Option<Address>,
+    /// Tip cooldown in ledgers (`get_tip_cooldown_window`;
+    /// `GovParameter::TipCooldownWindow`).
+    pub tip_cooldown_window: u32,
+    /// Share of the author's creator-token balance slashed when moderation
+    /// removes their post, in basis points
+    /// (`GovParameter::ModerationSlashBps`; no individual getter).
+    pub moderation_slash_bps: u32,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReportStatus {
@@ -3176,7 +3202,16 @@ impl LinkoraContract {
         initial_admins: Vec<Address>,
         threshold: u32,
     ) {
-        Self::create_pool_with_gate(env, admin, pool_id, token, initial_admins, threshold, None, 0);
+        Self::create_pool_with_gate(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            None,
+            0,
+        );
     }
 
     pub fn create_pool_with_gate(
@@ -3253,7 +3288,11 @@ impl LinkoraContract {
             .expect("pool not found");
 
         let gate_token_key = StorageKey::PoolGateToken(pool_id.clone());
-        if let Some(gate_token) = env.storage().persistent().get::<_, Address>(&gate_token_key) {
+        if let Some(gate_token) = env
+            .storage()
+            .persistent()
+            .get::<_, Address>(&gate_token_key)
+        {
             let gate_min_key = StorageKey::PoolGateMinBalance(pool_id.clone());
             let min_balance: i128 = env.storage().persistent().get(&gate_min_key).unwrap_or(0);
             let token_client = token::Client::new(&env, &gate_token);
@@ -3264,7 +3303,10 @@ impl LinkoraContract {
         }
 
         let member_key = StorageKey::PoolMember(pool_id.clone(), caller.clone());
-        assert!(!env.storage().persistent().has(&member_key), "already a member");
+        assert!(
+            !env.storage().persistent().has(&member_key),
+            "already a member"
+        );
         env.storage().persistent().set(&member_key, &true);
         Self::bump(&env, &member_key);
 
@@ -3714,6 +3756,40 @@ impl LinkoraContract {
             .expect("governance not configured");
         Self::bump(&env, &key);
         config
+    }
+
+    /// Every governance-tunable value in one call (Issue #2012).
+    ///
+    /// Read-only and unauthenticated. Unlike `gov_get_config` it does not
+    /// panic before `gov_init_config`: `gov_configured` is `false` and `gov`
+    /// is all zeros instead. The individual getters are unchanged and return
+    /// the same values as the matching fields here.
+    pub fn gov_get_all_config(env: Env) -> GovSettings {
+        let key = StorageKey::GovConfig;
+        let stored: Option<GovConfig> = env.storage().persistent().get(&key);
+        let gov_configured = stored.is_some();
+        if gov_configured {
+            Self::bump(&env, &key);
+        }
+        GovSettings {
+            gov_configured,
+            gov: stored.unwrap_or(GovConfig {
+                quorum: 0,
+                time_lock_ledgers: 0,
+                vote_window_ledgers: 0,
+                quorum_decay_rate_bps: 0,
+                quorum_floor: 0,
+                proposal_expiry_ledgers: 0,
+            }),
+            fee_bps: Self::get_fee_bps(env.clone()),
+            treasury: Self::get_treasury(env.clone()),
+            tip_cooldown_window: Self::get_tip_cooldown_window(env.clone()),
+            moderation_slash_bps: env
+                .storage()
+                .instance()
+                .get(&MODERATION_SLASH_BPS)
+                .unwrap_or(0u32),
+        }
     }
 
     pub fn gov_propose(
