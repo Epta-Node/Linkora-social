@@ -104,6 +104,20 @@ storage is reserved for counters, configuration, roles, pause flags, and contrac
 Persistent keys are bumped to `LEDGER_THRESHOLD`/`LEDGER_BUMP` on writes and reads.
 Temporary tip-cooldown keys use the same lifecycle helpers in temporary storage.
 
+#### Batch rent bump utility
+
+`bump_storage_entries(keys)` accepts up to 50 typed `StorageKey` values and extends the
+TTL of each key that currently exists in persistent storage. The returned boolean vector
+matches the input order: `true` means the entry was found and bumped; `false` means it
+was absent or belongs to temporary storage and was skipped. Missing entries do not abort
+the batch. The call is permissionless and has no application-level charge; the caller pays
+only the intrinsic Soroban transaction costs. Empty batches are valid no-ops.
+
+The contract targets approximately 535,000 ledgers (about 31 days at five seconds per
+ledger). For long-lived records that must remain available, clients should call the batch
+utility at least once every **25 days**, leaving a safety margin before the target TTL can
+expire. Only include records the client expects to keep alive.
+
 ### Contract Error Codes
 
 `ContractError` codes are stable client-facing identifiers. A triggering example is the
