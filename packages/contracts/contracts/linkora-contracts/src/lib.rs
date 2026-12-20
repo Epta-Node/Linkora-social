@@ -28,12 +28,13 @@ use validation::{
 #[derive(Clone)]
 pub enum StorageKey {
     AuthorLastPost(Address),
-    Post(u64),                          // persistent: post_id -> Post
-    Profile(Address),                   // persistent: user -> Profile
+    Post(u64),                               // persistent: post_id -> Post
+    Profile(Address),                        // persistent: user -> Profile
     Following(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Followers(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Pool(Symbol),       // persistent: pool_id -> Pool
     PoolMember(Symbol, Address), // persistent: (pool_id, member) -> bool
+    PoolMemberContribution(Symbol, Address), // persistent: (pool_id, member) -> i128
     PoolGateToken(Symbol), // persistent: pool_id -> Address
     PoolGateMinBalance(Symbol), // persistent: pool_id -> i128
     Like(u64, Address), // persistent: (post_id, user) -> bool
@@ -211,12 +212,23 @@ pub struct Profile {
 }
 
 #[contracttype]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pool {
     pub token: Address,
     pub balance: i128,
     pub admins: Vec<Address>,
     pub threshold: u32,
+    pub max_member_contribution: Option<i128>,
+}
+
+/// Pool state paired with a specific member's cumulative contribution and
+/// remaining contribution headroom (if the pool enforces a per-member cap).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolMemberInfo {
+    pub pool: Pool,
+    pub member_contribution: i128,
+    pub remaining_headroom: Option<i128>,
 }
 
 /// Tiered pool-fee parameters, expressed in basis points.
@@ -3176,7 +3188,40 @@ impl LinkoraContract {
         initial_admins: Vec<Address>,
         threshold: u32,
     ) {
-        Self::create_pool_with_gate(env, admin, pool_id, token, initial_admins, threshold, None, 0);
+        Self::create_pool_internal(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            None,
+            0,
+            None,
+        );
+    }
+
+    /// Create a named pool with an optional per-member contribution cap.
+    pub fn create_pool_with_cap(
+        env: Env,
+        admin: Address,
+        pool_id: Symbol,
+        token: Address,
+        initial_admins: Vec<Address>,
+        threshold: u32,
+        max_member_contribution: Option<i128>,
+    ) {
+        Self::create_pool_internal(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            None,
+            0,
+            max_member_contribution,
+        );
     }
 
     pub fn create_pool_with_gate(
@@ -3188,6 +3233,31 @@ impl LinkoraContract {
         threshold: u32,
         gate_token: Option<Address>,
         min_balance: i128,
+    ) {
+        Self::create_pool_internal(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            gate_token,
+            min_balance,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_pool_internal(
+        env: Env,
+        admin: Address,
+        pool_id: Symbol,
+        token: Address,
+        initial_admins: Vec<Address>,
+        threshold: u32,
+        gate_token: Option<Address>,
+        min_balance: i128,
+        max_member_contribution: Option<i128>,
     ) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
@@ -3203,6 +3273,10 @@ impl LinkoraContract {
             threshold > 0 && threshold <= initial_admins.len(),
             "threshold cannot exceed admin count"
         );
+
+        if let Some(cap) = max_member_contribution {
+            validate_amount(&env, "max_member_contribution", cap);
+        }
 
         if let Some(ref gt) = gate_token {
             validate_non_default_address(&env, "gate_token", gt);
@@ -3225,6 +3299,7 @@ impl LinkoraContract {
                 balance: 0,
                 admins: initial_admins,
                 threshold,
+                max_member_contribution,
             },
         );
         Self::bump(&env, &key);
@@ -3253,7 +3328,11 @@ impl LinkoraContract {
             .expect("pool not found");
 
         let gate_token_key = StorageKey::PoolGateToken(pool_id.clone());
-        if let Some(gate_token) = env.storage().persistent().get::<_, Address>(&gate_token_key) {
+        if let Some(gate_token) = env
+            .storage()
+            .persistent()
+            .get::<_, Address>(&gate_token_key)
+        {
             let gate_min_key = StorageKey::PoolGateMinBalance(pool_id.clone());
             let min_balance: i128 = env.storage().persistent().get(&gate_min_key).unwrap_or(0);
             let token_client = token::Client::new(&env, &gate_token);
@@ -3264,7 +3343,10 @@ impl LinkoraContract {
         }
 
         let member_key = StorageKey::PoolMember(pool_id.clone(), caller.clone());
-        assert!(!env.storage().persistent().has(&member_key), "already a member");
+        assert!(
+            !env.storage().persistent().has(&member_key),
+            "already a member"
+        );
         env.storage().persistent().set(&member_key, &true);
         Self::bump(&env, &member_key);
 
@@ -3302,9 +3384,28 @@ impl LinkoraContract {
             .expect("pool not found");
         assert!(pool.token == token, "wrong token for pool");
 
-        pool.balance += amount;
+        let contrib_key = StorageKey::PoolMemberContribution(pool_id.clone(), depositor.clone());
+        let current_contribution: i128 = env.storage().persistent().get(&contrib_key).unwrap_or(0);
+        let new_contribution = current_contribution
+            .checked_add(amount)
+            .expect("contribution overflow");
+        if let Some(cap) = pool.max_member_contribution {
+            assert!(
+                new_contribution <= cap,
+                "deposit exceeds per-member contribution cap"
+            );
+        }
+
+        pool.balance = pool
+            .balance
+            .checked_add(amount)
+            .expect("pool balance overflow");
         env.storage().persistent().set(&key, &pool);
         Self::bump(&env, &key);
+        env.storage()
+            .persistent()
+            .set(&contrib_key, &new_contribution);
+        Self::bump(&env, &contrib_key);
 
         token::Client::new(&env, &token).transfer(
             &depositor,
@@ -3415,6 +3516,54 @@ impl LinkoraContract {
             Self::bump(&env, &key);
         }
         result
+    }
+
+    /// Return the pool record together with a member's cumulative contribution
+    /// and remaining contribution headroom (`None` when the pool has no cap).
+    pub fn get_pool_for_member(
+        env: Env,
+        pool_id: Symbol,
+        member: Address,
+    ) -> Option<PoolMemberInfo> {
+        let key = StorageKey::Pool(pool_id.clone());
+        let pool: Pool = env.storage().persistent().get(&key)?;
+        Self::bump(&env, &key);
+
+        let contrib_key = StorageKey::PoolMemberContribution(pool_id, member);
+        let member_contribution: i128 =
+            if let Some(val) = env.storage().persistent().get(&contrib_key) {
+                Self::bump(&env, &contrib_key);
+                val
+            } else {
+                0
+            };
+        let remaining_headroom = pool
+            .max_member_contribution
+            .map(|cap| cap.saturating_sub(member_contribution).max(0));
+
+        Some(PoolMemberInfo {
+            pool,
+            member_contribution,
+            remaining_headroom,
+        })
+    }
+
+    /// Return the remaining contribution headroom for `member` in `pool_id`.
+    /// Returns `None` if the pool does not exist or has no per-member cap.
+    pub fn get_pool_member_headroom(env: Env, pool_id: Symbol, member: Address) -> Option<i128> {
+        let info = Self::get_pool_for_member(env, pool_id, member)?;
+        info.remaining_headroom
+    }
+
+    /// Return the cumulative amount `member` has deposited into `pool_id`.
+    pub fn get_pool_member_contribution(env: Env, pool_id: Symbol, member: Address) -> i128 {
+        let contrib_key = StorageKey::PoolMemberContribution(pool_id, member);
+        if let Some(val) = env.storage().persistent().get(&contrib_key) {
+            Self::bump(&env, &contrib_key);
+            val
+        } else {
+            0
+        }
     }
 
     pub fn get_pool_admins(env: Env, pool_id: Symbol) -> Option<Vec<Address>> {
