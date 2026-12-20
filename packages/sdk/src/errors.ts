@@ -184,16 +184,23 @@ export type ReadResult<T> =
   | { ok: true; value: null; absent: true }
   | { ok: false; error: LinkoraError };
 
-
 // ── Contract error codes ──────────────────────────────────────────────────────
 //
 // These numeric codes are the `#[repr(u32)]` discriminants of the on-chain
-// `ContractError` enum in `src/errors.rs`.  Any new variant added there
-// **must** be reflected here so that typed SDK errors surface to callers
-// instead of the generic `ContractError` fallback.
+// `ContractError` enum in
+// `packages/contracts/contracts/linkora-contracts/src/errors.rs`. Any new
+// variant added there **must** be reflected here so that typed SDK errors
+// surface to callers instead of the generic `ContractError` fallback. The
+// `contract-error-codes` test fails when this enum drifts from the generated
+// contract bindings.
 //
-// Codes 100–143 match the Rust enum exactly (issue #1679).
+// Codes 100–211 match the Rust enum exactly (issues #1679, #2021).
 
+/**
+ * Stable numeric codes of the on-chain `ContractError` enum. A failed
+ * invocation surfaces as `Error(Contract, #<code>)`; {@link mapError} turns
+ * it into the matching typed SDK error.
+ */
 export enum ContractErrorCode {
   AlreadyInitialized = 100,
   NotInitialized = 101,
@@ -244,7 +251,196 @@ export enum ContractErrorCode {
   CannotRemoveLastAdmin = 141,
   CannotRemoveLastUpgrader = 142,
   MathOverflow = 143,
+  RateLimited = 144,
+  NotPostAuthor = 145,
+  InvalidRevealTime = 146,
+  PostNotCommitted = 147,
+  RevealTimeNotReached = 148,
+  ContentHashMismatch = 149,
+  NotDeleted = 150,
+  InvalidPageLimit = 151,
+  InvalidBatchSize = 152,
+  InvalidReason = 153,
+  TreasuryNotSet = 154,
+  GateBalanceTooLow = 155,
+  AlreadyMember = 156,
+  DeadlineExpired = 157,
+  DuplicateSigner = 158,
+  SlippageExceeded = 159,
+  InvalidBps = 160,
+  GovernanceNotConfigured = 161,
+  InvalidProposalValue = 162,
+  MissingProposalAddress = 163,
+  InvalidProposalMetadata = 164,
+  InvalidProposalId = 165,
+  ProposalNotActive = 166,
+  NoVotesCast = 167,
+  VetoWindowClosed = 168,
+  OracleAlreadyRegistered = 169,
+  OracleNotRegistered = 170,
+  InvalidAttestationWindow = 171,
+  AttestationReplayed = 172,
+  InvalidWasmHash = 173,
+  UpgradeHashMismatch = 174,
+  UpgradeNotProposed = 175,
+  AlreadyReported = 176,
+  TooManyOpenReports = 177,
+  InvalidReportExpiry = 178,
+  ReportAlreadyResolved = 179,
+  ReportNotExpired = 180,
+  NoModerationDecision = 181,
+  AppealWindowClosed = 182,
+  AppealAlreadyFiled = 183,
+  AppealNotFound = 184,
+  AppealAlreadyResolved = 185,
+  AppealsInProgress = 186,
+  BondNotFound = 187,
+  AmountExceedsBond = 188,
+  VotingClosed = 189,
+  VotingStillOpen = 190,
+  PartyCannotVote = 191,
+  NoVotingPower = 192,
+  AppealNotResolved = 193,
+  VoteNotFound = 194,
+  VoteAlreadyWithdrawn = 195,
+  AppealsNotConfigured = 196,
+  CredentialAuthorityNotSet = 197,
+  InvalidPublicKey = 198,
+  InvalidCredentialRoot = 199,
+  ProofTooDeep = 200,
+  EpochStillActive = 201,
+  InvalidSignature = 202,
+  InvalidUsernameFormat = 203,
+  UsernameReserved = 204,
+  EmptyList = 205,
+  TooManyPoolAdmins = 206,
+  InvalidQuorum = 207,
+  InvalidQuorumFloor = 208,
+  InvalidTimeLock = 209,
+  InvalidVoteWindow = 210,
+  IndexCorrupted = 211,
 }
+
+/**
+ * Human-readable message for every {@link ContractErrorCode}, mirroring
+ * `ContractError::message()` in the contract and the error table in
+ * `docs/CONTRACT_API.md`.
+ */
+export const CONTRACT_ERROR_MESSAGES: Readonly<Record<ContractErrorCode, string>> = {
+  [ContractErrorCode.AlreadyInitialized]: "contract already initialized",
+  [ContractErrorCode.NotInitialized]: "contract not initialized",
+  [ContractErrorCode.UsernameTaken]: "username taken",
+  [ContractErrorCode.UsernameTooShort]: "username must be at least 3 characters",
+  [ContractErrorCode.UsernameTooLong]: "username must be at most 32 characters",
+  [ContractErrorCode.ContentTooLong]: "content must be at most 280 characters",
+  [ContractErrorCode.ContentEmpty]: "content cannot be empty",
+  [ContractErrorCode.Blocked]: "blocked",
+  [ContractErrorCode.NotBlocked]: "user is not blocked",
+  [ContractErrorCode.Unauthorized]: "unauthorized",
+  [ContractErrorCode.PostNotFound]: "post not found",
+  [ContractErrorCode.ProfileNotFound]: "profile not found",
+  [ContractErrorCode.PoolNotFound]: "pool not found",
+  [ContractErrorCode.PoolExists]: "pool exists",
+  [ContractErrorCode.InvalidThreshold]: "invalid threshold",
+  [ContractErrorCode.InsufficientSigners]: "insufficient signers",
+  [ContractErrorCode.UnauthorizedSigner]: "unauthorized signer",
+  [ContractErrorCode.LowBalance]: "low balance",
+  [ContractErrorCode.WrongToken]: "wrong token",
+  [ContractErrorCode.AlreadyPaused]: "already paused",
+  [ContractErrorCode.NotPaused]: "not paused",
+  [ContractErrorCode.ContractPaused]: "contract is paused",
+  [ContractErrorCode.AlreadyFollowing]: "already following",
+  [ContractErrorCode.NotFollowing]: "not following",
+  [ContractErrorCode.SelfInteractionNotAllowed]: "self interaction not allowed",
+  [ContractErrorCode.InvalidAmount]: "invalid amount",
+  [ContractErrorCode.TipCooldownActive]: "tip cooldown not expired",
+  [ContractErrorCode.InvalidCooldown]: "invalid cooldown",
+  [ContractErrorCode.GraphEntryExpired]: "graph entry expired - pay rent",
+  [ContractErrorCode.UnauthorizedRole]: "role required",
+  [ContractErrorCode.PoolAdminNotFound]: "pool admin not found",
+  [ContractErrorCode.PoolAdminExists]: "pool admin already exists",
+  [ContractErrorCode.ProposalNotFound]: "proposal not found",
+  [ContractErrorCode.ProposalExpired]: "proposal has expired",
+  [ContractErrorCode.TimeLockNotExpired]: "time-lock not expired",
+  [ContractErrorCode.QuorumNotMet]: "quorum not met",
+  [ContractErrorCode.AlreadyVoted]: "already voted",
+  [ContractErrorCode.ReportNotFound]: "report not found",
+  [ContractErrorCode.InvalidVerdict]: "verdict must be upheld or dismissed",
+  [ContractErrorCode.InvalidPostId]: "post id must be positive",
+  [ContractErrorCode.ZeroAddress]: "address must not be the zero address",
+  [ContractErrorCode.CannotRemoveLastAdmin]: "cannot revoke last admin",
+  [ContractErrorCode.CannotRemoveLastUpgrader]: "cannot revoke last upgrader",
+  [ContractErrorCode.MathOverflow]: "arithmetic overflow",
+  [ContractErrorCode.RateLimited]: "rate limited",
+  [ContractErrorCode.NotPostAuthor]: "only the post author can do this",
+  [ContractErrorCode.InvalidRevealTime]: "reveal time must be in the future",
+  [ContractErrorCode.PostNotCommitted]: "post is not committed",
+  [ContractErrorCode.RevealTimeNotReached]: "reveal time not reached",
+  [ContractErrorCode.ContentHashMismatch]: "content hash mismatch",
+  [ContractErrorCode.NotDeleted]: "entry is not deleted",
+  [ContractErrorCode.InvalidPageLimit]: "limit must be between 1 and 50",
+  [ContractErrorCode.InvalidBatchSize]: "invalid batch size",
+  [ContractErrorCode.InvalidReason]: "invalid reason length",
+  [ContractErrorCode.TreasuryNotSet]: "treasury not set",
+  [ContractErrorCode.GateBalanceTooLow]: "insufficient balance for pool entry",
+  [ContractErrorCode.AlreadyMember]: "already a member",
+  [ContractErrorCode.DeadlineExpired]: "deadline expired",
+  [ContractErrorCode.DuplicateSigner]: "signers must not contain duplicate addresses",
+  [ContractErrorCode.SlippageExceeded]: "slippage exceeded",
+  [ContractErrorCode.InvalidBps]: "basis points out of range",
+  [ContractErrorCode.GovernanceNotConfigured]: "governance not configured",
+  [ContractErrorCode.InvalidProposalValue]: "proposal value out of range",
+  [ContractErrorCode.MissingProposalAddress]: "treasury proposals require new_address",
+  [ContractErrorCode.InvalidProposalMetadata]: "invalid proposal metadata",
+  [ContractErrorCode.InvalidProposalId]: "proposal id must be positive",
+  [ContractErrorCode.ProposalNotActive]: "proposal not active",
+  [ContractErrorCode.NoVotesCast]: "no votes cast",
+  [ContractErrorCode.VetoWindowClosed]: "veto only during time-lock window",
+  [ContractErrorCode.OracleAlreadyRegistered]: "oracle already registered; use rotate_oracle",
+  [ContractErrorCode.OracleNotRegistered]: "oracle not registered",
+  [ContractErrorCode.InvalidAttestationWindow]: "attestation outside time window",
+  [ContractErrorCode.AttestationReplayed]: "attestation already submitted",
+  [ContractErrorCode.InvalidWasmHash]: "wasm hash must not be empty",
+  [ContractErrorCode.UpgradeHashMismatch]: "wasm hash does not match proposed hash",
+  [ContractErrorCode.UpgradeNotProposed]: "no upgrade proposal found",
+  [ContractErrorCode.AlreadyReported]: "already reported",
+  [ContractErrorCode.TooManyOpenReports]: "open reports limit reached",
+  [ContractErrorCode.InvalidReportExpiry]: "report expiry must be positive",
+  [ContractErrorCode.ReportAlreadyResolved]: "report already resolved",
+  [ContractErrorCode.ReportNotExpired]: "report has not expired",
+  [ContractErrorCode.NoModerationDecision]: "no moderation decision to appeal",
+  [ContractErrorCode.AppealWindowClosed]: "appeal window has closed",
+  [ContractErrorCode.AppealAlreadyFiled]: "appeal already filed",
+  [ContractErrorCode.AppealNotFound]: "appeal not found",
+  [ContractErrorCode.AppealAlreadyResolved]: "appeal already resolved",
+  [ContractErrorCode.AppealsInProgress]: "moderator has appeals in progress",
+  [ContractErrorCode.BondNotFound]: "no moderator bond",
+  [ContractErrorCode.AmountExceedsBond]: "amount exceeds bond",
+  [ContractErrorCode.VotingClosed]: "voting period has ended",
+  [ContractErrorCode.VotingStillOpen]: "voting period still open",
+  [ContractErrorCode.PartyCannotVote]: "parties to the appeal cannot vote",
+  [ContractErrorCode.NoVotingPower]: "only governance token holders can vote",
+  [ContractErrorCode.AppealNotResolved]: "appeal not resolved yet",
+  [ContractErrorCode.VoteNotFound]: "no vote to withdraw",
+  [ContractErrorCode.VoteAlreadyWithdrawn]: "vote already withdrawn",
+  [ContractErrorCode.AppealsNotConfigured]: "appeal voting not configured",
+  [ContractErrorCode.CredentialAuthorityNotSet]: "credential authority not set",
+  [ContractErrorCode.InvalidPublicKey]: "public key must not be all-zero",
+  [ContractErrorCode.InvalidCredentialRoot]: "credential root must not be all-zero",
+  [ContractErrorCode.ProofTooDeep]: "credential proof exceeds the maximum supported depth",
+  [ContractErrorCode.EpochStillActive]: "credential epoch is still active",
+  [ContractErrorCode.InvalidSignature]: "signature must not be all-zero",
+  [ContractErrorCode.InvalidUsernameFormat]:
+    "username must start with a letter and contain only letters, digits and underscores",
+  [ContractErrorCode.UsernameReserved]: "username is reserved",
+  [ContractErrorCode.EmptyList]: "list cannot be empty",
+  [ContractErrorCode.TooManyPoolAdmins]: "too many pool admins",
+  [ContractErrorCode.InvalidQuorum]: "quorum out of range",
+  [ContractErrorCode.InvalidQuorumFloor]: "invalid quorum floor",
+  [ContractErrorCode.InvalidTimeLock]: "time-lock out of range",
+  [ContractErrorCode.InvalidVoteWindow]: "vote window must be positive",
+  [ContractErrorCode.IndexCorrupted]: "storage index entry missing",
+};
 
 type ErrorConstructor = new (
   message: string,
@@ -297,19 +493,108 @@ const errorCodeRegistry: Map<ContractErrorCode, ErrorConstructor> = new Map([
   [ContractErrorCode.CannotRemoveLastAdmin, UnauthorizedError],
   [ContractErrorCode.CannotRemoveLastUpgrader, UnauthorizedError],
   [ContractErrorCode.MathOverflow, ValidationError],
+  [ContractErrorCode.RateLimited, CooldownError],
+  [ContractErrorCode.NotPostAuthor, UnauthorizedError],
+  [ContractErrorCode.InvalidRevealTime, ValidationError],
+  [ContractErrorCode.PostNotCommitted, NotFoundError],
+  [ContractErrorCode.RevealTimeNotReached, CooldownError],
+  [ContractErrorCode.ContentHashMismatch, ValidationError],
+  [ContractErrorCode.NotDeleted, ContractError],
+  [ContractErrorCode.InvalidPageLimit, ValidationError],
+  [ContractErrorCode.InvalidBatchSize, ValidationError],
+  [ContractErrorCode.InvalidReason, ValidationError],
+  [ContractErrorCode.TreasuryNotSet, ContractError],
+  [ContractErrorCode.GateBalanceTooLow, InsufficientBalanceError],
+  [ContractErrorCode.AlreadyMember, ContractError],
+  [ContractErrorCode.DeadlineExpired, ValidationError],
+  [ContractErrorCode.DuplicateSigner, ValidationError],
+  [ContractErrorCode.SlippageExceeded, ContractError],
+  [ContractErrorCode.InvalidBps, ValidationError],
+  [ContractErrorCode.GovernanceNotConfigured, ContractError],
+  [ContractErrorCode.InvalidProposalValue, ValidationError],
+  [ContractErrorCode.MissingProposalAddress, ValidationError],
+  [ContractErrorCode.InvalidProposalMetadata, ValidationError],
+  [ContractErrorCode.InvalidProposalId, ValidationError],
+  [ContractErrorCode.ProposalNotActive, ContractError],
+  [ContractErrorCode.NoVotesCast, ContractError],
+  [ContractErrorCode.VetoWindowClosed, ContractError],
+  [ContractErrorCode.OracleAlreadyRegistered, ContractError],
+  [ContractErrorCode.OracleNotRegistered, NotFoundError],
+  [ContractErrorCode.InvalidAttestationWindow, ValidationError],
+  [ContractErrorCode.AttestationReplayed, ContractError],
+  [ContractErrorCode.InvalidWasmHash, ValidationError],
+  [ContractErrorCode.UpgradeHashMismatch, ValidationError],
+  [ContractErrorCode.UpgradeNotProposed, NotFoundError],
+  [ContractErrorCode.AlreadyReported, ContractError],
+  [ContractErrorCode.TooManyOpenReports, ContractError],
+  [ContractErrorCode.InvalidReportExpiry, ValidationError],
+  [ContractErrorCode.ReportAlreadyResolved, ContractError],
+  [ContractErrorCode.ReportNotExpired, CooldownError],
+  [ContractErrorCode.NoModerationDecision, NotFoundError],
+  [ContractErrorCode.AppealWindowClosed, ContractError],
+  [ContractErrorCode.AppealAlreadyFiled, ContractError],
+  [ContractErrorCode.AppealNotFound, NotFoundError],
+  [ContractErrorCode.AppealAlreadyResolved, ContractError],
+  [ContractErrorCode.AppealsInProgress, ContractError],
+  [ContractErrorCode.BondNotFound, NotFoundError],
+  [ContractErrorCode.AmountExceedsBond, InsufficientBalanceError],
+  [ContractErrorCode.VotingClosed, ContractError],
+  [ContractErrorCode.VotingStillOpen, CooldownError],
+  [ContractErrorCode.PartyCannotVote, UnauthorizedError],
+  [ContractErrorCode.NoVotingPower, UnauthorizedError],
+  [ContractErrorCode.AppealNotResolved, ContractError],
+  [ContractErrorCode.VoteNotFound, NotFoundError],
+  [ContractErrorCode.VoteAlreadyWithdrawn, ContractError],
+  [ContractErrorCode.AppealsNotConfigured, ContractError],
+  [ContractErrorCode.CredentialAuthorityNotSet, ContractError],
+  [ContractErrorCode.InvalidPublicKey, ValidationError],
+  [ContractErrorCode.InvalidCredentialRoot, ValidationError],
+  [ContractErrorCode.ProofTooDeep, ValidationError],
+  [ContractErrorCode.EpochStillActive, ContractError],
+  [ContractErrorCode.InvalidSignature, ValidationError],
+  [ContractErrorCode.InvalidUsernameFormat, ValidationError],
+  [ContractErrorCode.UsernameReserved, ValidationError],
+  [ContractErrorCode.EmptyList, ValidationError],
+  [ContractErrorCode.TooManyPoolAdmins, ValidationError],
+  [ContractErrorCode.InvalidQuorum, ValidationError],
+  [ContractErrorCode.InvalidQuorumFloor, ValidationError],
+  [ContractErrorCode.InvalidTimeLock, ValidationError],
+  [ContractErrorCode.InvalidVoteWindow, ValidationError],
+  [ContractErrorCode.IndexCorrupted, ContractError],
 ]);
 
-function tryMapByErrorCode(err: unknown): LinkoraError | null {
-  if (typeof err !== "object" || err === null) return null;
+const CONTRACT_ERROR_PATTERN = /Error\(Contract, #(\d+)\)/;
 
-  const code = (err as Record<string, unknown>).code;
-  if (typeof code !== "number") return null;
+/**
+ * Extract the contract error code from a host error such as
+ * `HostError: Error(Contract, #143)` (the shape simulation and submission
+ * failures report), or from a numeric `code` property.
+ *
+ * @returns the numeric code, or `null` when `err` carries no contract error.
+ */
+export function contractErrorCodeOf(err: unknown): number | null {
+  if (typeof err === "object" && err !== null) {
+    const code = (err as Record<string, unknown>).code;
+    if (typeof code === "number") return code;
+  }
+  const msg = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const match = CONTRACT_ERROR_PATTERN.exec(msg);
+  return match ? Number(match[1]) : null;
+}
+
+function tryMapByErrorCode(err: unknown): LinkoraError | null {
+  const code = contractErrorCodeOf(err);
+  if (code === null) return null;
 
   const Ctor = errorCodeRegistry.get(code as ContractErrorCode);
   if (!Ctor) return null;
 
-  const msg = err instanceof Error ? err.message : String(err);
-  return new Ctor(msg, undefined, err);
+  const readable = CONTRACT_ERROR_MESSAGES[code as ContractErrorCode];
+  return new Ctor(
+    readable,
+    { contractErrorCode: code, contractError: ContractErrorCode[code] },
+    err
+  );
 }
 
 // ── Transport / network error detection ───────────────────────────────────
@@ -410,7 +695,11 @@ function mapByRegex(msg: string, err: unknown): LinkoraError {
     return new UnauthorizedError("Operation rejected: user has blocked you.", undefined, err);
   }
   if (/overflow|underflow|division by zero|out of bounds/i.test(msg)) {
-    return new ValidationError(`Contract math or bounds assertion failed: ${msg}`, { rawMessage: msg }, err);
+    return new ValidationError(
+      `Contract math or bounds assertion failed: ${msg}`,
+      { rawMessage: msg },
+      err
+    );
   }
   if (/assert!|assertion failed/i.test(msg)) {
     return new ValidationError(`Contract assertion failed: ${msg}`, { rawMessage: msg }, err);
@@ -445,6 +734,18 @@ function mapByRegex(msg: string, err: unknown): LinkoraError {
   return new ContractError(msg, { rawMessage: msg, unmapped: true }, err);
 }
 
+/**
+ * Normalise any error thrown while simulating, signing or submitting a
+ * Linkora transaction into a typed {@link LinkoraError}.
+ *
+ * Resolution order: an existing {@link SimulationError} is returned as-is;
+ * a stable contract code (`Error(Contract, #<code>)` or a numeric `code`
+ * property) maps through {@link ContractErrorCode}; transport failures become
+ * {@link NetworkError}; anything else falls back to message heuristics.
+ *
+ * @param err - The raw error (an `Error`, a host error string, or any value).
+ * @returns The matching typed SDK error.
+ */
 export function mapError(err: unknown): LinkoraError {
   if (err instanceof SimulationError) {
     return err;
@@ -465,11 +766,7 @@ export function mapError(err: unknown): LinkoraError {
  * envelope, or unparseable XDR (issue #1357).
  */
 export class InvalidSignedTransactionError extends LinkoraError {
-  constructor(
-    message: string,
-    details?: Record<string, unknown>,
-    originalError?: unknown
-  ) {
+  constructor(message: string, details?: Record<string, unknown>, originalError?: unknown) {
     super(message, "INVALID_SIGNED_TRANSACTION", details, originalError);
   }
 }
