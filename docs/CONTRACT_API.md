@@ -104,6 +104,16 @@ storage is reserved for counters, configuration, roles, pause flags, and contrac
 Persistent keys are bumped to `LEDGER_THRESHOLD`/`LEDGER_BUMP` on writes and reads.
 Temporary tip-cooldown keys use the same lifecycle helpers in temporary storage.
 
+#### Cursor-based global post feed
+
+`get_recent_posts_page(start_after, limit)` returns a tuple of post IDs and a next cursor.
+Pass `start_after = 0` to begin with the newest post, then pass the returned cursor to
+continue. The cursor tracks the last raw post ID scanned, so tombstoned posts are skipped
+without introducing repeats or gaps. A `limit` of zero selects the default page size of
+20; explicit page sizes may be from 1 through 50. The terminal cursor is zero, and a call
+with that cursor after exhaustion returns an empty page and zero again. Each invocation
+scans at most 500 raw IDs.
+
 ### Contract Error Codes
 
 `ContractError` codes are stable client-facing identifiers. A triggering example is the
