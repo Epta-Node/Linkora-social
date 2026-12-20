@@ -5765,6 +5765,7 @@ impl LinkoraContract {
     ///
     /// Empty batches are a no-op. Batches larger than 50 keys are rejected.
     pub fn bump_storage_entries(env: Env, keys: Vec<StorageKey>) -> Vec<bool> {
+        Self::bump_instance(&env);
         assert!(
             keys.len() <= MAX_STORAGE_BUMP_BATCH_SIZE,
             "batch size must not exceed 50"
