@@ -10,11 +10,13 @@ export interface WalletConnectDeepLinkConfig {
   targetWallet?: "lobstr" | "generic";
 }
 
+/** Returns `true` when `navigator.userAgent` looks like a mobile device. */
 export function isMobileEnvironment(): boolean {
   if (typeof navigator === "undefined") return false;
   return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 }
 
+/** Build a deep link for the WalletConnect URI: a `lobstr://` link for Lobstr, otherwise a generic `wc:` link. */
 export function generateWalletConnectDeepLink(config: WalletConnectDeepLinkConfig): string {
   const encodedUri = encodeURIComponent(config.wcUri);
 
@@ -26,6 +28,7 @@ export function generateWalletConnectDeepLink(config: WalletConnectDeepLinkConfi
   return `wc:${encodedUri}`;
 }
 
+/** Navigate to the deep link on mobile browsers. Returns `false` (and does nothing) elsewhere. */
 export function openMobileWallet(deepLink: string): boolean {
   if (typeof window !== "undefined" && isMobileEnvironment()) {
     window.location.href = deepLink;
@@ -34,6 +37,7 @@ export function openMobileWallet(deepLink: string): boolean {
   return false;
 }
 
+/** Build the QR code payload (a `stellar:walletconnect?uri=` string) for cross-device pairing. */
 export function getQrCodePayload(wcUri: string): { uri: string; qrData: string } {
   return {
     uri: wcUri,

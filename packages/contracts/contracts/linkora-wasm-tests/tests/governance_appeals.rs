@@ -109,6 +109,7 @@ pub struct Post {
     pub tip_total: i128,
     pub timestamp: u64,
     pub like_count: u64,
+    pub removed: bool,
 }
 
 // ── Harness ───────────────────────────────────────────────────────────────────
@@ -462,6 +463,8 @@ fn test_reason_must_be_given_and_bounded() {
 #[test]
 fn test_cannot_appeal_a_post_that_was_not_removed() {
     let w = world();
+    // Step past the contract's per-author post rate limit (10 s by default).
+    w.set_time(START + 60);
     let other: u64 = w.call(
         "create_post",
         (w.author.clone(), String::from_str(&w.env, "fine")).into_val(&w.env),

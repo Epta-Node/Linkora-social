@@ -141,7 +141,7 @@ fn content_hash_roundtrip_and_verification() {
 }
 
 #[test]
-#[should_panic(expected = "only author can set content hash")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn content_hash_rejected_for_non_author() {
     let env = Env::default();
     let (client, _admin, _cid) = deploy(&env);
@@ -206,7 +206,7 @@ fn rejected_appeal_keeps_post_removed() {
 }
 
 #[test]
-#[should_panic(expected = "appeal window has closed")]
+#[should_panic(expected = "Error(Contract, #182)")]
 fn appeal_after_window_panics() {
     let env = Env::default();
     let (client, admin, contract_id) = deploy(&env);

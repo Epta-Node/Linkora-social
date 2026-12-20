@@ -38,6 +38,7 @@ import { CircuitBreaker, withRetry, type RetryLogger } from "./utils/retry.js";
 
 const { isSimulationError, isSimulationSuccess } = rpc.Api;
 
+/** Status of a queued transaction step, emitted at each state transition. */
 export type TxStatus =
   | "pending"
   | "simulated"
@@ -47,6 +48,7 @@ export type TxStatus =
   | "unconfirmed"
   | "lost";
 
+/** Status update emitted by {@link TransactionQueue} for the step at `index`. */
 export interface TxStatusEvent {
   index: number;
   xdr: string;
@@ -64,8 +66,10 @@ export interface TxStatusEvent {
   dryRun?: boolean;
 }
 
+/** Listener for {@link TxStatusEvent}s. */
 export type TxStatusListener = (event: TxStatusEvent) => void;
 
+/** A single transaction step in a {@link TransactionQueue}. */
 export interface QueueStep {
   /** Base-64 XDR of the unsigned transaction envelope. */
   xdr: string;
@@ -113,11 +117,13 @@ export interface QueuePersistence {
   clear(): Promise<void>;
 }
 
+/** Signs base64 XDR transaction envelopes for a {@link TransactionQueue}. */
 export interface QueueSigner {
   signTransaction(xdr: string): Promise<string>;
   getPublicKey?(): Promise<string>;
 }
 
+/** Outcome of simulating a transaction via {@link RpcClient.simulateTransaction}. */
 export interface SimulationResult {
   /** Whether the simulation succeeded. */
   success: boolean;
@@ -127,6 +133,7 @@ export interface SimulationResult {
   error?: string;
 }
 
+/** String-XDR RPC interface used by {@link TransactionQueue} to simulate, submit and poll transactions. */
 export interface RpcClient {
   /** Network used to parse transaction XDR when sequence guarding is enabled. */
   networkPassphrase?: string;
@@ -237,6 +244,7 @@ export interface RunOptions {
   skipSimulation?: boolean;
 }
 
+/** Configuration for {@link TransactionQueue}. */
 export interface TransactionQueueConfig {
   signer: QueueSigner;
   rpc: RpcClient;

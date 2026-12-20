@@ -14,6 +14,7 @@ export interface FeeEstimate {
   cachedAt: number;
 }
 
+/** Options for {@link FeeEstimator.estimateFee}; `operation` and `params` form the cache key. */
 export interface EstimateFeeOptions {
   operation: string;
   params?: Record<string, unknown>;
@@ -52,6 +53,7 @@ async function getXlmUsdPrice(): Promise<number> {
   return cachedXlmUsdPrice;
 }
 
+/** Returns fee estimates (fixed default stroop amounts converted to XLM and USD), cached for 30 seconds. */
 export class FeeEstimator {
   private rpcUrl: string;
 
