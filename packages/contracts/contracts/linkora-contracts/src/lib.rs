@@ -1,19 +1,19 @@
 #![no_std]
 extern crate alloc;
-use alloc::format;
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
-    Address, Bytes, BytesN, Env, Map, String, Symbol, Vec,
+    contract, contractevent, contractimpl, contracttype, symbol_short, token, Address, Bytes,
+    BytesN, Env, Map, String, Symbol, Vec,
 };
 
 #[cfg(test)]
 use soroban_sdk::testutils::storage::Persistent as _;
 
 mod errors;
+pub mod math;
 mod upgrade_hardening;
 mod validation;
 
-use errors::ContractError;
+pub use errors::{ContractError, RentError};
 
 use validation::{
     validate_address_list, validate_amount, validate_content, validate_gov_parameter,
@@ -96,13 +96,6 @@ pub enum StorageKey {
     ModerationModerator(u64),      // persistent: post_id -> moderator who upheld the removal
     ModeratorBond(Address),        // persistent: moderator -> ModeratorBond
     ModeratorOpenAppeals(Address), // persistent: moderator -> u32 appeals still being voted on
-}
-
-#[contracterror]
-#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
-#[repr(u32)]
-pub enum RentError {
-    Expired = 1,
 }
 
 // ── Instance-storage key constants (small scalars, not contracttype) ──────────
@@ -230,32 +223,39 @@ pub struct PoolFeeConfig {
     pub hurdle_rate_bps: u32,
 }
 
-fn validate_pool_fee_config(config: &PoolFeeConfig) {
-    assert!(
-        config.management_fee_bps <= 10_000,
-        "invalid management fee"
-    );
-    assert!(
-        config.performance_fee_bps <= 10_000,
-        "invalid performance fee"
-    );
-    assert!(config.hurdle_rate_bps <= 10_000, "invalid hurdle rate");
-}
-
-fn apply_bps(amount: i128, bps: u32) -> i128 {
-    (amount / 10_000) * bps as i128 + (amount % 10_000) * bps as i128 / 10_000
+fn validate_pool_fee_config(config: &PoolFeeConfig) -> Result<(), ContractError> {
+    if config.management_fee_bps > math::BPS_DENOMINATOR
+        || config.performance_fee_bps > math::BPS_DENOMINATOR
+        || config.hurdle_rate_bps > math::BPS_DENOMINATOR
+    {
+        return Err(ContractError::InvalidBps);
+    }
+    Ok(())
 }
 
 /// Calculate management and performance fees without multiplying two large
 /// i128 values. Performance fees apply only to profit above the hurdle.
-pub fn calculate_pool_fees(principal: i128, profit: i128, config: &PoolFeeConfig) -> (i128, i128) {
-    assert!(principal >= 0 && profit >= 0, "negative pool value");
-    validate_pool_fee_config(config);
-    let management_fee = apply_bps(principal, config.management_fee_bps);
-    let hurdle = apply_bps(principal, config.hurdle_rate_bps);
-    let excess_profit = if profit > hurdle { profit - hurdle } else { 0 };
-    let performance_fee = apply_bps(excess_profit, config.performance_fee_bps);
-    (management_fee, performance_fee)
+///
+/// Returns [`ContractError::InvalidAmount`] for negative inputs and
+/// [`ContractError::InvalidBps`] for a rate above 10_000 bps.
+pub fn calculate_pool_fees(
+    principal: i128,
+    profit: i128,
+    config: &PoolFeeConfig,
+) -> Result<(i128, i128), ContractError> {
+    if principal < 0 || profit < 0 {
+        return Err(ContractError::InvalidAmount);
+    }
+    validate_pool_fee_config(config)?;
+    let management_fee = math::bps_of(principal, config.management_fee_bps)?;
+    let hurdle = math::bps_of(principal, config.hurdle_rate_bps)?;
+    let excess_profit = if profit > hurdle {
+        math::sub(profit, hurdle)?
+    } else {
+        0
+    };
+    let performance_fee = math::bps_of(excess_profit, config.performance_fee_bps)?;
+    Ok((management_fee, performance_fee))
 }
 
 /// A post whose content is still hidden. The content hash committed here is
@@ -283,11 +283,11 @@ pub struct CommittedPost {
 // `min_out_amount` is compared against the *received* amount, not the
 // requested one, so the guard keeps its meaning once withdrawal fees exist
 // (tiered pool fee model): the fee is subtracted in exactly one place.
-const POOL_WITHDRAW_FEE_BPS: i128 = 0;
+const POOL_WITHDRAW_FEE_BPS: u32 = 0;
 
 /// Amount actually delivered to the recipient for a withdrawal of `requested`.
-fn pool_withdraw_received_amount(requested: i128) -> i128 {
-    requested - (requested * POOL_WITHDRAW_FEE_BPS / 10_000)
+fn pool_withdraw_received_amount(requested: i128) -> Result<i128, ContractError> {
+    Ok(math::split_fee(requested, POOL_WITHDRAW_FEE_BPS)?.1)
 }
 
 #[contracttype]
@@ -1224,10 +1224,10 @@ where
     if offset >= len {
         return Vec::new(env);
     }
-    let end = (offset + limit).min(len);
+    let end = offset.saturating_add(limit).min(len);
     let mut page = Vec::new(env);
     for i in offset..end {
-        page.push_back(list.get(i).unwrap());
+        page.push_back(list.get_unchecked(i));
     }
     page
 }
@@ -1244,11 +1244,11 @@ impl LinkoraContract {
             .get::<Symbol, bool>(&INITIALIZED)
             .unwrap_or(false)
         {
-            panic!("already initialized");
+            env.panic_with_error(ContractError::AlreadyInitialized);
         }
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
-        validate_non_default_address(&env, "treasury", &treasury);
+        validate_non_default_address(&env, &admin);
+        validate_non_default_address(&env, &treasury);
         validate_protocol_fee(&env, fee_bps);
         env.storage().instance().set(&INITIALIZED, &true);
         env.storage().instance().set(&ADMIN, &admin);
@@ -1296,8 +1296,8 @@ impl LinkoraContract {
     pub fn grant_role(env: Env, admin: Address, account: Address, role: Role) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
-        validate_non_default_address(&env, "account", &account);
+        validate_non_default_address(&env, &admin);
+        validate_non_default_address(&env, &account);
         Self::require_role(&env, &admin, Role::Admin);
 
         let mut roles = Self::get_roles(&env);
@@ -1318,8 +1318,8 @@ impl LinkoraContract {
     pub fn revoke_role(env: Env, admin: Address, account: Address, role: Role) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
-        validate_non_default_address(&env, "account", &account);
+        validate_non_default_address(&env, &admin);
+        validate_non_default_address(&env, &account);
         Self::require_role(&env, &admin, Role::Admin);
 
         let mut roles = Self::get_roles(&env);
@@ -1332,7 +1332,12 @@ impl LinkoraContract {
                     holders += 1;
                 }
             }
-            require_with_error!(&env, holders > 1, "cannot revoke last role holder");
+            let last_holder_error = if matches!(role, Role::Admin) {
+                ContractError::CannotRemoveLastAdmin
+            } else {
+                ContractError::CannotRemoveLastUpgrader
+            };
+            require_with_error!(&env, holders > 1, last_holder_error);
         }
         let updated = current & !mask;
         roles.set(account.clone(), updated);
@@ -1348,7 +1353,7 @@ impl LinkoraContract {
     }
 
     pub fn has_role(env: Env, account: Address, role: Role) -> bool {
-        validate_non_default_address(&env, "account", &account);
+        validate_non_default_address(&env, &account);
         Self::has_role_internal(&env, &account, role)
     }
 
@@ -1357,8 +1362,8 @@ impl LinkoraContract {
     pub fn set_profile(env: Env, user: Address, username: String, creator_token: Address) {
         Self::bump_instance(&env);
         user.require_auth();
-        validate_non_default_address(&env, "user", &user);
-        validate_non_default_address(&env, "creator_token", &creator_token);
+        validate_non_default_address(&env, &user);
+        validate_non_default_address(&env, &creator_token);
         validate_username(&env, &username);
 
         let key = StorageKey::Profile(user.clone());
@@ -1370,7 +1375,7 @@ impl LinkoraContract {
             .get::<_, Address>(&username_index_key)
         {
             if existing_owner != user {
-                panic!("username taken");
+                env.panic_with_error(ContractError::UsernameTaken);
             }
         }
 
@@ -1390,9 +1395,10 @@ impl LinkoraContract {
                 .instance()
                 .get(&PROFILE_CREATED_CT)
                 .unwrap_or(0);
-            env.storage()
-                .instance()
-                .set(&PROFILE_CREATED_CT, &(count + 1));
+            env.storage().instance().set(
+                &PROFILE_CREATED_CT,
+                &math::raise(&env, math::add_u64(count, 1)),
+            );
 
             // Register the user
             let mut registered: Map<Address, bool> = env
@@ -1433,7 +1439,7 @@ impl LinkoraContract {
     }
 
     pub fn get_profile(env: Env, user: Address) -> Option<Profile> {
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         let key = StorageKey::Profile(user.clone());
         #[cfg(test)]
         let exists = {
@@ -1447,7 +1453,11 @@ impl LinkoraContract {
         #[cfg(not(test))]
         let exists = env.storage().persistent().has(&key);
         if exists {
-            let profile: Profile = env.storage().persistent().get(&key).unwrap();
+            let profile: Profile = env
+                .storage()
+                .persistent()
+                .get(&key)
+                .unwrap_or_else(|| env.panic_with_error(ContractError::ProfileNotFound));
             Self::bump(&env, &key);
             Some(profile)
         } else {
@@ -1476,13 +1486,13 @@ impl LinkoraContract {
     pub fn delete_profile(env: Env, user: Address) {
         Self::bump_instance(&env);
         user.require_auth();
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         let key = StorageKey::Profile(user.clone());
         let profile: Profile = env
             .storage()
             .persistent()
             .get(&key)
-            .unwrap_or_else(|| panic!("profile does not exist"));
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ProfileNotFound));
 
         ProfileDeletedEvent {
             version: EVENT_VERSION,
@@ -1502,9 +1512,10 @@ impl LinkoraContract {
             .get(&PROFILE_CREATED_CT)
             .unwrap_or(0);
         if count > 0 {
-            env.storage()
-                .instance()
-                .set(&PROFILE_CREATED_CT, &(count - 1));
+            env.storage().instance().set(
+                &PROFILE_CREATED_CT,
+                &math::raise(&env, math::sub_u64(count, 1)),
+            );
         }
 
         // De-register from registry
@@ -1566,9 +1577,10 @@ impl LinkoraContract {
     pub fn batch_cleanup_profile(env: Env, user: Address, max_entries: u32) {
         Self::bump_instance(&env);
         let tombstone_key = StorageKey::DeletedProfile(user.clone());
-        assert!(
+        require_with_error!(
+            &env,
             env.storage().persistent().has(&tombstone_key),
-            "profile not deleted"
+            ContractError::NotDeleted
         );
 
         let mut entries_removed = 0;
@@ -1639,7 +1651,7 @@ impl LinkoraContract {
         let mut i = author_posts.len();
         while i > 0 && entries_removed < max_entries {
             i -= 1;
-            let post_id = author_posts.get(i).unwrap();
+            let post_id = author_posts.get_unchecked(i);
 
             // Tombstone the post
             let post_tombstone = StorageKey::DeletedPost(post_id);
@@ -1697,12 +1709,12 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Credentials);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
         require_with_error!(
             &env,
             pubkey != BytesN::from_array(&env, &[0u8; 32]),
-            "authority_pubkey must not be an all-zero or malformed public key"
+            ContractError::InvalidPublicKey
         );
         let key = StorageKey::CredentialAuthority;
         let old_authority: Option<BytesN<32>> = env.storage().persistent().get(&key);
@@ -1727,12 +1739,12 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Credentials);
         user.require_auth();
-        validate_non_default_address(&env, "user", &user);
-        validate_signature(&env, "signature", &signature);
+        validate_non_default_address(&env, &user);
+        validate_signature(&env, &signature);
         require_with_error!(
             &env,
             new_root != BytesN::from_array(&env, &[0u8; 32]),
-            "new_root must not be an all-zero or malformed public key"
+            ContractError::InvalidCredentialRoot
         );
 
         let authority_key = StorageKey::CredentialAuthority;
@@ -1740,7 +1752,7 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&authority_key)
-            .expect("credential authority not set");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::CredentialAuthorityNotSet));
         Self::bump(&env, &authority_key);
 
         // Verify Ed25519 signature: ed25519_verify(pubkey, message, signature).
@@ -1753,7 +1765,9 @@ impl LinkoraContract {
         Self::bump(&env, &key);
         let epoch_key = StorageKey::CredentialEpoch(user.clone());
         let epoch: u32 = env.storage().persistent().get(&epoch_key).unwrap_or(0);
-        env.storage().persistent().set(&epoch_key, &(epoch + 1));
+        env.storage()
+            .persistent()
+            .set(&epoch_key, &math::raise(&env, math::add_u32(epoch, 1)));
         Self::bump(&env, &epoch_key);
 
         CredentialRootUpdatedEvent {
@@ -1772,18 +1786,17 @@ impl LinkoraContract {
         nullifier: BytesN<32>,
     ) -> bool {
         Self::bump_instance(&env);
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         require_with_error!(
             &env,
             proof.len() <= MAX_CREDENTIAL_PROOF_DEPTH,
-            "credential proof exceeds the maximum supported depth"
+            ContractError::ProofTooDeep
         );
 
         let root_key = StorageKey::CredentialRoot(user.clone());
-        let expected_root: Option<BytesN<32>> = env.storage().persistent().get(&root_key);
-        if expected_root.is_none() {
+        let Some(expected_root) = env.storage().persistent().get::<_, BytesN<32>>(&root_key) else {
             return false;
-        }
+        };
 
         let epoch_key = StorageKey::CredentialEpoch(user.clone());
         let epoch: u32 = env.storage().persistent().get(&epoch_key).unwrap_or(0);
@@ -1797,7 +1810,7 @@ impl LinkoraContract {
             computed = Self::hash_merkle_pair(&env, &computed, &sibling);
         }
 
-        if computed != expected_root.unwrap() {
+        if computed != expected_root {
             return false;
         }
 
@@ -1819,18 +1832,18 @@ impl LinkoraContract {
     /// accepted against the user's current credential root.
     pub fn prune_nullifiers(env: Env, user: Address, epoch: u32, nullifiers: Vec<BytesN<32>>) {
         Self::bump_instance(&env);
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         let current_epoch: u32 = env
             .storage()
             .persistent()
             .get(&StorageKey::CredentialEpoch(user.clone()))
             .unwrap_or(0);
+        require_with_error!(&env, epoch < current_epoch, ContractError::EpochStillActive);
         require_with_error!(
             &env,
-            epoch < current_epoch,
-            "credential epoch is still active"
+            nullifiers.len() <= 50,
+            ContractError::InvalidBatchSize
         );
-        require_with_error!(&env, nullifiers.len() <= 50, "too many nullifiers to prune");
         for nullifier in nullifiers.iter() {
             let key = StorageKey::NullifierSet(user.clone(), epoch, nullifier);
             env.storage().persistent().remove(&key);
@@ -1838,7 +1851,7 @@ impl LinkoraContract {
     }
 
     pub fn get_credential_root(env: Env, user: Address) -> Option<BytesN<32>> {
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         let key = StorageKey::CredentialRoot(user);
         let result: Option<BytesN<32>> = env.storage().persistent().get(&key);
         if result.is_some() {
@@ -1852,7 +1865,7 @@ impl LinkoraContract {
     pub fn publish_dm_key(env: Env, user: Address, x25519_pubkey: BytesN<32>) {
         Self::bump_instance(&env);
         user.require_auth();
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
 
         let key = StorageKey::DmPublicKey(user.clone());
         env.storage().persistent().set(&key, &x25519_pubkey);
@@ -1869,7 +1882,7 @@ impl LinkoraContract {
     /// Retrieve a user's X25519 public key for encrypted direct messages.
     /// Returns None if the user has not published a DM key.
     pub fn get_dm_key(env: Env, user: Address) -> Option<BytesN<32>> {
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         let key = StorageKey::DmPublicKey(user);
         let result: Option<BytesN<32>> = env.storage().persistent().get(&key);
         if result.is_some() {
@@ -1883,29 +1896,29 @@ impl LinkoraContract {
     pub fn follow(env: Env, follower: Address, followee: Address) {
         Self::bump_instance(&env);
         follower.require_auth();
-        validate_non_default_address(&env, "follower", &follower);
-        validate_non_default_address(&env, "followee", &followee);
+        validate_non_default_address(&env, &follower);
+        validate_non_default_address(&env, &followee);
         require_with_error!(
             &env,
             follower != followee,
-            "follower and followee must be different"
+            ContractError::SelfInteractionNotAllowed
         );
         Self::require_not_paused(&env, PauseModule::Social);
 
         if Self::is_blocked(env.clone(), followee.clone(), follower.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
         if Self::is_blocked(env.clone(), follower.clone(), followee.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
         if Self::is_blocked(env.clone(), follower.clone(), followee.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
 
         // Consistency guards
         let check_expired = |k: &StorageKey| {
             if !env.storage().persistent().has(k) {
-                panic!("graph entry expired - pay rent");
+                env.panic_with_error(ContractError::GraphEntryExpired);
             }
             #[cfg(test)]
             {
@@ -1914,7 +1927,7 @@ impl LinkoraContract {
                     ttl = 0;
                 }
                 if ttl <= LEDGER_THRESHOLD {
-                    panic!("graph entry expired - pay rent");
+                    env.panic_with_error(ContractError::GraphEntryExpired);
                 }
             }
         };
@@ -1963,7 +1976,7 @@ impl LinkoraContract {
 
             env.storage().persistent().set(
                 &StorageKey::FollowingCount(follower.clone()),
-                &(following_count + 1),
+                &math::raise(&env, math::add_u32(following_count, 1)),
             );
             Self::bump(&env, &StorageKey::FollowingCount(follower.clone()));
 
@@ -1988,7 +2001,7 @@ impl LinkoraContract {
 
             env.storage().persistent().set(
                 &StorageKey::FollowersCount(followee.clone()),
-                &(followers_count + 1),
+                &math::raise(&env, math::add_u32(followers_count, 1)),
             );
             Self::bump(&env, &StorageKey::FollowersCount(followee.clone()));
         }
@@ -2006,12 +2019,12 @@ impl LinkoraContract {
     pub fn batch_follow(env: Env, follower: Address, followees: Vec<Address>) {
         Self::bump_instance(&env);
         follower.require_auth();
-        validate_non_default_address(&env, "follower", &follower);
-        validate_address_list(&env, "followees", &followees);
+        validate_non_default_address(&env, &follower);
+        validate_address_list(&env, &followees);
         require_with_error!(
             &env,
             followees.len() <= MAX_BATCH_FOLLOW_SIZE,
-            "batch size must be at most 10"
+            ContractError::InvalidBatchSize
         );
         Self::require_not_paused(&env, PauseModule::Social);
 
@@ -2022,17 +2035,17 @@ impl LinkoraContract {
             .unwrap_or_else(|| Map::new(&env));
 
         for followee in followees.iter() {
-            validate_non_default_address(&env, "followee", &followee);
+            validate_non_default_address(&env, &followee);
             require_with_error!(
                 &env,
                 follower != followee,
-                "follower and followee must be different"
+                ContractError::SelfInteractionNotAllowed
             );
             require_with_error!(
                 &env,
                 !Self::is_blocked(env.clone(), followee.clone(), follower.clone())
                     && !Self::is_blocked(env.clone(), follower.clone(), followee.clone()),
-                "blocked"
+                ContractError::Blocked
             );
 
             // Match follow()'s graph-expiry guards during preflight so a later
@@ -2046,7 +2059,7 @@ impl LinkoraContract {
                         require_with_error!(
                             &env,
                             env.storage().persistent().has(&key),
-                            "graph entry expired - pay rent"
+                            ContractError::GraphEntryExpired
                         );
                         #[cfg(test)]
                         {
@@ -2057,7 +2070,7 @@ impl LinkoraContract {
                             require_with_error!(
                                 &env,
                                 ttl > LEDGER_THRESHOLD,
-                                "graph entry expired - pay rent"
+                                ContractError::GraphEntryExpired
                             );
                         }
                     }
@@ -2073,12 +2086,12 @@ impl LinkoraContract {
     pub fn unfollow(env: Env, follower: Address, followee: Address) {
         Self::bump_instance(&env);
         follower.require_auth();
-        validate_non_default_address(&env, "follower", &follower);
-        validate_non_default_address(&env, "followee", &followee);
+        validate_non_default_address(&env, &follower);
+        validate_non_default_address(&env, &followee);
         require_with_error!(
             &env,
             follower != followee,
-            "follower and followee must be different"
+            ContractError::SelfInteractionNotAllowed
         );
         Self::require_not_paused(&env, PauseModule::Social);
 
@@ -2108,19 +2121,21 @@ impl LinkoraContract {
     }
 
     pub fn get_following(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address> {
-        validate_non_default_address(&env, "user", &user);
-        assert!(
+        validate_non_default_address(&env, &user);
+        require_with_error!(
+            &env,
             limit > 0 && limit <= MAX_PAGINATION_LIMIT,
-            "limit must be between 1 and 50"
+            ContractError::InvalidPageLimit
         );
         Self::paginate_index(&env, &user, offset, limit, true)
     }
 
     pub fn get_followers(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address> {
-        validate_non_default_address(&env, "user", &user);
-        assert!(
+        validate_non_default_address(&env, &user);
+        require_with_error!(
+            &env,
             limit > 0 && limit <= MAX_PAGE_LIMIT,
-            "limit must be between 1 and 50"
+            ContractError::InvalidPageLimit
         );
         Self::paginate_index(&env, &user, offset, limit, false)
     }
@@ -2130,10 +2145,11 @@ impl LinkoraContract {
     /// follows. Paginated; at most `MAX_SUGGEST_SCAN` graph edges are inspected
     /// per call, so a page can come back short on dense graphs.
     pub fn get_suggested_follows(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address> {
-        validate_non_default_address(&env, "user", &user);
-        assert!(
+        validate_non_default_address(&env, &user);
+        require_with_error!(
+            &env,
             limit > 0 && limit <= MAX_PAGE_LIMIT,
-            "limit must be between 1 and 50"
+            ContractError::InvalidPageLimit
         );
 
         // `excluded` doubles as the dedup set: the user, their existing
@@ -2201,14 +2217,10 @@ impl LinkoraContract {
     pub fn migrate_follow_graph(env: Env, admin: Address, users: Vec<Address>) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
-        validate_address_list(&env, "users", &users);
-        require_with_error!(
-            &env,
-            users.len() <= 50,
-            "batch size must not exceed 50 users"
-        );
+        validate_address_list(&env, &users);
+        require_with_error!(&env, users.len() <= 50, ContractError::InvalidBatchSize);
 
         for user in users.iter() {
             let migrated_key = StorageKey::GraphMigrated(user.clone());
@@ -2242,9 +2254,10 @@ impl LinkoraContract {
                         let pos_key = StorageKey::FollowingPos(user.clone(), followee.clone());
                         env.storage().persistent().set(&pos_key, &count);
                         Self::bump(&env, &pos_key);
-                        env.storage()
-                            .persistent()
-                            .set(&StorageKey::FollowingCount(user.clone()), &(count + 1));
+                        env.storage().persistent().set(
+                            &StorageKey::FollowingCount(user.clone()),
+                            &math::raise(&env, math::add_u32(count, 1)),
+                        );
                         Self::bump(&env, &StorageKey::FollowingCount(user.clone()));
 
                         // Also write the followers side for the followee
@@ -2261,7 +2274,7 @@ impl LinkoraContract {
                         Self::bump(&env, &f_pos_key);
                         env.storage().persistent().set(
                             &StorageKey::FollowersCount(followee.clone()),
-                            &(f_count + 1),
+                            &math::raise(&env, math::add_u32(f_count, 1)),
                         );
                         Self::bump(&env, &StorageKey::FollowersCount(followee.clone()));
                     }
@@ -2296,9 +2309,10 @@ impl LinkoraContract {
                         let pos_key = StorageKey::FollowingPos(follower.clone(), user.clone());
                         env.storage().persistent().set(&pos_key, &count);
                         Self::bump(&env, &pos_key);
-                        env.storage()
-                            .persistent()
-                            .set(&StorageKey::FollowingCount(follower.clone()), &(count + 1));
+                        env.storage().persistent().set(
+                            &StorageKey::FollowingCount(follower.clone()),
+                            &math::raise(&env, math::add_u32(count, 1)),
+                        );
                         Self::bump(&env, &StorageKey::FollowingCount(follower.clone()));
 
                         // Append to user's followers index
@@ -2313,9 +2327,10 @@ impl LinkoraContract {
                         let f_pos_key = StorageKey::FollowersPos(user.clone(), follower.clone());
                         env.storage().persistent().set(&f_pos_key, &f_count);
                         Self::bump(&env, &f_pos_key);
-                        env.storage()
-                            .persistent()
-                            .set(&StorageKey::FollowersCount(user.clone()), &(f_count + 1));
+                        env.storage().persistent().set(
+                            &StorageKey::FollowersCount(user.clone()),
+                            &math::raise(&env, math::add_u32(f_count, 1)),
+                        );
                         Self::bump(&env, &StorageKey::FollowersCount(user.clone()));
                     }
                 }
@@ -2334,19 +2349,19 @@ impl LinkoraContract {
     pub fn block_user(env: Env, blocker: Address, blocked: Address, reason: Option<String>) {
         Self::bump_instance(&env);
         blocker.require_auth();
-        validate_non_default_address(&env, "blocker", &blocker);
-        validate_non_default_address(&env, "blocked", &blocked);
+        validate_non_default_address(&env, &blocker);
+        validate_non_default_address(&env, &blocked);
         if let Some(reason) = &reason {
             require_with_error!(
                 &env,
                 reason.len() <= MAX_BLOCK_REASON_LEN,
-                "block reason must be at most 280 characters"
+                ContractError::InvalidReason
             );
         }
         require_with_error!(
             &env,
             blocker != blocked,
-            "blocker and blocked must be different"
+            ContractError::SelfInteractionNotAllowed
         );
         Self::require_not_paused(&env, PauseModule::Social);
         let key = StorageKey::Blocks(blocker.clone());
@@ -2387,12 +2402,12 @@ impl LinkoraContract {
     pub fn unblock_user(env: Env, blocker: Address, blocked: Address) {
         Self::bump_instance(&env);
         blocker.require_auth();
-        validate_non_default_address(&env, "blocker", &blocker);
-        validate_non_default_address(&env, "blocked", &blocked);
+        validate_non_default_address(&env, &blocker);
+        validate_non_default_address(&env, &blocked);
         require_with_error!(
             &env,
             blocker != blocked,
-            "blocker and blocked must be different"
+            ContractError::SelfInteractionNotAllowed
         );
         Self::require_not_paused(&env, PauseModule::Social);
         let key = StorageKey::Blocks(blocker.clone());
@@ -2428,8 +2443,8 @@ impl LinkoraContract {
     }
 
     pub fn is_blocked(env: Env, blocker: Address, blocked: Address) -> bool {
-        validate_non_default_address(&env, "blocker", &blocker);
-        validate_non_default_address(&env, "blocked", &blocked);
+        validate_non_default_address(&env, &blocker);
+        validate_non_default_address(&env, &blocked);
         let blocks: Map<Address, ()> = env
             .storage()
             .persistent()
@@ -2443,7 +2458,7 @@ impl LinkoraContract {
     pub fn create_post(env: Env, author: Address, content: String) -> u64 {
         Self::bump_instance(&env);
         author.require_auth();
-        validate_non_default_address(&env, "author", &author);
+        validate_non_default_address(&env, &author);
         validate_content(&env, &content);
         Self::require_not_paused(&env, PauseModule::Posts);
 
@@ -2462,7 +2477,7 @@ impl LinkoraContract {
         let now = env.ledger().timestamp();
         if min_interval > 0 && last_ts > 0 && now > 0 && now.saturating_sub(last_ts) < min_interval
         {
-            panic!("rate limited");
+            env.panic_with_error(ContractError::RateLimited);
         }
         if now > 0 {
             env.storage().persistent().set(&last_key, &now);
@@ -2479,11 +2494,11 @@ impl LinkoraContract {
     pub fn batch_create_post(env: Env, author: Address, contents: Vec<String>) -> Vec<u64> {
         Self::bump_instance(&env);
         author.require_auth();
-        validate_non_default_address(&env, "author", &author);
+        validate_non_default_address(&env, &author);
         require_with_error!(
             &env,
             !contents.is_empty() && contents.len() <= MAX_BATCH_POST_SIZE,
-            "batch size must be between 1 and 10"
+            ContractError::InvalidBatchSize
         );
         Self::require_not_paused(&env, PauseModule::Posts);
 
@@ -2496,7 +2511,13 @@ impl LinkoraContract {
     }
 
     fn insert_post(env: &Env, author: Address, content: String) -> u64 {
-        let id: u64 = env.storage().instance().get(&POST_CT).unwrap_or(0u64) + 1;
+        let id: u64 = env
+            .storage()
+            .instance()
+            .get::<_, u64>(&POST_CT)
+            .unwrap_or(0u64)
+            .checked_add(1)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::MathOverflow));
         let key = StorageKey::Post(id);
         env.storage().persistent().set(
             &key,
@@ -2540,7 +2561,7 @@ impl LinkoraContract {
     }
 
     pub fn get_post(env: Env, id: u64) -> Option<Post> {
-        require_with_error!(&env, id > 0, "post id must be positive");
+        require_with_error!(&env, id > 0, ContractError::InvalidPostId);
         let key = StorageKey::Post(id);
         let result: Option<Post> = env.storage().persistent().get(&key);
         if result.is_some() {
@@ -2561,8 +2582,8 @@ impl LinkoraContract {
     ) {
         Self::bump_instance(&env);
         author.require_auth();
-        validate_non_default_address(&env, "author", &author);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &author);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         Self::require_not_paused(&env, PauseModule::Posts);
 
         let post_key = StorageKey::Post(post_id);
@@ -2571,9 +2592,9 @@ impl LinkoraContract {
             .persistent()
             .get(&post_key)
             .unwrap_or_else(|| {
-                panic!("post does not exist: {}", post_id);
+                env.panic_with_error(ContractError::PostNotFound);
             });
-        assert!(post.author == author, "only author can set content hash");
+        require_with_error!(&env, post.author == author, ContractError::NotPostAuthor);
 
         let hash_key = StorageKey::PostContentHash(post_id);
         env.storage().persistent().set(&hash_key, &content_hash);
@@ -2590,7 +2611,7 @@ impl LinkoraContract {
 
     /// Read the off-chain content hash anchored to a post, if one was set.
     pub fn get_post_content_hash(env: Env, post_id: u64) -> Option<BytesN<32>> {
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::PostContentHash(post_id);
         let result: Option<BytesN<32>> = env.storage().persistent().get(&key);
         if result.is_some() {
@@ -2622,13 +2643,13 @@ impl LinkoraContract {
         reveal_time: u64,
     ) -> u64 {
         Self::bump_instance(&env);
-        validate_non_default_address(&env, "author", &author);
+        validate_non_default_address(&env, &author);
         author.require_auth();
         Self::require_not_paused(&env, PauseModule::Posts);
         require_with_error!(
             &env,
             reveal_time > env.ledger().timestamp(),
-            "reveal time must be in the future"
+            ContractError::InvalidRevealTime
         );
 
         let placeholder = String::from_str(&env, COMMITTED_POST_PLACEHOLDER);
@@ -2667,9 +2688,9 @@ impl LinkoraContract {
     /// content does not hash to the committed hash ("content hash mismatch").
     pub fn reveal_post(env: Env, author: Address, post_id: u64, content: String) {
         Self::bump_instance(&env);
-        validate_non_default_address(&env, "author", &author);
+        validate_non_default_address(&env, &author);
         author.require_auth();
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         Self::require_not_paused(&env, PauseModule::Posts);
 
         let key = StorageKey::CommittedPost(post_id);
@@ -2677,18 +2698,23 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&key)
-            .unwrap_or_else(|| panic!("post is not committed: {}", post_id));
-        assert!(committed.author == author, "only author can reveal post");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PostNotCommitted));
+        require_with_error!(
+            &env,
+            committed.author == author,
+            ContractError::NotPostAuthor
+        );
         require_with_error!(
             &env,
             env.ledger().timestamp() >= committed.reveal_time,
-            "reveal time not reached"
+            ContractError::RevealTimeNotReached
         );
 
         validate_content(&env, &content);
-        assert!(
+        require_with_error!(
+            &env,
             Self::post_content_hash(&env, &content) == committed.content_hash,
-            "content hash mismatch"
+            ContractError::ContentHashMismatch
         );
 
         let post_key = StorageKey::Post(post_id);
@@ -2697,7 +2723,7 @@ impl LinkoraContract {
             .persistent()
             .get(&post_key)
             .unwrap_or_else(|| {
-                panic!("post does not exist: {}", post_id);
+                env.panic_with_error(ContractError::PostNotFound);
             });
         post.content = content;
         env.storage().persistent().set(&post_key, &post);
@@ -2717,7 +2743,7 @@ impl LinkoraContract {
     /// The commit state of a post, or `None` when the post is not committed
     /// (never committed, or already revealed).
     pub fn get_committed_post(env: Env, post_id: u64) -> Option<CommittedPost> {
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::CommittedPost(post_id);
         let result: Option<CommittedPost> = env.storage().persistent().get(&key);
         if result.is_some() {
@@ -2736,14 +2762,14 @@ impl LinkoraContract {
     pub fn delete_post(env: Env, author: Address, post_id: u64) {
         Self::bump_instance(&env);
         author.require_auth();
-        validate_non_default_address(&env, "author", &author);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &author);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         Self::require_not_paused(&env, PauseModule::Posts);
         let key = StorageKey::Post(post_id);
         let post: Post = env.storage().persistent().get(&key).unwrap_or_else(|| {
-            panic!("post does not exist: {}", post_id);
+            env.panic_with_error(ContractError::PostNotFound);
         });
-        assert!(post.author == author, "only author can delete post");
+        require_with_error!(&env, post.author == author, ContractError::NotPostAuthor);
         env.storage().persistent().remove(&key);
 
         let tombstone_key = StorageKey::DeletedPost(post_id);
@@ -2774,8 +2800,8 @@ impl LinkoraContract {
     pub fn remove_post(env: Env, caller: Address, post_id: u64) {
         Self::bump_instance(&env);
         caller.require_auth();
-        validate_non_default_address(&env, "caller", &caller);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &caller);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         Self::require_not_paused(&env, PauseModule::Posts);
 
         let post_key = StorageKey::Post(post_id);
@@ -2784,18 +2810,14 @@ impl LinkoraContract {
             .persistent()
             .get(&post_key)
             .unwrap_or_else(|| {
-                panic!("post does not exist: {}", post_id);
+                env.panic_with_error(ContractError::PostNotFound);
             });
 
         let is_author = post.author == caller;
         let is_moderator = Self::has_role_internal(&env, &caller, Role::Moderator)
             || Self::has_role_internal(&env, &caller, Role::Admin);
 
-        require_with_error!(
-            &env,
-            is_author || is_moderator,
-            "only author or moderator can remove post"
-        );
+        require_with_error!(&env, is_author || is_moderator, ContractError::Unauthorized);
 
         post.removed = true;
         env.storage().persistent().set(&post_key, &post);
@@ -2811,7 +2833,7 @@ impl LinkoraContract {
     pub fn set_min_post_interval_seconds(env: Env, admin: Address, interval: u64) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
         env.storage()
             .instance()
@@ -2832,9 +2854,10 @@ impl LinkoraContract {
     pub fn batch_cleanup_post(env: Env, post_id: u64, max_entries: u32) {
         Self::bump_instance(&env);
         let tombstone_key = StorageKey::DeletedPost(post_id);
-        assert!(
+        require_with_error!(
+            &env,
             env.storage().persistent().has(&tombstone_key),
-            "post not deleted"
+            ContractError::NotDeleted
         );
 
         let mut entries_removed = 0;
@@ -2932,10 +2955,11 @@ impl LinkoraContract {
     }
 
     pub fn get_posts_by_author(env: Env, author: Address, offset: u32, limit: u32) -> Vec<u64> {
-        validate_non_default_address(&env, "author", &author);
-        assert!(
+        validate_non_default_address(&env, &author);
+        require_with_error!(
+            &env,
             limit > 0 && limit <= MAX_PAGINATION_LIMIT,
-            "limit must be between 1 and 50"
+            ContractError::InvalidPageLimit
         );
 
         let key = StorageKey::AuthorPosts(author);
@@ -2959,9 +2983,10 @@ impl LinkoraContract {
     /// can come back shorter than `limit` after heavy deletion. Intended for
     /// minimal clients; the indexer remains the source of truth for feeds.
     pub fn get_recent_posts(env: Env, offset: u32, limit: u32) -> Vec<u64> {
-        assert!(
+        require_with_error!(
+            &env,
             limit > 0 && limit <= MAX_PAGE_LIMIT,
-            "limit must be between 1 and 50"
+            ContractError::InvalidPageLimit
         );
 
         let mut page = Vec::new(&env);
@@ -2993,8 +3018,8 @@ impl LinkoraContract {
     }
 
     fn like_post_inner(env: Env, user: Address, post_id: u64) {
-        validate_non_default_address(&env, "user", &user);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &user);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         Self::require_not_paused(&env, PauseModule::Posts);
 
         let like_key = StorageKey::Like(post_id, user.clone());
@@ -3007,17 +3032,17 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&post_key)
-            .expect("post not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PostNotFound));
         if Self::is_blocked(env.clone(), post.author.clone(), user.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
         if Self::is_blocked(env.clone(), user.clone(), post.author.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
 
         let mut post = post;
         let like_idx_key = StorageKey::PostLikersIdx(post_id, post.like_count as u32);
-        post.like_count += 1;
+        post.like_count = math::raise(&env, math::add_u64(post.like_count, 1));
         env.storage().persistent().set(&post_key, &post);
         Self::bump(&env, &post_key);
 
@@ -3062,15 +3087,15 @@ impl LinkoraContract {
     }
 
     pub fn get_like_count(env: Env, post_id: u64) -> u64 {
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::Post(post_id);
         let result: Option<Post> = env.storage().persistent().get(&key);
         result.map(|p| p.like_count).unwrap_or(0)
     }
 
     pub fn has_liked(env: Env, user: Address, post_id: u64) -> bool {
-        validate_non_default_address(&env, "user", &user);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &user);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::Like(post_id, user);
         env.storage().persistent().has(&key)
     }
@@ -3081,24 +3106,24 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Tips);
         tipper.require_auth();
-        validate_non_default_address(&env, "tipper", &tipper);
-        validate_non_default_address(&env, "token", &token);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
-        validate_amount(&env, "tip amount", amount);
+        validate_non_default_address(&env, &tipper);
+        validate_non_default_address(&env, &token);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
+        validate_amount(&env, amount);
 
         let key = StorageKey::Post(post_id);
         let mut post: Post = env.storage().persistent().get(&key).unwrap_or_else(|| {
-            panic!("post not found: {}", post_id);
+            env.panic_with_error(ContractError::PostNotFound);
         });
 
         if Self::is_blocked(env.clone(), post.author.clone(), tipper.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
         if Self::is_blocked(env.clone(), tipper.clone(), post.author.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
         if Self::is_blocked(env.clone(), tipper.clone(), post.author.clone()) {
-            panic!("blocked");
+            env.panic_with_error(ContractError::Blocked);
         }
 
         // Check tip cooldown: one tip per tipper per post per cooldown window.
@@ -3112,9 +3137,10 @@ impl LinkoraContract {
 
         if let Some(last_tip_ledger) = env.storage().temporary().get::<_, u32>(&cooldown_key) {
             let ledgers_elapsed = current_ledger.saturating_sub(last_tip_ledger);
-            assert!(
+            require_with_error!(
+                &env,
                 ledgers_elapsed >= cooldown_window,
-                "tip cooldown not expired"
+                ContractError::TipCooldownActive
             );
         }
 
@@ -3133,15 +3159,15 @@ impl LinkoraContract {
                 .persistent()
                 .set(&tc_idx_key, &(tipper.clone(), token.clone()));
             Self::bump(&env, &tc_idx_key);
-            env.storage().persistent().set(&tc_count_key, &(count + 1));
+            env.storage()
+                .persistent()
+                .set(&tc_count_key, &math::raise(&env, math::add_u32(count, 1)));
             Self::bump(&env, &tc_count_key);
         }
 
         let fee_bps = Self::get_fee_bps(env.clone());
-        let fee_amount =
-            (amount / 10_000) * fee_bps as i128 + (amount % 10_000) * fee_bps as i128 / 10_000;
-        let author_amount = amount - fee_amount;
-        post.tip_total += author_amount;
+        let (fee_amount, author_amount) = math::raise(&env, math::split_fee(amount, fee_bps));
+        post.tip_total = math::raise(&env, math::add(post.tip_total, author_amount));
         env.storage().persistent().set(&key, &post);
         Self::bump(&env, &key);
 
@@ -3152,7 +3178,7 @@ impl LinkoraContract {
                 .storage()
                 .instance()
                 .get(&TREASURY)
-                .expect("treasury not set");
+                .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
             token_client.transfer(&tipper, &treasury, &fee_amount);
         }
         token_client.transfer(&tipper, &post.author, &author_amount);
@@ -3178,7 +3204,16 @@ impl LinkoraContract {
         initial_admins: Vec<Address>,
         threshold: u32,
     ) {
-        Self::create_pool_with_gate(env, admin, pool_id, token, initial_admins, threshold, None, 0);
+        Self::create_pool_with_gate(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            None,
+            0,
+        );
     }
 
     pub fn create_pool_with_gate(
@@ -3194,21 +3229,26 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
-        validate_non_default_address(&env, "token", &token);
-        validate_address_list(&env, "initial_admins", &initial_admins);
+        validate_non_default_address(&env, &admin);
+        validate_non_default_address(&env, &token);
+        validate_address_list(&env, &initial_admins);
         validate_pool_admin_count(&env, &initial_admins);
         Self::require_role(&env, &admin, Role::Admin);
         let key = StorageKey::Pool(pool_id.clone());
-        assert!(!env.storage().persistent().has(&key), "pool exists");
-        assert!(
+        require_with_error!(
+            &env,
+            !env.storage().persistent().has(&key),
+            ContractError::PoolExists
+        );
+        require_with_error!(
+            &env,
             threshold > 0 && threshold <= initial_admins.len(),
-            "threshold cannot exceed admin count"
+            ContractError::InvalidThreshold
         );
 
         if let Some(ref gt) = gate_token {
-            validate_non_default_address(&env, "gate_token", gt);
-            assert!(min_balance > 0, "min balance must be positive");
+            validate_non_default_address(&env, gt);
+            require_with_error!(&env, min_balance > 0, ContractError::InvalidAmount);
             let gate_token_key = StorageKey::PoolGateToken(pool_id.clone());
             let gate_min_key = StorageKey::PoolGateMinBalance(pool_id.clone());
             env.storage().persistent().set(&gate_token_key, gt);
@@ -3245,28 +3285,36 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
         caller.require_auth();
-        validate_non_default_address(&env, "caller", &caller);
+        validate_non_default_address(&env, &caller);
 
         let key = StorageKey::Pool(pool_id.clone());
         let _pool: Pool = env
             .storage()
             .persistent()
             .get(&key)
-            .expect("pool not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
         let gate_token_key = StorageKey::PoolGateToken(pool_id.clone());
-        if let Some(gate_token) = env.storage().persistent().get::<_, Address>(&gate_token_key) {
+        if let Some(gate_token) = env
+            .storage()
+            .persistent()
+            .get::<_, Address>(&gate_token_key)
+        {
             let gate_min_key = StorageKey::PoolGateMinBalance(pool_id.clone());
             let min_balance: i128 = env.storage().persistent().get(&gate_min_key).unwrap_or(0);
             let token_client = token::Client::new(&env, &gate_token);
             let balance: i128 = token_client.balance(&caller);
             if balance < min_balance {
-                panic!("insufficient balance for pool entry");
+                env.panic_with_error(ContractError::GateBalanceTooLow);
             }
         }
 
         let member_key = StorageKey::PoolMember(pool_id.clone(), caller.clone());
-        assert!(!env.storage().persistent().has(&member_key), "already a member");
+        require_with_error!(
+            &env,
+            !env.storage().persistent().has(&member_key),
+            ContractError::AlreadyMember
+        );
         env.storage().persistent().set(&member_key, &true);
         Self::bump(&env, &member_key);
 
@@ -3292,19 +3340,19 @@ impl LinkoraContract {
     ) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
-        validate_non_default_address(&env, "depositor", &depositor);
-        validate_non_default_address(&env, "token", &token);
-        validate_amount(&env, "deposit amount", amount);
+        validate_non_default_address(&env, &depositor);
+        validate_non_default_address(&env, &token);
+        validate_amount(&env, amount);
         depositor.require_auth();
         let key = StorageKey::Pool(pool_id.clone());
         let mut pool: Pool = env
             .storage()
             .persistent()
             .get(&key)
-            .expect("pool not found");
-        assert!(pool.token == token, "wrong token for pool");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+        require_with_error!(&env, pool.token == token, ContractError::WrongToken);
 
-        pool.balance += amount;
+        pool.balance = math::raise(&env, math::add(pool.balance, amount));
         env.storage().persistent().set(&key, &pool);
         Self::bump(&env, &key);
 
@@ -3344,11 +3392,15 @@ impl LinkoraContract {
     ) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
-        validate_address_list(&env, "signers", &signers);
-        validate_non_default_address(&env, "recipient", &recipient);
-        validate_amount(&env, "withdraw amount", amount);
+        validate_address_list(&env, &signers);
+        validate_non_default_address(&env, &recipient);
+        validate_amount(&env, amount);
         if let Some(deadline) = deadline {
-            assert!(env.ledger().timestamp() <= deadline, "deadline expired");
+            require_with_error!(
+                &env,
+                env.ledger().timestamp() <= deadline,
+                ContractError::DeadlineExpired
+            );
         }
 
         let key = StorageKey::Pool(pool_id.clone());
@@ -3356,28 +3408,33 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&key)
-            .expect("pool not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        require_with_error!(
+            &env,
+            signers.len() >= pool.threshold,
+            ContractError::InsufficientSigners
+        );
         let mut seen_signers: Map<Address, ()> = Map::new(&env);
         for signer in signers.iter() {
             require_with_error!(
                 &env,
                 !seen_signers.contains_key(signer.clone()),
-                "signers must not contain duplicate addresses"
+                ContractError::DuplicateSigner
             );
             seen_signers.set(signer.clone(), ());
         }
         for signer in signers.iter() {
-            assert!(
+            require_with_error!(
+                &env,
                 pool.admins.iter().any(|x| x == signer),
-                "unauthorized signer"
+                ContractError::UnauthorizedSigner
             );
             signer.require_auth();
         }
-        assert!(pool.balance >= amount, "low balance");
+        require_with_error!(&env, pool.balance >= amount, ContractError::LowBalance);
 
-        let received = pool_withdraw_received_amount(amount);
+        let received = math::raise(&env, pool_withdraw_received_amount(amount));
         if let Some(min_out) = min_out_amount {
             if received < min_out {
                 WithdrawalSlippageExceededEvent {
@@ -3388,11 +3445,11 @@ impl LinkoraContract {
                     min_out_amount: min_out,
                 }
                 .publish(&env);
-                panic!("slippage exceeded");
+                env.panic_with_error(ContractError::SlippageExceeded);
             }
         }
 
-        pool.balance -= amount;
+        pool.balance = math::raise(&env, math::sub(pool.balance, amount));
         env.storage().persistent().set(&key, &pool);
         Self::bump(&env, &key);
         token::Client::new(&env, &pool.token).transfer(
@@ -3431,27 +3488,33 @@ impl LinkoraContract {
     pub fn add_pool_admin(env: Env, signers: Vec<Address>, pool_id: Symbol, new_admin: Address) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
-        validate_address_list(&env, "signers", &signers);
-        validate_non_default_address(&env, "new_admin", &new_admin);
+        validate_address_list(&env, &signers);
+        validate_non_default_address(&env, &new_admin);
         let key = StorageKey::Pool(pool_id.clone());
         let mut pool: Pool = env
             .storage()
             .persistent()
             .get(&key)
-            .expect("pool not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        require_with_error!(
+            &env,
+            signers.len() >= pool.threshold,
+            ContractError::InsufficientSigners
+        );
         for signer in signers.iter() {
-            assert!(
+            require_with_error!(
+                &env,
                 pool.admins.iter().any(|x| x == signer),
-                "unauthorized signer"
+                ContractError::UnauthorizedSigner
             );
             signer.require_auth();
         }
 
-        assert!(
+        require_with_error!(
+            &env,
             !pool.admins.iter().any(|x| x == new_admin),
-            "admin already exists"
+            ContractError::PoolAdminExists
         );
 
         pool.admins.push_back(new_admin.clone());
@@ -3469,20 +3532,25 @@ impl LinkoraContract {
     pub fn remove_pool_admin(env: Env, signers: Vec<Address>, pool_id: Symbol, admin: Address) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
-        validate_address_list(&env, "signers", &signers);
-        validate_non_default_address(&env, "admin", &admin);
+        validate_address_list(&env, &signers);
+        validate_non_default_address(&env, &admin);
         let key = StorageKey::Pool(pool_id.clone());
         let mut pool: Pool = env
             .storage()
             .persistent()
             .get(&key)
-            .expect("pool not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        require_with_error!(
+            &env,
+            signers.len() >= pool.threshold,
+            ContractError::InsufficientSigners
+        );
         for signer in signers.iter() {
-            assert!(
+            require_with_error!(
+                &env,
                 pool.admins.iter().any(|x| x == signer),
-                "unauthorized signer"
+                ContractError::UnauthorizedSigner
             );
             signer.require_auth();
         }
@@ -3496,10 +3564,15 @@ impl LinkoraContract {
         }
         pool.admins = new_admins;
 
-        assert!(pool.admins.len() < initial_len, "admin not found");
-        assert!(
+        require_with_error!(
+            &env,
+            pool.admins.len() < initial_len,
+            ContractError::PoolAdminNotFound
+        );
+        require_with_error!(
+            &env,
             pool.threshold <= pool.admins.len(),
-            "threshold unreachable after removal"
+            ContractError::InvalidThreshold
         );
 
         env.storage().persistent().set(&key, &pool);
@@ -3516,27 +3589,39 @@ impl LinkoraContract {
     pub fn update_pool_threshold(env: Env, signers: Vec<Address>, pool_id: Symbol, threshold: u32) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
-        validate_address_list(&env, "signers", &signers);
-        validate_u32_range(&env, "threshold", threshold, 1, MAX_QUORUM);
+        validate_address_list(&env, &signers);
+        validate_u32_range(
+            &env,
+            threshold,
+            1,
+            MAX_QUORUM,
+            ContractError::InvalidThreshold,
+        );
         let key = StorageKey::Pool(pool_id.clone());
         let mut pool: Pool = env
             .storage()
             .persistent()
             .get(&key)
-            .expect("pool not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        require_with_error!(
+            &env,
+            signers.len() >= pool.threshold,
+            ContractError::InsufficientSigners
+        );
         for signer in signers.iter() {
-            assert!(
+            require_with_error!(
+                &env,
                 pool.admins.iter().any(|x| x == signer),
-                "unauthorized signer"
+                ContractError::UnauthorizedSigner
             );
             signer.require_auth();
         }
 
-        assert!(
+        require_with_error!(
+            &env,
             threshold <= pool.admins.len(),
-            "threshold cannot exceed admin count"
+            ContractError::InvalidThreshold
         );
 
         let old_threshold = pool.threshold;
@@ -3558,11 +3643,11 @@ impl LinkoraContract {
     pub fn set_fee(env: Env, admin: Address, fee_bps: u32) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
         validate_protocol_fee(&env, fee_bps);
         Self::require_not_paused(&env, PauseModule::Governance);
-        assert!(fee_bps <= 10_000, "invalid fee");
+        require_with_error!(&env, fee_bps <= 10_000, ContractError::InvalidBps);
         let old_fee_bps = Self::get_fee_bps(env.clone());
         env.storage().instance().set(&FEE_BPS, &fee_bps);
         FeeUpdatedEvent {
@@ -3577,11 +3662,12 @@ impl LinkoraContract {
     pub fn set_treasury(env: Env, admin: Address, treasury: Address) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
-        validate_non_default_address(&env, "treasury", &treasury);
+        validate_non_default_address(&env, &treasury);
         Self::require_not_paused(&env, PauseModule::Governance);
-        let old_treasury = Self::get_treasury(env.clone()).expect("treasury not set");
+        let old_treasury = Self::get_treasury(env.clone())
+            .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
         env.storage().instance().set(&TREASURY, &treasury);
         TreasuryUpdatedEvent {
             version: EVENT_VERSION,
@@ -3603,11 +3689,17 @@ impl LinkoraContract {
     pub fn set_tip_cooldown_window(env: Env, admin: Address, cooldown_ledgers: u32) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
-        validate_u32_range(&env, "cooldown_ledgers", cooldown_ledgers, 1, u32::MAX);
+        validate_u32_range(
+            &env,
+            cooldown_ledgers,
+            1,
+            u32::MAX,
+            ContractError::InvalidCooldown,
+        );
         Self::require_not_paused(&env, PauseModule::Tips);
-        assert!(cooldown_ledgers > 0, "cooldown must be positive");
+        require_with_error!(&env, cooldown_ledgers > 0, ContractError::InvalidCooldown);
         env.storage()
             .instance()
             .set(&TIP_COOLDOWN_WINDOW, &cooldown_ledgers);
@@ -3624,14 +3716,14 @@ impl LinkoraContract {
     pub fn set_upgrade_timelock(env: Env, admin: Address, timelock_ledgers: u32) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
         validate_u32_range(
             &env,
-            "upgrade_timelock_ledgers",
             timelock_ledgers,
             1,
             MAX_UPGRADE_TIMELOCK_LEDGERS,
+            ContractError::InvalidTimeLock,
         );
 
         let mut state: ContractState =
@@ -3668,30 +3760,30 @@ impl LinkoraContract {
     ) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
-        validate_u32_range(&env, "quorum", quorum, 1, MAX_QUORUM);
+        validate_u32_range(&env, quorum, 1, MAX_QUORUM, ContractError::InvalidQuorum);
         validate_u32_range(
             &env,
-            "time_lock_ledgers",
             time_lock_ledgers,
             1,
             MAX_GOV_TIME_LOCK_LEDGERS,
+            ContractError::InvalidTimeLock,
         );
         validate_u32_range(
             &env,
-            "vote_window_ledgers",
             vote_window_ledgers,
             1,
             u32::MAX,
+            ContractError::InvalidVoteWindow,
         );
         validate_quorum_floor(&env, quorum_floor, quorum);
         validate_u32_range(
             &env,
-            "quorum_decay_rate_bps",
             quorum_decay_rate_bps,
             0,
             MAX_FEE_BPS,
+            ContractError::InvalidBps,
         );
 
         let config = GovConfig {
@@ -3713,7 +3805,7 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&key)
-            .expect("governance not configured");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::GovernanceNotConfigured));
         Self::bump(&env, &key);
         config
     }
@@ -3729,41 +3821,53 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
         proposer.require_auth();
-        validate_non_default_address(&env, "proposer", &proposer);
+        validate_non_default_address(&env, &proposer);
         validate_gov_parameter(&env, &parameter);
         require_with_error!(
             &env,
             new_value <= u32::MAX as u64,
-            "new_value must fit in u32"
+            ContractError::InvalidProposalValue
         );
         let new_value_u32 = new_value as u32;
         match parameter {
-            GovParameter::FeeBps | GovParameter::ModerationSlashBps => {
-                validate_u32_range(&env, "new_value", new_value_u32, 0, MAX_FEE_BPS)
-            }
-            GovParameter::GovQuorum => {
-                validate_u32_range(&env, "new_value", new_value_u32, 1, MAX_QUORUM)
-            }
+            GovParameter::FeeBps | GovParameter::ModerationSlashBps => validate_u32_range(
+                &env,
+                new_value_u32,
+                0,
+                MAX_FEE_BPS,
+                ContractError::InvalidProposalValue,
+            ),
+            GovParameter::GovQuorum => validate_u32_range(
+                &env,
+                new_value_u32,
+                1,
+                MAX_QUORUM,
+                ContractError::InvalidProposalValue,
+            ),
             GovParameter::GovTimeLock => validate_u32_range(
                 &env,
-                "time_lock_ledgers",
                 new_value_u32,
                 1,
                 MAX_GOV_TIME_LOCK_LEDGERS,
+                ContractError::InvalidProposalValue,
             ),
-            GovParameter::GovVoteWindow | GovParameter::TipCooldownWindow => {
-                validate_u32_range(&env, "new_value", new_value_u32, 1, u32::MAX)
-            }
+            GovParameter::GovVoteWindow | GovParameter::TipCooldownWindow => validate_u32_range(
+                &env,
+                new_value_u32,
+                1,
+                u32::MAX,
+                ContractError::InvalidProposalValue,
+            ),
             GovParameter::Treasury => {
                 require_with_error!(
                     &env,
                     new_address.is_some(),
-                    "treasury proposals require new_address"
+                    ContractError::MissingProposalAddress
                 );
             }
         }
         if let Some(address) = &new_address {
-            validate_non_default_address(&env, "new_address", address);
+            validate_non_default_address(&env, address);
         }
 
         let has_metadata = !metadata.title.is_empty()
@@ -3773,17 +3877,17 @@ impl LinkoraContract {
             require_with_error!(
                 &env,
                 !metadata.title.is_empty() && metadata.title.len() <= 100,
-                "proposal title must be 1-100 characters"
+                ContractError::InvalidProposalMetadata
             );
             require_with_error!(
                 &env,
                 !metadata.description.is_empty() && metadata.description.len() <= 1000,
-                "proposal description must be 1-1000 characters"
+                ContractError::InvalidProposalMetadata
             );
             require_with_error!(
                 &env,
                 metadata.rationale.len() <= 5000,
-                "proposal rationale must be at most 5000 characters"
+                ContractError::InvalidProposalMetadata
             );
         }
 
@@ -3792,11 +3896,17 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&config_key)
-            .expect("governance not configured");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::GovernanceNotConfigured));
         Self::bump(&env, &config_key);
 
         let count_key = StorageKey::GovProposalCount;
-        let id: u64 = env.storage().persistent().get(&count_key).unwrap_or(0u64) + 1;
+        let id: u64 = env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&count_key)
+            .unwrap_or(0u64)
+            .checked_add(1)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::MathOverflow));
 
         let proposal = GovProposal {
             id,
@@ -3839,8 +3949,8 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
         voter.require_auth();
-        validate_non_default_address(&env, "voter", &voter);
-        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+        validate_non_default_address(&env, &voter);
+        require_with_error!(&env, proposal_id > 0, ContractError::InvalidProposalId);
 
         let config_key = StorageKey::GovConfig;
         Self::bump(&env, &config_key);
@@ -3850,21 +3960,35 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&proposal_key)
-            .expect("proposal not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ProposalNotFound));
 
-        assert!(proposal.status == GovStatus::Active, "proposal not active");
+        require_with_error!(
+            &env,
+            proposal.status == GovStatus::Active,
+            ContractError::ProposalNotActive
+        );
 
         let current_ledger = env.ledger().sequence();
-        let vote_deadline = proposal.created_ledger + proposal.vote_window_ledgers;
-        assert!(current_ledger <= vote_deadline, "vote window closed");
+        let vote_deadline = proposal
+            .created_ledger
+            .saturating_add(proposal.vote_window_ledgers);
+        require_with_error!(
+            &env,
+            current_ledger <= vote_deadline,
+            ContractError::ProposalExpired
+        );
 
         let vote_key = StorageKey::GovVote(proposal_id, voter.clone());
-        assert!(!env.storage().persistent().has(&vote_key), "already voted");
+        require_with_error!(
+            &env,
+            !env.storage().persistent().has(&vote_key),
+            ContractError::AlreadyVoted
+        );
 
         if support {
-            proposal.votes_for += 1;
+            proposal.votes_for = math::raise(&env, math::add_u32(proposal.votes_for, 1));
         } else {
-            proposal.votes_against += 1;
+            proposal.votes_against = math::raise(&env, math::add_u32(proposal.votes_against, 1));
         }
 
         env.storage().persistent().set(&vote_key, &true);
@@ -3886,9 +4010,13 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
         delegator.require_auth();
-        validate_non_default_address(&env, "delegator", &delegator);
-        validate_non_default_address(&env, "delegate", &delegate);
-        require_with_error!(&env, delegator != delegate, "cannot delegate to self");
+        validate_non_default_address(&env, &delegator);
+        validate_non_default_address(&env, &delegate);
+        require_with_error!(
+            &env,
+            delegator != delegate,
+            ContractError::SelfInteractionNotAllowed
+        );
 
         let delegation_key = StorageKey::GovDelegation(delegator.clone());
         env.storage().persistent().set(&delegation_key, &delegate);
@@ -3899,7 +4027,7 @@ impl LinkoraContract {
     pub fn gov_revoke_delegation(env: Env, delegator: Address) {
         Self::bump_instance(&env);
         delegator.require_auth();
-        validate_non_default_address(&env, "delegator", &delegator);
+        validate_non_default_address(&env, &delegator);
 
         let delegation_key = StorageKey::GovDelegation(delegator.clone());
         env.storage().persistent().remove(&delegation_key);
@@ -3920,7 +4048,7 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&proposal_key)
-            .expect("proposal not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ProposalNotFound));
         Self::bump(&env, &proposal_key);
 
         let elapsed = env
@@ -3940,14 +4068,14 @@ impl LinkoraContract {
     pub fn gov_execute(env: Env, proposal_id: u64) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
-        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+        require_with_error!(&env, proposal_id > 0, ContractError::InvalidProposalId);
 
         let config_key = StorageKey::GovConfig;
         let config: GovConfig = env
             .storage()
             .persistent()
             .get(&config_key)
-            .expect("governance not configured");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::GovernanceNotConfigured));
         Self::bump(&env, &config_key);
 
         let proposal_key = StorageKey::GovProposal(proposal_id);
@@ -3955,61 +4083,88 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&proposal_key)
-            .expect("proposal not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ProposalNotFound));
 
-        assert!(proposal.status == GovStatus::Active, "proposal not active");
+        require_with_error!(
+            &env,
+            proposal.status == GovStatus::Active,
+            ContractError::ProposalNotActive
+        );
 
         let current_ledger = env.ledger().sequence();
-        let vote_end = proposal.created_ledger + proposal.vote_window_ledgers;
+        let vote_end = proposal
+            .created_ledger
+            .saturating_add(proposal.vote_window_ledgers);
         let execution_after = vote_end as u64 + proposal.time_lock_ledgers as u64;
-        assert!(
+        require_with_error!(
+            &env,
             (current_ledger as u64) >= execution_after,
-            "time-lock not expired"
+            ContractError::TimeLockNotExpired
         );
 
         // Check proposal expiry window (Issue #1663).
         // Proposals cannot be executed after their expiry window closes.
         if proposal.expiry_ledgers > 0 {
             let expiry_deadline = proposal.created_ledger as u64 + proposal.expiry_ledgers as u64;
-            assert!(
+            require_with_error!(
+                &env,
                 (current_ledger as u64) < expiry_deadline,
-                "proposal has expired"
+                ContractError::ProposalExpired
             );
         }
 
-        let total_votes = proposal.votes_for + proposal.votes_against;
-        assert!(total_votes > 0, "no votes cast");
+        let total_votes = math::raise(
+            &env,
+            math::add_u32(proposal.votes_for, proposal.votes_against),
+        );
+        require_with_error!(&env, total_votes > 0, ContractError::NoVotesCast);
 
         let approval_pct = (proposal.votes_for as u64 * 100) / total_votes as u64;
         let eff_quorum = Self::effective_quorum(env.clone(), proposal_id) as u64;
-        assert!(approval_pct >= eff_quorum, "quorum not met");
+        require_with_error!(
+            &env,
+            approval_pct >= eff_quorum,
+            ContractError::QuorumNotMet
+        );
 
         match proposal.parameter {
             GovParameter::FeeBps => {
                 let val = proposal.new_value as u32;
-                validate_u32_range(&env, "fee_bps", val, 0, MAX_FEE_BPS);
+                validate_u32_range(
+                    &env,
+                    val,
+                    0,
+                    MAX_FEE_BPS,
+                    ContractError::InvalidProposalValue,
+                );
                 env.storage().instance().set(&FEE_BPS, &val);
             }
             GovParameter::Treasury => {
                 let addr = proposal
                     .new_address
                     .clone()
-                    .expect("treasury proposal missing new_address");
-                validate_non_default_address(&env, "new_address", &addr);
+                    .unwrap_or_else(|| env.panic_with_error(ContractError::MissingProposalAddress));
+                validate_non_default_address(&env, &addr);
                 env.storage().instance().set(&TREASURY, &addr);
             }
             GovParameter::TipCooldownWindow => {
                 let val = proposal.new_value as u32;
-                validate_u32_range(&env, "cooldown_ledgers", val, 1, u32::MAX);
+                validate_u32_range(&env, val, 1, u32::MAX, ContractError::InvalidProposalValue);
                 env.storage().instance().set(&TIP_COOLDOWN_WINDOW, &val);
             }
             GovParameter::GovQuorum => {
                 let val = proposal.new_value as u32;
-                validate_u32_range(&env, "quorum", val, 1, MAX_QUORUM);
+                validate_u32_range(
+                    &env,
+                    val,
+                    1,
+                    MAX_QUORUM,
+                    ContractError::InvalidProposalValue,
+                );
                 require_with_error!(
                     &env,
                     val >= proposal.quorum_floor,
-                    "quorum must be >= quorum_floor"
+                    ContractError::InvalidProposalValue
                 );
                 let mut cfg = config.clone();
                 cfg.quorum = val;
@@ -4017,21 +4172,33 @@ impl LinkoraContract {
             }
             GovParameter::GovTimeLock => {
                 let val = proposal.new_value as u32;
-                validate_u32_range(&env, "time_lock_ledgers", val, 1, MAX_GOV_TIME_LOCK_LEDGERS);
+                validate_u32_range(
+                    &env,
+                    val,
+                    1,
+                    MAX_GOV_TIME_LOCK_LEDGERS,
+                    ContractError::InvalidProposalValue,
+                );
                 let mut cfg = config.clone();
                 cfg.time_lock_ledgers = val;
                 env.storage().persistent().set(&StorageKey::GovConfig, &cfg);
             }
             GovParameter::GovVoteWindow => {
                 let val = proposal.new_value as u32;
-                validate_u32_range(&env, "vote_window_ledgers", val, 1, u32::MAX);
+                validate_u32_range(&env, val, 1, u32::MAX, ContractError::InvalidProposalValue);
                 let mut cfg = config.clone();
                 cfg.vote_window_ledgers = val;
                 env.storage().persistent().set(&StorageKey::GovConfig, &cfg);
             }
             GovParameter::ModerationSlashBps => {
                 let val = proposal.new_value as u32;
-                validate_u32_range(&env, "moderation_slash_bps", val, 0, MAX_FEE_BPS);
+                validate_u32_range(
+                    &env,
+                    val,
+                    0,
+                    MAX_FEE_BPS,
+                    ContractError::InvalidProposalValue,
+                );
                 env.storage().instance().set(&MODERATION_SLASH_BPS, &val);
             }
         }
@@ -4052,15 +4219,15 @@ impl LinkoraContract {
     pub fn gov_veto(env: Env, signers: Vec<Address>, pool_id: Symbol, proposal_id: u64) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
-        validate_address_list(&env, "signers", &signers);
-        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+        validate_address_list(&env, &signers);
+        require_with_error!(&env, proposal_id > 0, ContractError::InvalidProposalId);
 
         let config_key = StorageKey::GovConfig;
         let config: GovConfig = env
             .storage()
             .persistent()
             .get(&config_key)
-            .expect("governance not configured");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::GovernanceNotConfigured));
         Self::bump(&env, &config_key);
 
         let proposal_key = StorageKey::GovProposal(proposal_id);
@@ -4068,16 +4235,23 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&proposal_key)
-            .expect("proposal not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ProposalNotFound));
 
-        assert!(proposal.status == GovStatus::Active, "proposal not active");
+        require_with_error!(
+            &env,
+            proposal.status == GovStatus::Active,
+            ContractError::ProposalNotActive
+        );
 
         let current_ledger = env.ledger().sequence();
-        let vote_end = proposal.created_ledger + proposal.vote_window_ledgers;
-        let time_lock_end = vote_end + config.time_lock_ledgers;
-        assert!(
+        let vote_end = proposal
+            .created_ledger
+            .saturating_add(proposal.vote_window_ledgers);
+        let time_lock_end = vote_end.saturating_add(config.time_lock_ledgers);
+        require_with_error!(
+            &env,
             current_ledger >= vote_end && current_ledger < time_lock_end,
-            "veto only during time-lock window"
+            ContractError::VetoWindowClosed
         );
 
         let pool_key = StorageKey::Pool(pool_id);
@@ -4085,14 +4259,19 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&pool_key)
-            .expect("pool not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
         Self::bump(&env, &pool_key);
 
-        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        require_with_error!(
+            &env,
+            signers.len() >= pool.threshold,
+            ContractError::InsufficientSigners
+        );
         for signer in signers.iter() {
-            assert!(
+            require_with_error!(
+                &env,
                 pool.admins.iter().any(|x| x == signer),
-                "unauthorized signer"
+                ContractError::UnauthorizedSigner
             );
             signer.require_auth();
         }
@@ -4109,13 +4288,13 @@ impl LinkoraContract {
     }
 
     pub fn gov_get_proposal(env: Env, proposal_id: u64) -> GovProposal {
-        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+        require_with_error!(&env, proposal_id > 0, ContractError::InvalidProposalId);
         let key = StorageKey::GovProposal(proposal_id);
         let proposal: GovProposal = env
             .storage()
             .persistent()
             .get(&key)
-            .expect("proposal not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ProposalNotFound));
         Self::bump(&env, &key);
         proposal
     }
@@ -4130,13 +4309,13 @@ impl LinkoraContract {
     pub fn register_oracle(env: Env, admin: Address, name: Symbol, pubkey: BytesN<32>) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
         let key = StorageKey::OracleKey(name.clone());
         require_with_error!(
             &env,
             !env.storage().persistent().has(&key),
-            "oracle already registered; use rotate_oracle"
+            ContractError::OracleAlreadyRegistered
         );
         env.storage().persistent().set(&key, &pubkey);
         Self::bump(&env, &key);
@@ -4156,14 +4335,14 @@ impl LinkoraContract {
     pub fn rotate_oracle(env: Env, admin: Address, name: Symbol, new_pubkey: BytesN<32>) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
         let key = StorageKey::OracleKey(name.clone());
         let old_pubkey: BytesN<32> = env
             .storage()
             .persistent()
             .get(&key)
-            .expect("oracle not registered");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::OracleNotRegistered));
         env.storage().persistent().set(&key, &new_pubkey);
         Self::bump(&env, &key);
         OracleRotatedEvent {
@@ -4190,22 +4369,24 @@ impl LinkoraContract {
         window_start: u64,
         window_end: u64,
     ) -> bool {
-        validate_non_default_address(&env, "creator", &creator);
-        assert!(
+        validate_non_default_address(&env, &creator);
+        require_with_error!(
+            &env,
             window_start <= window_end,
-            "window_start must be <= window_end"
+            ContractError::InvalidAttestationWindow
         );
         let current_time = env.ledger().timestamp();
-        assert!(
+        require_with_error!(
+            &env,
             current_time >= window_start && current_time <= window_end,
-            "attestation outside time window"
+            ContractError::InvalidAttestationWindow
         );
         let oracle_key = StorageKey::OracleKey(oracle_name.clone());
         let pubkey: BytesN<32> = env
             .storage()
             .persistent()
             .get(&oracle_key)
-            .expect("oracle not registered");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::OracleNotRegistered));
         Self::bump(&env, &oracle_key);
 
         // Compute sha256 digest of the report bytes.
@@ -4213,9 +4394,10 @@ impl LinkoraContract {
 
         // Replay protection: reject if this exact report has been attested before.
         let nullifier_key = StorageKey::AttestationNullifier(report_hash.clone());
-        assert!(
+        require_with_error!(
+            &env,
             !env.storage().persistent().has(&nullifier_key),
-            "attestation already submitted"
+            ContractError::AttestationReplayed
         );
 
         // Verify Ed25519 signature: ed25519_verify(pubkey, message, signature).
@@ -4243,19 +4425,23 @@ impl LinkoraContract {
 
     pub fn upgrade(env: Env, upgrader: Address, new_wasm_hash: BytesN<32>) {
         Self::bump_instance(&env);
-        let mut state: ContractState = env.storage().instance().get(&CONTRACT_STATE).unwrap();
+        let mut state: ContractState = env
+            .storage()
+            .instance()
+            .get(&CONTRACT_STATE)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::NotInitialized));
         upgrader.require_auth();
-        validate_non_default_address(&env, "upgrader", &upgrader);
+        validate_non_default_address(&env, &upgrader);
         Self::require_role(&env, &upgrader, Role::Upgrader);
         require_with_error!(
             &env,
             new_wasm_hash != BytesN::from_array(&env, &[0u8; 32]),
-            "wasm hash must not be empty"
+            ContractError::InvalidWasmHash
         );
         state.version = state
             .version
             .checked_add(1)
-            .expect("contract version overflow");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::MathOverflow));
         state.implementation_wasm_hash = Some(new_wasm_hash.clone());
         env.storage().instance().set(&CONTRACT_STATE, &state);
         Self::require_not_paused(&env, PauseModule::Governance);
@@ -4269,8 +4455,8 @@ impl LinkoraContract {
     }
 
     pub fn execute_upgrade(env: Env, admin: Address) {
-        let proposal =
-            Self::get_upgrade_proposal_impl(env.clone()).expect("no upgrade proposal found");
+        let proposal = Self::get_upgrade_proposal_impl(env.clone())
+            .unwrap_or_else(|| env.panic_with_error(ContractError::UpgradeNotProposed));
         Self::execute_upgrade_pinned(env, admin, proposal.new_wasm_hash);
     }
 
@@ -4279,23 +4465,23 @@ impl LinkoraContract {
     pub fn pay_rent(env: Env, user: Address, token: Address, amount: i128) {
         Self::bump_instance(&env);
         user.require_auth();
-        validate_non_default_address(&env, "user", &user);
-        validate_non_default_address(&env, "token", &token);
-        validate_amount(&env, "rent amount", amount);
+        validate_non_default_address(&env, &user);
+        validate_non_default_address(&env, &token);
+        validate_amount(&env, amount);
 
         let profile: Profile = env
             .storage()
             .persistent()
             .get(&StorageKey::Profile(user.clone()))
-            .expect("profile not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ProfileNotFound));
         require_with_error!(
             &env,
             profile.creator_token == token,
-            "token must match profile creator token"
+            ContractError::WrongToken
         );
 
         let rent_rate_bps = Self::get_rent_rate_bps(env.clone());
-        assert!(rent_rate_bps > 0, "rent rate bps must be positive");
+        require_with_error!(&env, rent_rate_bps > 0, ContractError::InvalidBps);
 
         let decimals = token::Client::new(&env, &token).decimals();
         let mut base = 1_i128;
@@ -4312,14 +4498,14 @@ impl LinkoraContract {
             .checked_mul(10_000)
             .unwrap_or_else(|| env.panic_with_error(ContractError::MathOverflow));
         let ledgers_to_extend = scaled_amount / divisor;
-        assert!(ledgers_to_extend > 0, "amount too small for rent rate");
+        require_with_error!(&env, ledgers_to_extend > 0, ContractError::InvalidAmount);
 
         // Collect token payment to Treasury
         let treasury: Address = env
             .storage()
             .instance()
             .get(&TREASURY)
-            .expect("treasury not set");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
         token::Client::new(&env, &token).transfer(&user, &treasury, &amount);
 
         // Gather all user's keys and extend them
@@ -4366,26 +4552,30 @@ impl LinkoraContract {
     ) {
         Self::bump_instance(&env);
         reporter.require_auth();
-        validate_non_default_address(&env, "reporter", &reporter);
-        validate_non_default_address(&env, "token", &token);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
-        validate_amount(&env, "stake amount", stake_amount);
+        validate_non_default_address(&env, &reporter);
+        validate_non_default_address(&env, &token);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
+        validate_amount(&env, stake_amount);
 
         let post_key = StorageKey::Post(post_id);
         let post: Post = env
             .storage()
             .persistent()
             .get(&post_key)
-            .unwrap_or_else(|| panic!("post does not exist"));
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PostNotFound));
 
-        assert!(reporter != post.author, "cannot report own post");
+        require_with_error!(
+            &env,
+            reporter != post.author,
+            ContractError::SelfInteractionNotAllowed
+        );
 
         let report_key = StorageKey::Report(post_id, reporter.clone());
         if env.storage().persistent().has(&report_key) {
-            panic!("already reported");
+            env.panic_with_error(ContractError::AlreadyReported);
         }
 
-        assert!(stake_amount > 0, "stake amount must be positive");
+        require_with_error!(&env, stake_amount > 0, ContractError::InvalidAmount);
 
         let open_count: u32 = env
             .storage()
@@ -4395,11 +4585,12 @@ impl LinkoraContract {
         require_with_error!(
             &env,
             open_count < MAX_OPEN_REPORTS,
-            "open reports limit reached"
+            ContractError::TooManyOpenReports
         );
-        env.storage()
-            .instance()
-            .set(&OPEN_REPORT_COUNT, &(open_count + 1));
+        env.storage().instance().set(
+            &OPEN_REPORT_COUNT,
+            &math::raise(&env, math::add_u32(open_count, 1)),
+        );
 
         token::Client::new(&env, &token).transfer(
             &reporter,
@@ -4417,7 +4608,9 @@ impl LinkoraContract {
         env.storage().persistent().set(&rep_idx_key, &reporter);
         Self::bump(&env, &rep_idx_key);
 
-        env.storage().persistent().set(&count_key, &(count + 1));
+        env.storage()
+            .persistent()
+            .set(&count_key, &math::raise(&env, math::add_u32(count, 1)));
         Self::bump(&env, &count_key);
 
         let report = Report {
@@ -4448,7 +4641,7 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         admin.require_auth();
         Self::require_role(&env, &admin, Role::Admin);
-        require_with_error!(&env, expiry_ledgers > 0, "report expiry must be positive");
+        require_with_error!(&env, expiry_ledgers > 0, ContractError::InvalidReportExpiry);
         env.storage()
             .instance()
             .set(&REPORT_EXPIRY, &expiry_ledgers);
@@ -4466,29 +4659,34 @@ impl LinkoraContract {
     /// up without relying on the original reporter or a moderator.
     pub fn dismiss_expired_report(env: Env, post_id: u64, reporter: Address) {
         Self::bump_instance(&env);
-        validate_non_default_address(&env, "reporter", &reporter);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &reporter);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
 
         let report_key = StorageKey::Report(post_id, reporter);
         let mut report: Report = env
             .storage()
             .persistent()
             .get(&report_key)
-            .expect("report not found");
-        assert!(
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ReportNotFound));
+        require_with_error!(
+            &env,
             report.status == ReportStatus::Pending,
-            "report already resolved"
+            ContractError::ReportAlreadyResolved
         );
         let expiry = report
             .created_ledger
             .saturating_add(Self::get_report_expiry_ledgers(env.clone()));
-        assert!(env.ledger().sequence() >= expiry, "report has not expired");
+        require_with_error!(
+            &env,
+            env.ledger().sequence() >= expiry,
+            ContractError::ReportNotExpired
+        );
 
         let treasury: Address = env
             .storage()
             .instance()
             .get(&TREASURY)
-            .expect("treasury not set");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
         token::Client::new(&env, &report.token).transfer(
             &env.current_contract_address(),
             &treasury,
@@ -4510,7 +4708,7 @@ impl LinkoraContract {
     }
 
     pub fn get_rent_expiry(env: Env, user: Address) -> u32 {
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         #[cfg(test)]
         {
             let keys = Self::get_user_keys(&env, &user);
@@ -4531,7 +4729,7 @@ impl LinkoraContract {
             }
 
             if !has_keys {
-                panic!("profile does not exist");
+                env.panic_with_error(ContractError::ProfileNotFound);
             }
 
             env.ledger().sequence().saturating_add(min_ttl)
@@ -4540,7 +4738,7 @@ impl LinkoraContract {
         {
             let profile_key = StorageKey::Profile(user);
             if !env.storage().persistent().has(&profile_key) {
-                panic!("profile does not exist");
+                env.panic_with_error(ContractError::ProfileNotFound);
             }
             env.ledger().sequence().saturating_add(LEDGER_BUMP)
         }
@@ -4548,9 +4746,9 @@ impl LinkoraContract {
 
     pub fn set_rent_rate_bps(env: Env, admin: Address, rate: u32) {
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
-        validate_u32_range(&env, "rate", rate, 1, MAX_FEE_BPS);
+        validate_u32_range(&env, rate, 1, MAX_FEE_BPS, ContractError::InvalidBps);
         env.storage().instance().set(&RENT_RATE_BPS_KEY, &rate);
     }
 
@@ -4563,9 +4761,9 @@ impl LinkoraContract {
 
     pub fn batch_bump_user_graph(env: Env, admin: Address, user: Address) -> u32 {
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
-        validate_non_default_address(&env, "user", &user);
+        validate_non_default_address(&env, &user);
         let keys = Self::get_user_keys(&env, &user);
         let mut bumped = 0;
         for key in keys.iter() {
@@ -4687,25 +4885,30 @@ impl LinkoraContract {
     ) {
         Self::bump_instance(&env);
         moderator.require_auth();
-        validate_non_default_address(&env, "moderator", &moderator);
+        validate_non_default_address(&env, &moderator);
         Self::require_role(&env, &moderator, Role::Moderator);
-        validate_address_list(&env, "signers", &signers);
-        validate_non_default_address(&env, "reporter", &reporter);
+        validate_address_list(&env, &signers);
+        validate_non_default_address(&env, &reporter);
         validate_report_verdict(&env, &verdict);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
 
         let pool_key = StorageKey::Pool(symbol_short!("mods"));
         let pool: Pool = env
             .storage()
             .persistent()
             .get(&pool_key)
-            .expect("moderator pool 'mods' not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        require_with_error!(
+            &env,
+            signers.len() >= pool.threshold,
+            ContractError::InsufficientSigners
+        );
         for signer in signers.iter() {
-            assert!(
+            require_with_error!(
+                &env,
                 pool.admins.iter().any(|x| x == signer),
-                "unauthorized signer"
+                ContractError::UnauthorizedSigner
             );
             signer.require_auth();
         }
@@ -4715,10 +4918,11 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&report_key)
-            .expect("report not found");
-        assert!(
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ReportNotFound));
+        require_with_error!(
+            &env,
             report.status == ReportStatus::Pending,
-            "report already resolved"
+            ContractError::ReportAlreadyResolved
         );
 
         match verdict {
@@ -4785,7 +4989,7 @@ impl LinkoraContract {
                             let creator_token = profile.creator_token;
                             let token_client = token::Client::new(&env, &creator_token);
                             let balance = token_client.balance(&author);
-                            let slash_amount = (balance * slash_bps as i128) / 10_000;
+                            let slash_amount = math::raise(&env, math::bps_of(balance, slash_bps));
                             if slash_amount > 0 {
                                 // Creator tokens are deployed by the token factory contract.
                                 // Linkora contract has no burn authority by default.
@@ -4829,7 +5033,7 @@ impl LinkoraContract {
                     .storage()
                     .instance()
                     .get(&TREASURY)
-                    .expect("treasury not set");
+                    .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
 
                 token::Client::new(&env, &report.token).transfer(
                     &env.current_contract_address(),
@@ -4846,7 +5050,7 @@ impl LinkoraContract {
                 .publish(&env);
             }
             ReportStatus::Pending => {
-                require_with_error!(&env, false, "verdict must be upheld or dismissed");
+                require_with_error!(&env, false, ContractError::InvalidVerdict);
             }
         }
 
@@ -4863,7 +5067,7 @@ impl LinkoraContract {
     }
 
     pub fn get_reporter_reputation(env: Env, reporter: Address) -> i32 {
-        validate_non_default_address(&env, "reporter", &reporter);
+        validate_non_default_address(&env, &reporter);
         env.storage()
             .persistent()
             .get(&StorageKey::ReporterReputation(reporter))
@@ -4877,9 +5081,10 @@ impl LinkoraContract {
             .get(&OPEN_REPORT_COUNT)
             .unwrap_or(0);
         if count > 0 {
-            env.storage()
-                .instance()
-                .set(&OPEN_REPORT_COUNT, &(count - 1));
+            env.storage().instance().set(
+                &OPEN_REPORT_COUNT,
+                &math::raise(env, math::sub_u32(count, 1)),
+            );
         }
     }
 
@@ -4900,28 +5105,29 @@ impl LinkoraContract {
     pub fn appeal_moderation(env: Env, appellant: Address, post_id: u64, reason_hash: BytesN<32>) {
         Self::bump_instance(&env);
         appellant.require_auth();
-        validate_non_default_address(&env, "appellant", &appellant);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &appellant);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
 
         let record: ModerationRecord = env
             .storage()
             .persistent()
             .get(&StorageKey::ModerationRecord(post_id))
-            .unwrap_or_else(|| panic!("no moderation decision to appeal"));
+            .unwrap_or_else(|| env.panic_with_error(ContractError::NoModerationDecision));
         let removed_post: Post = env
             .storage()
             .persistent()
             .get(&StorageKey::RemovedPost(post_id))
-            .expect("removed post not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PostNotFound));
 
-        assert!(
+        require_with_error!(
+            &env,
             removed_post.author == appellant,
-            "only the post author can appeal"
+            ContractError::NotPostAuthor
         );
         require_with_error!(
             &env,
             env.ledger().sequence() <= record.appeal_deadline,
-            "appeal window has closed"
+            ContractError::AppealWindowClosed
         );
         require_with_error!(
             &env,
@@ -4930,7 +5136,7 @@ impl LinkoraContract {
                     .storage()
                     .persistent()
                     .has(&StorageKey::PostGovAppeal(post_id)),
-            "appeal already filed"
+            ContractError::AppealAlreadyFiled
         );
 
         let appeal = Appeal {
@@ -4961,17 +5167,18 @@ impl LinkoraContract {
     pub fn review_appeal(env: Env, reviewer: Address, post_id: u64, approve: bool) {
         Self::bump_instance(&env);
         reviewer.require_auth();
-        validate_non_default_address(&env, "reviewer", &reviewer);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &reviewer);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
 
         let pool: Pool = env
             .storage()
             .persistent()
             .get(&StorageKey::Pool(symbol_short!("mods")))
-            .expect("moderator pool 'mods' not found");
-        assert!(
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+        require_with_error!(
+            &env,
             pool.admins.iter().any(|x| x == reviewer),
-            "unauthorized reviewer"
+            ContractError::UnauthorizedSigner
         );
 
         let appeal_key = StorageKey::Appeal(post_id);
@@ -4979,11 +5186,11 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&appeal_key)
-            .expect("appeal not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AppealNotFound));
         require_with_error!(
             &env,
             appeal.status == AppealStatus::Pending,
-            "appeal already resolved"
+            ContractError::AppealAlreadyResolved
         );
 
         let reviewed = if approve {
@@ -5024,7 +5231,7 @@ impl LinkoraContract {
 
     /// Read the appeal filed against a post's moderation decision, if any.
     pub fn get_appeal(env: Env, post_id: u64) -> Option<Appeal> {
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::Appeal(post_id);
         let result: Option<Appeal> = env.storage().persistent().get(&key);
         if result.is_some() {
@@ -5062,12 +5269,12 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         admin.require_auth();
         Self::require_role(&env, &admin, Role::Admin);
-        validate_non_default_address(&env, "gov_token", &gov_token);
-        validate_non_default_address(&env, "stake_token", &stake_token);
+        validate_non_default_address(&env, &gov_token);
+        validate_non_default_address(&env, &stake_token);
         require_with_error!(
             &env,
             appeal_stake >= 0 && moderator_slash >= 0,
-            "stakes must not be negative"
+            ContractError::InvalidAmount
         );
         env.storage().instance().set(
             &APPEAL_CONFIG,
@@ -5090,7 +5297,7 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         moderator.require_auth();
         Self::require_role(&env, &moderator, Role::Moderator);
-        validate_amount(&env, "bond amount", amount);
+        validate_amount(&env, amount);
         let config = Self::appeal_config(&env);
 
         let key = StorageKey::ModeratorBond(moderator.clone());
@@ -5108,7 +5315,7 @@ impl LinkoraContract {
         require_with_error!(
             &env,
             bond.token == config.stake_token,
-            "bond is held in a different token"
+            ContractError::WrongToken
         );
 
         token::Client::new(&env, &bond.token).transfer(
@@ -5116,7 +5323,7 @@ impl LinkoraContract {
             env.current_contract_address(),
             &amount,
         );
-        bond.amount += amount;
+        bond.amount = math::raise(&env, math::add(bond.amount, amount));
         env.storage().persistent().set(&key, &bond);
         Self::bump(&env, &key);
     }
@@ -5126,11 +5333,11 @@ impl LinkoraContract {
     pub fn unstake_moderator_bond(env: Env, moderator: Address, amount: i128) {
         Self::bump_instance(&env);
         moderator.require_auth();
-        validate_amount(&env, "bond amount", amount);
+        validate_amount(&env, amount);
         require_with_error!(
             &env,
             Self::open_appeals_against(&env, &moderator) == 0,
-            "moderator has appeals in progress"
+            ContractError::AppealsInProgress
         );
 
         let key = StorageKey::ModeratorBond(moderator.clone());
@@ -5138,10 +5345,14 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&key)
-            .unwrap_or_else(|| panic!("no moderator bond"));
-        require_with_error!(&env, amount <= bond.amount, "amount exceeds bond");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::BondNotFound));
+        require_with_error!(
+            &env,
+            amount <= bond.amount,
+            ContractError::AmountExceedsBond
+        );
 
-        bond.amount -= amount;
+        bond.amount = math::raise(&env, math::sub(bond.amount, amount));
         env.storage().persistent().set(&key, &bond);
         Self::bump(&env, &key);
         token::Client::new(&env, &bond.token).transfer(
@@ -5164,12 +5375,12 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
         appellant.require_auth();
-        validate_non_default_address(&env, "appellant", &appellant);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &appellant);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         require_with_error!(
             &env,
             !reason.is_empty() && reason.len() <= MAX_APPEAL_REASON_LEN,
-            "appeal reason must be 1-500 bytes"
+            ContractError::InvalidReason
         );
         let config = Self::appeal_config(&env);
 
@@ -5177,28 +5388,28 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&StorageKey::ModerationRecord(post_id))
-            .unwrap_or_else(|| panic!("no moderation decision to appeal"));
+            .unwrap_or_else(|| env.panic_with_error(ContractError::NoModerationDecision));
         let removed_post: Post = env
             .storage()
             .persistent()
             .get(&StorageKey::RemovedPost(post_id))
-            .expect("removed post not found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PostNotFound));
         require_with_error!(
             &env,
             removed_post.author == appellant,
-            "only the post author can appeal"
+            ContractError::NotPostAuthor
         );
         require_with_error!(
             &env,
             env.ledger().sequence() <= record.appeal_deadline,
-            "appeal window has closed"
+            ContractError::AppealWindowClosed
         );
         let post_appeal_key = StorageKey::PostGovAppeal(post_id);
         require_with_error!(
             &env,
             !env.storage().persistent().has(&post_appeal_key)
                 && !env.storage().persistent().has(&StorageKey::Appeal(post_id)),
-            "appeal already filed"
+            ContractError::AppealAlreadyFiled
         );
 
         if config.appeal_stake > 0 {
@@ -5216,7 +5427,9 @@ impl LinkoraContract {
         if let Some(moderator) = &moderator {
             let open_key = StorageKey::ModeratorOpenAppeals(moderator.clone());
             let open = Self::open_appeals_against(&env, moderator);
-            env.storage().persistent().set(&open_key, &(open + 1));
+            env.storage()
+                .persistent()
+                .set(&open_key, &math::raise(&env, math::add_u32(open, 1)));
             Self::bump(&env, &open_key);
         }
 
@@ -5271,40 +5484,40 @@ impl LinkoraContract {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
         voter.require_auth();
-        validate_non_default_address(&env, "voter", &voter);
+        validate_non_default_address(&env, &voter);
         let mut appeal = Self::load_gov_appeal(&env, appeal_id);
 
         require_with_error!(
             &env,
             appeal.status == GovAppealStatus::Voting,
-            "appeal already resolved"
+            ContractError::AppealAlreadyResolved
         );
         require_with_error!(
             &env,
             env.ledger().timestamp() < appeal.voting_ends_at,
-            "voting period has ended"
+            ContractError::VotingClosed
         );
         require_with_error!(
             &env,
             voter != appeal.appellant && Some(voter.clone()) != appeal.moderator,
-            "parties to the appeal cannot vote"
+            ContractError::PartyCannotVote
         );
         let vote_key = StorageKey::GovAppealVote(appeal_id, voter.clone());
         require_with_error!(
             &env,
             !env.storage().persistent().has(&vote_key),
-            "already voted"
+            ContractError::AlreadyVoted
         );
 
         let gov_token = token::Client::new(&env, &appeal.gov_token);
         let weight = gov_token.balance(&voter);
-        require_with_error!(&env, weight > 0, "only governance token holders can vote");
+        require_with_error!(&env, weight > 0, ContractError::NoVotingPower);
         gov_token.transfer(&voter, env.current_contract_address(), &weight);
 
         if vote {
-            appeal.votes_for += weight;
+            appeal.votes_for = math::raise(&env, math::add(appeal.votes_for, weight));
         } else {
-            appeal.votes_against += weight;
+            appeal.votes_against = math::raise(&env, math::add(appeal.votes_against, weight));
         }
         Self::save_gov_appeal(&env, &appeal);
         env.storage().persistent().set(
@@ -5335,12 +5548,12 @@ impl LinkoraContract {
         require_with_error!(
             &env,
             appeal.status == GovAppealStatus::Voting,
-            "appeal already resolved"
+            ContractError::AppealAlreadyResolved
         );
         require_with_error!(
             &env,
             env.ledger().timestamp() >= appeal.voting_ends_at,
-            "voting period still open"
+            ContractError::VotingStillOpen
         );
 
         // Strictly more than half of the voted weight. No votes: fails.
@@ -5349,7 +5562,7 @@ impl LinkoraContract {
             .storage()
             .instance()
             .get(&TREASURY)
-            .expect("treasury not set");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
         let stake_token = token::Client::new(&env, &appeal.stake_token);
         let mut moderator_slashed = 0i128;
         let mut appellant_slashed = 0i128;
@@ -5386,7 +5599,9 @@ impl LinkoraContract {
             if open <= 1 {
                 env.storage().persistent().remove(&open_key);
             } else {
-                env.storage().persistent().set(&open_key, &(open - 1));
+                env.storage()
+                    .persistent()
+                    .set(&open_key, &math::raise(&env, math::sub_u32(open, 1)));
                 Self::bump(&env, &open_key);
             }
         }
@@ -5416,15 +5631,15 @@ impl LinkoraContract {
         require_with_error!(
             &env,
             appeal.status != GovAppealStatus::Voting,
-            "appeal not resolved yet"
+            ContractError::AppealNotResolved
         );
         let vote_key = StorageKey::GovAppealVote(appeal_id, voter.clone());
         let mut vote: AppealVote = env
             .storage()
             .persistent()
             .get(&vote_key)
-            .unwrap_or_else(|| panic!("no vote to withdraw"));
-        require_with_error!(&env, !vote.withdrawn, "vote already withdrawn");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::VoteNotFound));
+        require_with_error!(&env, !vote.withdrawn, ContractError::VoteAlreadyWithdrawn);
 
         vote.withdrawn = true;
         env.storage().persistent().set(&vote_key, &vote);
@@ -5460,7 +5675,7 @@ impl LinkoraContract {
         env.storage()
             .instance()
             .get(&APPEAL_CONFIG)
-            .unwrap_or_else(|| panic!("appeal voting not configured"))
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AppealsNotConfigured))
     }
 
     fn load_gov_appeal(env: &Env, appeal_id: u64) -> GovAppeal {
@@ -5469,7 +5684,7 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&key)
-            .unwrap_or_else(|| panic!("appeal not found"));
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AppealNotFound));
         Self::bump(env, &key);
         appeal
     }
@@ -5503,7 +5718,7 @@ impl LinkoraContract {
         if slashed <= 0 {
             return 0;
         }
-        bond.amount -= slashed;
+        bond.amount = math::raise(env, math::sub(bond.amount, slashed));
         env.storage().persistent().set(&key, &bond);
         Self::bump(env, &key);
         token::Client::new(env, &bond.token).transfer(
@@ -5544,8 +5759,8 @@ impl LinkoraContract {
     }
 
     pub fn get_report(env: Env, post_id: u64, reporter: Address) -> Option<Report> {
-        validate_non_default_address(&env, "reporter", &reporter);
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        validate_non_default_address(&env, &reporter);
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::Report(post_id, reporter);
         let result: Option<Report> = env.storage().persistent().get(&key);
         if result.is_some() {
@@ -5555,7 +5770,7 @@ impl LinkoraContract {
     }
 
     pub fn get_report_count(env: Env, post_id: u64) -> u32 {
-        require_with_error!(&env, post_id > 0, "post id must be positive");
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::ReportCount(post_id);
         let result = env.storage().persistent().get(&key).unwrap_or(0u32);
         if result > 0 {
@@ -5592,7 +5807,7 @@ impl LinkoraContract {
         require_with_error!(
             env,
             Self::has_role_internal(env, account, role),
-            format!("{role:?} role required")
+            ContractError::UnauthorizedRole
         );
     }
 
@@ -5601,7 +5816,7 @@ impl LinkoraContract {
     pub fn pause(env: Env) {
         Self::require_role(&env, &env.current_contract_address(), Role::Admin);
         if Self::is_paused(env.clone()) {
-            panic!("already paused");
+            env.panic_with_error(ContractError::AlreadyPaused);
         }
         env.storage().instance().set(&PAUSED, &true);
         let admin: Address = env.current_contract_address();
@@ -5615,7 +5830,7 @@ impl LinkoraContract {
     pub fn unpause(env: Env) {
         Self::require_role(&env, &env.current_contract_address(), Role::Admin);
         if !Self::is_paused(env.clone()) {
-            panic!("not paused");
+            env.panic_with_error(ContractError::NotPaused);
         }
         env.storage().instance().set(&PAUSED, &false);
         let admin: Address = env.current_contract_address();
@@ -5638,16 +5853,16 @@ impl LinkoraContract {
     pub fn pause_module(env: Env, admin: Address, module: PauseModule) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         require_with_error!(
             &env,
             Self::has_role_internal(&env, &admin, Role::Pauser)
                 || Self::has_role_internal(&env, &admin, Role::Admin),
-            "Pauser role required"
+            ContractError::UnauthorizedRole
         );
         let mask = Self::get_pause_mask(&env);
         let bit = pause_bit(module);
-        require_with_error!(&env, (mask & bit) == 0, "module already paused");
+        require_with_error!(&env, (mask & bit) == 0, ContractError::AlreadyPaused);
         env.storage().instance().set(&PAUSE_MASK, &(mask | bit));
         ModulePausedEvent {
             version: EVENT_VERSION,
@@ -5661,16 +5876,16 @@ impl LinkoraContract {
     pub fn unpause_module(env: Env, admin: Address, module: PauseModule) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         require_with_error!(
             &env,
             Self::has_role_internal(&env, &admin, Role::Pauser)
                 || Self::has_role_internal(&env, &admin, Role::Admin),
-            "Pauser role required"
+            ContractError::UnauthorizedRole
         );
         let mask = Self::get_pause_mask(&env);
         let bit = pause_bit(module);
-        require_with_error!(&env, (mask & bit) != 0, "module not paused");
+        require_with_error!(&env, (mask & bit) != 0, ContractError::NotPaused);
         env.storage().instance().set(&PAUSE_MASK, &(mask & !bit));
         ModuleUnpausedEvent {
             version: EVENT_VERSION,
@@ -5700,12 +5915,12 @@ impl LinkoraContract {
             .get::<Symbol, bool>(&PAUSED)
             .unwrap_or(false)
         {
-            panic!("contract is paused");
+            env.panic_with_error(ContractError::ContractPaused);
         }
         require_with_error!(
             env,
             (Self::get_pause_mask(env) & pause_bit(module)) == 0,
-            "module is paused"
+            ContractError::ContractPaused
         );
     }
 
@@ -5800,7 +6015,7 @@ impl LinkoraContract {
                     if post.author == *user_b {
                         env.storage().persistent().remove(&like_key_a);
                         if post.like_count > 0 {
-                            post.like_count -= 1;
+                            post.like_count = post.like_count.saturating_sub(1);
                         }
                         env.storage().persistent().set(&post_key, &post);
                         Self::bump(env, &post_key);
@@ -5818,7 +6033,7 @@ impl LinkoraContract {
                     if post.author == *user_a {
                         env.storage().persistent().remove(&like_key_b);
                         if post.like_count > 0 {
-                            post.like_count -= 1;
+                            post.like_count = post.like_count.saturating_sub(1);
                         }
                         env.storage().persistent().set(&post_key, &post);
                         Self::bump(env, &post_key);
@@ -6007,8 +6222,8 @@ impl LinkoraContract {
         let right_bytes = right.to_bytes();
 
         for i in 0..32 {
-            let left_byte = left_bytes.get(i).unwrap();
-            let right_byte = right_bytes.get(i).unwrap();
+            let left_byte = left_bytes.get_unchecked(i);
+            let right_byte = right_bytes.get_unchecked(i);
             if left_byte < right_byte {
                 return true;
             }
@@ -6042,7 +6257,7 @@ impl LinkoraContract {
             .storage()
             .persistent()
             .get(&pos_key)
-            .expect("position entry missing for swap-remove");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::IndexCorrupted));
         let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0u32);
 
         if count == 0 {
@@ -6062,7 +6277,7 @@ impl LinkoraContract {
                 .storage()
                 .persistent()
                 .get(&last_idx_key)
-                .expect("index entry missing");
+                .unwrap_or_else(|| env.panic_with_error(ContractError::IndexCorrupted));
 
             // Move last entry to the vacated position
             let target_idx_key = if is_following {
@@ -6130,7 +6345,7 @@ impl LinkoraContract {
             return Vec::new(env);
         }
 
-        let end = (offset + limit).min(count);
+        let end = offset.saturating_add(limit).min(count);
         let mut result = Vec::new(env);
 
         for seq in offset..end {

@@ -15,7 +15,9 @@
 import { Transaction, TransactionBuilder, FeeBumpTransaction, hash } from "@stellar/stellar-base";
 import { InvalidSignedTransactionError } from "./errors.js";
 
+/** Format tag written into every {@link PortableSignedTransaction}. */
 export const SIGNED_TRANSACTION_FORMAT = "linkora-sdk/signed-transaction";
+/** Current version of the {@link PortableSignedTransaction} format. */
 export const SIGNED_TRANSACTION_VERSION = 1;
 
 /** A portable, tamper-evident representation of a signed transaction. */

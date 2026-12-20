@@ -2,6 +2,7 @@ import { scValToNative, xdr } from "@stellar/stellar-base";
 import type { GovParameter } from "../generated/types.js";
 import * as Gen from "../generated/events.js";
 
+/** Raw contract event as returned by Soroban RPC `getEvents` (topics and data are base64 XDR `ScVal`s). */
 export interface SorobanEvent {
   type?: string;
   ledger?: number;
@@ -28,6 +29,7 @@ export interface LinkoraEventMeta {
   raw: SorobanEvent;
 }
 
+/** Identifies which contract emitted an event, classified relative to the configured token factory. */
 export interface EventSource {
   contractId?: string;
   kind: "linkora" | "token-factory" | "unknown";
@@ -49,6 +51,7 @@ export interface RentPaidEvent extends BaseLinkoraEvent {
 export type ProfileSetEvent = BaseLinkoraEvent &
   Omit<Gen.ProfileSetEvent, "type"> & { type: "profile_set" };
 
+/** Emitted when `follower` starts following `followee`. */
 export type FollowEvent = BaseLinkoraEvent & Omit<Gen.FollowEvent, "type"> & { type: "follow" };
 
 export type UnfollowEvent = BaseLinkoraEvent &
@@ -61,6 +64,7 @@ export type UnblockEvent = BaseLinkoraEvent & Omit<Gen.UnblockEvent, "type"> & {
 export type PostCreatedEvent = BaseLinkoraEvent &
   Omit<Gen.PostCreatedEvent, "type"> & { type: "post_created" };
 
+/** Emitted when a post is tipped; `amount` and `fee` are in the tip token's base units. */
 export type TipEvent = BaseLinkoraEvent & Omit<Gen.TipEvent, "type"> & { type: "tip" };
 
 export type PoolDepositEvent = BaseLinkoraEvent &
@@ -77,6 +81,7 @@ export type WithdrawalSlippageExceededEvent = BaseLinkoraEvent &
 export type PoolCreatedEvent = BaseLinkoraEvent &
   Omit<Gen.PoolCreatedEvent, "type"> & { type: "pool_created" };
 
+/** Emitted when `user` likes the post `post_id` (re-exported from the package root as `LikeEvent`). */
 export type LikePostEvent = BaseLinkoraEvent & Omit<Gen.LikePostEvent, "type"> & { type: "like" };
 
 export type ContractUpgradedEvent = BaseLinkoraEvent &
@@ -171,6 +176,7 @@ export interface ReportDismissedEvent extends BaseLinkoraEvent {
   reason: string;
 }
 
+/** Discriminated union (on `type`) of every typed event produced by {@link parseContractEvent}. */
 export type LinkoraEvent =
   | RentPaidEvent
   | ProfileSetEvent
@@ -327,6 +333,14 @@ function payloadFrom(topics: unknown[], data: Record<string, unknown>): Record<s
   return payload;
 }
 
+/**
+ * Classify the contract that emitted a raw event.
+ *
+ * @param raw The raw Soroban event.
+ * @param tokenFactoryId Contract ID of the token factory, if known.
+ * @returns `token-factory` when the event came from `tokenFactoryId`, `unknown` when the
+ *   event has no `contractId`, otherwise `linkora`.
+ */
 export function eventSource(raw: SorobanEvent, tokenFactoryId?: string): EventSource {
   if (!raw.contractId) return { kind: "unknown" };
   if (tokenFactoryId && raw.contractId === tokenFactoryId) {

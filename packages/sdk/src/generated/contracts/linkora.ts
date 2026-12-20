@@ -7,7 +7,7 @@ import { xdr } from "@stellar/stellar-base";
 import * as rt from "./runtime.js";
 
 /** sha256 of the contract spec these bindings were generated from. */
-export const SPEC_HASH = "538f3120e7ddd9ef2ad023c8200e06554ba3782594a6d3e1c3782f411bd717dc";
+export const SPEC_HASH = "62f18ae4ef7112ec66713d20ecc5fe540ca773a2f3e22b560b373261b2d3fed6";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -165,11 +165,493 @@ export function decodeCommittedPost(v: xdr.ScVal): CommittedPost {
   };
 }
 
+/**
+ * Domain errors returned across the contract's public API.
+ */
+export enum ContractError {
+  /**
+   * Contract already initialized.
+   */
+  AlreadyInitialized = 100,
+  /**
+   * Contract not initialized.
+   */
+  NotInitialized = 101,
+  /**
+   * Username taken.
+   */
+  UsernameTaken = 102,
+  /**
+   * Username must be at least 3 characters.
+   */
+  UsernameTooShort = 103,
+  /**
+   * Username must be at most 32 characters.
+   */
+  UsernameTooLong = 104,
+  /**
+   * Content must be at most 280 characters.
+   */
+  ContentTooLong = 105,
+  /**
+   * Content cannot be empty.
+   */
+  ContentEmpty = 106,
+  /**
+   * Blocked.
+   */
+  Blocked = 107,
+  /**
+   * User is not blocked.
+   */
+  NotBlocked = 108,
+  /**
+   * Unauthorized.
+   */
+  Unauthorized = 109,
+  /**
+   * Post not found.
+   */
+  PostNotFound = 110,
+  /**
+   * Profile not found.
+   */
+  ProfileNotFound = 111,
+  /**
+   * Pool not found.
+   */
+  PoolNotFound = 112,
+  /**
+   * Pool exists.
+   */
+  PoolExists = 113,
+  /**
+   * Invalid threshold.
+   */
+  InvalidThreshold = 114,
+  /**
+   * Insufficient signers.
+   */
+  InsufficientSigners = 115,
+  /**
+   * Unauthorized signer.
+   */
+  UnauthorizedSigner = 116,
+  /**
+   * Low balance.
+   */
+  LowBalance = 117,
+  /**
+   * Wrong token.
+   */
+  WrongToken = 118,
+  /**
+   * Already paused.
+   */
+  AlreadyPaused = 119,
+  /**
+   * Not paused.
+   */
+  NotPaused = 120,
+  /**
+   * Contract is paused.
+   */
+  ContractPaused = 121,
+  /**
+   * Already following.
+   */
+  AlreadyFollowing = 122,
+  /**
+   * Not following.
+   */
+  NotFollowing = 123,
+  /**
+   * Self interaction not allowed.
+   */
+  SelfInteractionNotAllowed = 124,
+  /**
+   * Invalid amount.
+   */
+  InvalidAmount = 125,
+  /**
+   * Tip cooldown not expired.
+   */
+  TipCooldownActive = 126,
+  /**
+   * Invalid cooldown.
+   */
+  InvalidCooldown = 127,
+  /**
+   * Graph entry expired - pay rent.
+   */
+  GraphEntryExpired = 128,
+  /**
+   * Role required.
+   */
+  UnauthorizedRole = 129,
+  /**
+   * Pool admin not found.
+   */
+  PoolAdminNotFound = 130,
+  /**
+   * Pool admin already exists.
+   */
+  PoolAdminExists = 131,
+  /**
+   * Proposal not found.
+   */
+  ProposalNotFound = 132,
+  /**
+   * Proposal has expired.
+   */
+  ProposalExpired = 133,
+  /**
+   * Time-lock not expired.
+   */
+  TimeLockNotExpired = 134,
+  /**
+   * Quorum not met.
+   */
+  QuorumNotMet = 135,
+  /**
+   * Already voted.
+   */
+  AlreadyVoted = 136,
+  /**
+   * Report not found.
+   */
+  ReportNotFound = 137,
+  /**
+   * Verdict must be upheld or dismissed.
+   */
+  InvalidVerdict = 138,
+  /**
+   * Post id must be positive.
+   */
+  InvalidPostId = 139,
+  /**
+   * Address must not be the zero address.
+   */
+  ZeroAddress = 140,
+  /**
+   * Cannot revoke last admin.
+   */
+  CannotRemoveLastAdmin = 141,
+  /**
+   * Cannot revoke last upgrader.
+   */
+  CannotRemoveLastUpgrader = 142,
+  /**
+   * Arithmetic overflow.
+   */
+  MathOverflow = 143,
+  /**
+   * Rate limited.
+   */
+  RateLimited = 144,
+  /**
+   * Only the post author can do this.
+   */
+  NotPostAuthor = 145,
+  /**
+   * Reveal time must be in the future.
+   */
+  InvalidRevealTime = 146,
+  /**
+   * Post is not committed.
+   */
+  PostNotCommitted = 147,
+  /**
+   * Reveal time not reached.
+   */
+  RevealTimeNotReached = 148,
+  /**
+   * Content hash mismatch.
+   */
+  ContentHashMismatch = 149,
+  /**
+   * Entry is not deleted.
+   */
+  NotDeleted = 150,
+  /**
+   * Limit must be between 1 and 50.
+   */
+  InvalidPageLimit = 151,
+  /**
+   * Invalid batch size.
+   */
+  InvalidBatchSize = 152,
+  /**
+   * Invalid reason length.
+   */
+  InvalidReason = 153,
+  /**
+   * Treasury not set.
+   */
+  TreasuryNotSet = 154,
+  /**
+   * Insufficient balance for pool entry.
+   */
+  GateBalanceTooLow = 155,
+  /**
+   * Already a member.
+   */
+  AlreadyMember = 156,
+  /**
+   * Deadline expired.
+   */
+  DeadlineExpired = 157,
+  /**
+   * Signers must not contain duplicate addresses.
+   */
+  DuplicateSigner = 158,
+  /**
+   * Slippage exceeded.
+   */
+  SlippageExceeded = 159,
+  /**
+   * Basis points out of range.
+   */
+  InvalidBps = 160,
+  /**
+   * Governance not configured.
+   */
+  GovernanceNotConfigured = 161,
+  /**
+   * Proposal value out of range.
+   */
+  InvalidProposalValue = 162,
+  /**
+   * Treasury proposals require new_address.
+   */
+  MissingProposalAddress = 163,
+  /**
+   * Invalid proposal metadata.
+   */
+  InvalidProposalMetadata = 164,
+  /**
+   * Proposal id must be positive.
+   */
+  InvalidProposalId = 165,
+  /**
+   * Proposal not active.
+   */
+  ProposalNotActive = 166,
+  /**
+   * No votes cast.
+   */
+  NoVotesCast = 167,
+  /**
+   * Veto only during time-lock window.
+   */
+  VetoWindowClosed = 168,
+  /**
+   * Oracle already registered; use rotate_oracle.
+   */
+  OracleAlreadyRegistered = 169,
+  /**
+   * Oracle not registered.
+   */
+  OracleNotRegistered = 170,
+  /**
+   * Attestation outside time window.
+   */
+  InvalidAttestationWindow = 171,
+  /**
+   * Attestation already submitted.
+   */
+  AttestationReplayed = 172,
+  /**
+   * Wasm hash must not be empty.
+   */
+  InvalidWasmHash = 173,
+  /**
+   * Wasm hash does not match proposed hash.
+   */
+  UpgradeHashMismatch = 174,
+  /**
+   * No upgrade proposal found.
+   */
+  UpgradeNotProposed = 175,
+  /**
+   * Already reported.
+   */
+  AlreadyReported = 176,
+  /**
+   * Open reports limit reached.
+   */
+  TooManyOpenReports = 177,
+  /**
+   * Report expiry must be positive.
+   */
+  InvalidReportExpiry = 178,
+  /**
+   * Report already resolved.
+   */
+  ReportAlreadyResolved = 179,
+  /**
+   * Report has not expired.
+   */
+  ReportNotExpired = 180,
+  /**
+   * No moderation decision to appeal.
+   */
+  NoModerationDecision = 181,
+  /**
+   * Appeal window has closed.
+   */
+  AppealWindowClosed = 182,
+  /**
+   * Appeal already filed.
+   */
+  AppealAlreadyFiled = 183,
+  /**
+   * Appeal not found.
+   */
+  AppealNotFound = 184,
+  /**
+   * Appeal already resolved.
+   */
+  AppealAlreadyResolved = 185,
+  /**
+   * Moderator has appeals in progress.
+   */
+  AppealsInProgress = 186,
+  /**
+   * No moderator bond.
+   */
+  BondNotFound = 187,
+  /**
+   * Amount exceeds bond.
+   */
+  AmountExceedsBond = 188,
+  /**
+   * Voting period has ended.
+   */
+  VotingClosed = 189,
+  /**
+   * Voting period still open.
+   */
+  VotingStillOpen = 190,
+  /**
+   * Parties to the appeal cannot vote.
+   */
+  PartyCannotVote = 191,
+  /**
+   * Only governance token holders can vote.
+   */
+  NoVotingPower = 192,
+  /**
+   * Appeal not resolved yet.
+   */
+  AppealNotResolved = 193,
+  /**
+   * No vote to withdraw.
+   */
+  VoteNotFound = 194,
+  /**
+   * Vote already withdrawn.
+   */
+  VoteAlreadyWithdrawn = 195,
+  /**
+   * Appeal voting not configured.
+   */
+  AppealsNotConfigured = 196,
+  /**
+   * Credential authority not set.
+   */
+  CredentialAuthorityNotSet = 197,
+  /**
+   * Public key must not be all-zero.
+   */
+  InvalidPublicKey = 198,
+  /**
+   * Credential root must not be all-zero.
+   */
+  InvalidCredentialRoot = 199,
+  /**
+   * Credential proof exceeds the maximum supported depth.
+   */
+  ProofTooDeep = 200,
+  /**
+   * Credential epoch is still active.
+   */
+  EpochStillActive = 201,
+  /**
+   * Signature must not be all-zero.
+   */
+  InvalidSignature = 202,
+  /**
+   * Username must start with a letter and contain only letters, digits and underscores.
+   */
+  InvalidUsernameFormat = 203,
+  /**
+   * Username is reserved.
+   */
+  UsernameReserved = 204,
+  /**
+   * List cannot be empty.
+   */
+  EmptyList = 205,
+  /**
+   * Too many pool admins.
+   */
+  TooManyPoolAdmins = 206,
+  /**
+   * Quorum out of range.
+   */
+  InvalidQuorum = 207,
+  /**
+   * Invalid quorum floor.
+   */
+  InvalidQuorumFloor = 208,
+  /**
+   * Time-lock out of range.
+   */
+  InvalidTimeLock = 209,
+  /**
+   * Vote window must be positive.
+   */
+  InvalidVoteWindow = 210,
+  /**
+   * Storage index entry missing.
+   */
+  IndexCorrupted = 211,
+}
+
+/** Human-readable name of a `ContractError` contract error code. */
+export function contractErrorName(code: number): string | undefined {
+  return ContractError[code];
+}
+
+export function encodeContractError(v: ContractError): xdr.ScVal {
+  return rt.encodeContractError(v);
+}
+
+export function decodeContractError(v: xdr.ScVal): ContractError {
+  return rt.decodeIntEnum(
+    rt.decodeContractError(v),
+    [
+      100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
+      119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137,
+      138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156,
+      157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175,
+      176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194,
+      195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211,
+    ],
+    "ContractError"
+  ) as ContractError;
+}
+
 export interface ContractState {
   /**
    * Last known implementation hash. Updated on each successful upgrade.
    */
   implementation_wasm_hash: Uint8Array | null;
+  /**
+   * Ledgers that must pass before a proposed upgrade can execute.
+   */
+  upgrade_timelock_ledgers: number;
   /**
    * Current contract schema / code version for migration tracking.
    */
@@ -182,6 +664,7 @@ export function encodeContractState(v: ContractState): xdr.ScVal {
       "implementation_wasm_hash",
       rt.encodeOption(v.implementation_wasm_hash, (v4) => rt.encodeBytesN(v4, 32)),
     ],
+    ["upgrade_timelock_ledgers", rt.encodeU32(v.upgrade_timelock_ledgers)],
     ["version", rt.encodeU32(v.version)],
   ]);
 }
@@ -192,6 +675,7 @@ export function decodeContractState(v: xdr.ScVal): ContractState {
     implementation_wasm_hash: rt.decodeOption(rt.field(f, "implementation_wasm_hash"), (v5) =>
       rt.decodeBytesN(v5, 32)
     ),
+    upgrade_timelock_ledgers: rt.decodeU32(rt.field(f, "upgrade_timelock_ledgers")),
     version: rt.decodeU32(rt.field(f, "version")),
   };
 }
@@ -342,15 +826,23 @@ export interface GovProposal {
   expiry_ledgers: number;
   id: bigint;
   /**
-   * Proposal metadata: title, description, and rationale (Issue #1665)
+   * Proposal metadata: title, description, and rationale (Issue #1665).
+   * All fields empty means the proposal was submitted without metadata.
    */
-  metadata: ProposalMetadata | null;
+  metadata: ProposalMetadata;
   new_address: string | null;
   new_value: bigint;
   parameter: GovParameter;
   proposer: string;
+  quorum: number;
+  quorum_decay_rate_bps: number;
+  quorum_floor: number;
   status: GovStatus;
   time_lock_ledgers: number;
+  /**
+   * Governance configuration snapshotted when the proposal was created.
+   */
+  vote_window_ledgers: number;
   votes_against: number;
   votes_for: number;
 }
@@ -360,13 +852,17 @@ export function encodeGovProposal(v: GovProposal): xdr.ScVal {
     ["created_ledger", rt.encodeU32(v.created_ledger)],
     ["expiry_ledgers", rt.encodeU32(v.expiry_ledgers)],
     ["id", rt.encodeU64(v.id)],
-    ["metadata", rt.encodeOption(v.metadata, (v8) => encodeProposalMetadata(v8))],
-    ["new_address", rt.encodeOption(v.new_address, (v9) => rt.encodeAddress(v9))],
+    ["metadata", encodeProposalMetadata(v.metadata)],
+    ["new_address", rt.encodeOption(v.new_address, (v8) => rt.encodeAddress(v8))],
     ["new_value", rt.encodeU64(v.new_value)],
     ["parameter", encodeGovParameter(v.parameter)],
     ["proposer", rt.encodeAddress(v.proposer)],
+    ["quorum", rt.encodeU32(v.quorum)],
+    ["quorum_decay_rate_bps", rt.encodeU32(v.quorum_decay_rate_bps)],
+    ["quorum_floor", rt.encodeU32(v.quorum_floor)],
     ["status", encodeGovStatus(v.status)],
     ["time_lock_ledgers", rt.encodeU32(v.time_lock_ledgers)],
+    ["vote_window_ledgers", rt.encodeU32(v.vote_window_ledgers)],
     ["votes_against", rt.encodeU32(v.votes_against)],
     ["votes_for", rt.encodeU32(v.votes_for)],
   ]);
@@ -378,13 +874,17 @@ export function decodeGovProposal(v: xdr.ScVal): GovProposal {
     created_ledger: rt.decodeU32(rt.field(f, "created_ledger")),
     expiry_ledgers: rt.decodeU32(rt.field(f, "expiry_ledgers")),
     id: rt.decodeU64(rt.field(f, "id")),
-    metadata: rt.decodeOption(rt.field(f, "metadata"), (v10) => decodeProposalMetadata(v10)),
-    new_address: rt.decodeOption(rt.field(f, "new_address"), (v11) => rt.decodeAddress(v11)),
+    metadata: decodeProposalMetadata(rt.field(f, "metadata")),
+    new_address: rt.decodeOption(rt.field(f, "new_address"), (v9) => rt.decodeAddress(v9)),
     new_value: rt.decodeU64(rt.field(f, "new_value")),
     parameter: decodeGovParameter(rt.field(f, "parameter")),
     proposer: rt.decodeAddress(rt.field(f, "proposer")),
+    quorum: rt.decodeU32(rt.field(f, "quorum")),
+    quorum_decay_rate_bps: rt.decodeU32(rt.field(f, "quorum_decay_rate_bps")),
+    quorum_floor: rt.decodeU32(rt.field(f, "quorum_floor")),
     status: decodeGovStatus(rt.field(f, "status")),
     time_lock_ledgers: rt.decodeU32(rt.field(f, "time_lock_ledgers")),
+    vote_window_ledgers: rt.decodeU32(rt.field(f, "vote_window_ledgers")),
     votes_against: rt.decodeU32(rt.field(f, "votes_against")),
     votes_for: rt.decodeU32(rt.field(f, "votes_for")),
   };
@@ -494,7 +994,7 @@ export interface Pool {
 
 export function encodePool(v: Pool): xdr.ScVal {
   return rt.encodeStruct([
-    ["admins", rt.encodeVec(v.admins, (v12) => rt.encodeAddress(v12))],
+    ["admins", rt.encodeVec(v.admins, (v10) => rt.encodeAddress(v10))],
     ["balance", rt.encodeI128(v.balance)],
     ["threshold", rt.encodeU32(v.threshold)],
     ["token", rt.encodeAddress(v.token)],
@@ -504,10 +1004,36 @@ export function encodePool(v: Pool): xdr.ScVal {
 export function decodePool(v: xdr.ScVal): Pool {
   const f = rt.decodeStruct(v, "Pool");
   return {
-    admins: rt.decodeVec(rt.field(f, "admins"), (v13) => rt.decodeAddress(v13)),
+    admins: rt.decodeVec(rt.field(f, "admins"), (v11) => rt.decodeAddress(v11)),
     balance: rt.decodeI128(rt.field(f, "balance")),
     threshold: rt.decodeU32(rt.field(f, "threshold")),
     token: rt.decodeAddress(rt.field(f, "token")),
+  };
+}
+
+/**
+ * Tiered pool-fee parameters, expressed in basis points.
+ */
+export interface PoolFeeConfig {
+  hurdle_rate_bps: number;
+  management_fee_bps: number;
+  performance_fee_bps: number;
+}
+
+export function encodePoolFeeConfig(v: PoolFeeConfig): xdr.ScVal {
+  return rt.encodeStruct([
+    ["hurdle_rate_bps", rt.encodeU32(v.hurdle_rate_bps)],
+    ["management_fee_bps", rt.encodeU32(v.management_fee_bps)],
+    ["performance_fee_bps", rt.encodeU32(v.performance_fee_bps)],
+  ]);
+}
+
+export function decodePoolFeeConfig(v: xdr.ScVal): PoolFeeConfig {
+  const f = rt.decodeStruct(v, "PoolFeeConfig");
+  return {
+    hurdle_rate_bps: rt.decodeU32(rt.field(f, "hurdle_rate_bps")),
+    management_fee_bps: rt.decodeU32(rt.field(f, "management_fee_bps")),
+    performance_fee_bps: rt.decodeU32(rt.field(f, "performance_fee_bps")),
   };
 }
 
@@ -516,6 +1042,7 @@ export interface Post {
   content: string;
   id: bigint;
   like_count: bigint;
+  removed: boolean;
   timestamp: bigint;
   tip_total: bigint;
 }
@@ -526,6 +1053,7 @@ export function encodePost(v: Post): xdr.ScVal {
     ["content", rt.encodeString(v.content)],
     ["id", rt.encodeU64(v.id)],
     ["like_count", rt.encodeU64(v.like_count)],
+    ["removed", rt.encodeBool(v.removed)],
     ["timestamp", rt.encodeU64(v.timestamp)],
     ["tip_total", rt.encodeI128(v.tip_total)],
   ]);
@@ -538,6 +1066,7 @@ export function decodePost(v: xdr.ScVal): Post {
     content: rt.decodeString(rt.field(f, "content")),
     id: rt.decodeU64(rt.field(f, "id")),
     like_count: rt.decodeU64(rt.field(f, "like_count")),
+    removed: rt.decodeBool(rt.field(f, "removed")),
     timestamp: rt.decodeU64(rt.field(f, "timestamp")),
     tip_total: rt.decodeI128(rt.field(f, "tip_total")),
   };
@@ -583,7 +1112,7 @@ export function encodeProposal(v: Proposal): xdr.ScVal {
     ["pool_id", rt.encodeSymbol(v.pool_id)],
     ["proposer", rt.encodeAddress(v.proposer)],
     ["recipient", rt.encodeAddress(v.recipient)],
-    ["signers", rt.encodeVec(v.signers, (v14) => rt.encodeAddress(v14))],
+    ["signers", rt.encodeVec(v.signers, (v12) => rt.encodeAddress(v12))],
     ["status", encodeProposalStatus(v.status)],
   ]);
 }
@@ -596,7 +1125,7 @@ export function decodeProposal(v: xdr.ScVal): Proposal {
     pool_id: rt.decodeSymbol(rt.field(f, "pool_id")),
     proposer: rt.decodeAddress(rt.field(f, "proposer")),
     recipient: rt.decodeAddress(rt.field(f, "recipient")),
-    signers: rt.decodeVec(rt.field(f, "signers"), (v15) => rt.decodeAddress(v15)),
+    signers: rt.decodeVec(rt.field(f, "signers"), (v13) => rt.decodeAddress(v13)),
     status: decodeProposalStatus(rt.field(f, "status")),
   };
 }
@@ -607,9 +1136,9 @@ export interface ProposalMetadata {
    */
   description: string;
   /**
-   * Rationale and supporting evidence (max 5000 chars)
+   * Optional rationale and supporting evidence (max 5000 chars; empty means absent)
    */
-  rationale: string | null;
+  rationale: string;
   /**
    * Short title of the proposal (max 100 chars)
    */
@@ -619,7 +1148,7 @@ export interface ProposalMetadata {
 export function encodeProposalMetadata(v: ProposalMetadata): xdr.ScVal {
   return rt.encodeStruct([
     ["description", rt.encodeString(v.description)],
-    ["rationale", rt.encodeOption(v.rationale, (v16) => rt.encodeString(v16))],
+    ["rationale", rt.encodeString(v.rationale)],
     ["title", rt.encodeString(v.title)],
   ]);
 }
@@ -628,7 +1157,7 @@ export function decodeProposalMetadata(v: xdr.ScVal): ProposalMetadata {
   const f = rt.decodeStruct(v, "ProposalMetadata");
   return {
     description: rt.decodeString(rt.field(f, "description")),
-    rationale: rt.decodeOption(rt.field(f, "rationale"), (v17) => rt.decodeString(v17)),
+    rationale: rt.decodeString(rt.field(f, "rationale")),
     title: rt.decodeString(rt.field(f, "title")),
   };
 }
@@ -645,7 +1174,14 @@ export function decodeProposalStatus(v: xdr.ScVal): ProposalStatus {
   return rt.decodeUnitUnion(v, PROPOSAL_STATUS_VALUES, "ProposalStatus");
 }
 
+/**
+ * Storage-rent guard errors.
+ */
 export enum RentError {
+  /**
+   * A social-graph or profile entry's TTL lapsed before the operation could
+   * bump it. The caller must pay rent or re-create the entry before retrying.
+   */
   Expired = 1,
 }
 
@@ -725,14 +1261,19 @@ export function decodeRole(v: xdr.ScVal): Role {
 }
 
 export type StorageKey =
+  | { tag: "AuthorLastPost"; values: [string] }
   | { tag: "Post"; values: [bigint] }
   | { tag: "Profile"; values: [string] }
   | { tag: "Following"; values: [string] }
   | { tag: "Followers"; values: [string] }
   | { tag: "Pool"; values: [string] }
+  | { tag: "PoolMember"; values: [string, string] }
+  | { tag: "PoolGateToken"; values: [string] }
+  | { tag: "PoolGateMinBalance"; values: [string] }
   | { tag: "Like"; values: [bigint, string] }
   | { tag: "AuthorPosts"; values: [string] }
   | { tag: "Blocks"; values: [string] }
+  | { tag: "BlockedBy"; values: [string] }
   | { tag: "UsernameIndex"; values: [string] }
   | { tag: "TipCooldown"; values: [bigint, string, string] }
   | { tag: "Edge"; values: [string, string] }
@@ -779,6 +1320,8 @@ export type StorageKey =
 
 export function encodeStorageKey(v: StorageKey): xdr.ScVal {
   switch (v.tag) {
+    case "AuthorLastPost":
+      return rt.encodeUnionCase("AuthorLastPost", [rt.encodeAddress(v.values[0])]);
     case "Post":
       return rt.encodeUnionCase("Post", [rt.encodeU64(v.values[0])]);
     case "Profile":
@@ -789,12 +1332,23 @@ export function encodeStorageKey(v: StorageKey): xdr.ScVal {
       return rt.encodeUnionCase("Followers", [rt.encodeAddress(v.values[0])]);
     case "Pool":
       return rt.encodeUnionCase("Pool", [rt.encodeSymbol(v.values[0])]);
+    case "PoolMember":
+      return rt.encodeUnionCase("PoolMember", [
+        rt.encodeSymbol(v.values[0]),
+        rt.encodeAddress(v.values[1]),
+      ]);
+    case "PoolGateToken":
+      return rt.encodeUnionCase("PoolGateToken", [rt.encodeSymbol(v.values[0])]);
+    case "PoolGateMinBalance":
+      return rt.encodeUnionCase("PoolGateMinBalance", [rt.encodeSymbol(v.values[0])]);
     case "Like":
       return rt.encodeUnionCase("Like", [rt.encodeU64(v.values[0]), rt.encodeAddress(v.values[1])]);
     case "AuthorPosts":
       return rt.encodeUnionCase("AuthorPosts", [rt.encodeAddress(v.values[0])]);
     case "Blocks":
       return rt.encodeUnionCase("Blocks", [rt.encodeAddress(v.values[0])]);
+    case "BlockedBy":
+      return rt.encodeUnionCase("BlockedBy", [rt.encodeAddress(v.values[0])]);
     case "UsernameIndex":
       return rt.encodeUnionCase("UsernameIndex", [rt.encodeString(v.values[0])]);
     case "TipCooldown":
@@ -928,6 +1482,8 @@ export function encodeStorageKey(v: StorageKey): xdr.ScVal {
 export function decodeStorageKey(v: xdr.ScVal): StorageKey {
   const [tag, values] = rt.decodeUnionCase(v, "StorageKey");
   switch (tag) {
+    case "AuthorLastPost":
+      return { tag: "AuthorLastPost", values: [rt.decodeAddress(rt.item(values, 0))] };
     case "Post":
       return { tag: "Post", values: [rt.decodeU64(rt.item(values, 0))] };
     case "Profile":
@@ -938,6 +1494,15 @@ export function decodeStorageKey(v: xdr.ScVal): StorageKey {
       return { tag: "Followers", values: [rt.decodeAddress(rt.item(values, 0))] };
     case "Pool":
       return { tag: "Pool", values: [rt.decodeSymbol(rt.item(values, 0))] };
+    case "PoolMember":
+      return {
+        tag: "PoolMember",
+        values: [rt.decodeSymbol(rt.item(values, 0)), rt.decodeAddress(rt.item(values, 1))],
+      };
+    case "PoolGateToken":
+      return { tag: "PoolGateToken", values: [rt.decodeSymbol(rt.item(values, 0))] };
+    case "PoolGateMinBalance":
+      return { tag: "PoolGateMinBalance", values: [rt.decodeSymbol(rt.item(values, 0))] };
     case "Like":
       return {
         tag: "Like",
@@ -947,6 +1512,8 @@ export function decodeStorageKey(v: xdr.ScVal): StorageKey {
       return { tag: "AuthorPosts", values: [rt.decodeAddress(rt.item(values, 0))] };
     case "Blocks":
       return { tag: "Blocks", values: [rt.decodeAddress(rt.item(values, 0))] };
+    case "BlockedBy":
+      return { tag: "BlockedBy", values: [rt.decodeAddress(rt.item(values, 0))] };
     case "UsernameIndex":
       return { tag: "UsernameIndex", values: [rt.decodeString(rt.item(values, 0))] };
     case "TipCooldown":
@@ -1085,6 +1652,29 @@ export function decodeStorageKey(v: xdr.ScVal): StorageKey {
   }
 }
 
+export interface UpgradeProposal {
+  new_wasm_hash: Uint8Array;
+  proposed_at_ledger: number;
+  proposer: string;
+}
+
+export function encodeUpgradeProposal(v: UpgradeProposal): xdr.ScVal {
+  return rt.encodeStruct([
+    ["new_wasm_hash", rt.encodeBytesN(v.new_wasm_hash, 32)],
+    ["proposed_at_ledger", rt.encodeU32(v.proposed_at_ledger)],
+    ["proposer", rt.encodeAddress(v.proposer)],
+  ]);
+}
+
+export function decodeUpgradeProposal(v: xdr.ScVal): UpgradeProposal {
+  const f = rt.decodeStruct(v, "UpgradeProposal");
+  return {
+    new_wasm_hash: rt.decodeBytesN(rt.field(f, "new_wasm_hash"), 32),
+    proposed_at_ledger: rt.decodeU32(rt.field(f, "proposed_at_ledger")),
+    proposer: rt.decodeAddress(rt.field(f, "proposer")),
+  };
+}
+
 // ── Functions ──────────────────────────────────────────────────────────
 
 export interface TipArgs {
@@ -1185,7 +1775,7 @@ export function encodeGetPoolArgs(args: GetPoolArgs): xdr.ScVal[] {
 
 /** Return value of `get_pool`. */
 export function decodeGetPoolResult(v: xdr.ScVal): Pool | null {
-  return rt.decodeOption(v, (v18) => decodePool(v18));
+  return rt.decodeOption(v, (v14) => decodePool(v14));
 }
 
 export interface GetPostArgs {
@@ -1199,7 +1789,7 @@ export function encodeGetPostArgs(args: GetPostArgs): xdr.ScVal[] {
 
 /** Return value of `get_post`. */
 export function decodeGetPostResult(v: xdr.ScVal): Post | null {
-  return rt.decodeOption(v, (v19) => decodePost(v19));
+  return rt.decodeOption(v, (v15) => decodePost(v15));
 }
 
 export interface GovVetoArgs {
@@ -1211,7 +1801,7 @@ export interface GovVetoArgs {
 /** Arguments of `gov_veto`, in call order. */
 export function encodeGovVetoArgs(args: GovVetoArgs): xdr.ScVal[] {
   return [
-    rt.encodeVec(args.signers, (v20) => rt.encodeAddress(v20)),
+    rt.encodeVec(args.signers, (v16) => rt.encodeAddress(v16)),
     rt.encodeSymbol(args.pool_id),
     rt.encodeU64(args.proposal_id),
   ];
@@ -1313,6 +1903,21 @@ export function decodeIsPausedResult(v: xdr.ScVal): boolean {
   return rt.decodeBool(v);
 }
 
+export interface JoinPoolArgs {
+  caller: string;
+  pool_id: string;
+}
+
+/** Arguments of `join_pool`, in call order. */
+export function encodeJoinPoolArgs(args: JoinPoolArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.caller), rt.encodeSymbol(args.pool_id)];
+}
+
+/** Return value of `join_pool`. */
+export function decodeJoinPoolResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 export interface LikePostArgs {
   user: string;
   post_id: bigint;
@@ -1328,14 +1933,38 @@ export function decodeLikePostResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
+/**
+ * Like several posts in one invocation. Duplicate likes are skipped.
+ * Returns the number of newly applied likes.
+ */
+export interface BatchLikeArgs {
+  user: string;
+  post_ids: Array<bigint>;
+}
+
+/** Arguments of `batch_like`, in call order. */
+export function encodeBatchLikeArgs(args: BatchLikeArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.user), rt.encodeVec(args.post_ids, (v17) => rt.encodeU64(v17))];
+}
+
+/** Return value of `batch_like`. */
+export function decodeBatchLikeResult(v: xdr.ScVal): number {
+  return rt.decodeU32(v);
+}
+
 export interface BlockUserArgs {
   blocker: string;
   blocked: string;
+  reason: string | null;
 }
 
 /** Arguments of `block_user`, in call order. */
 export function encodeBlockUserArgs(args: BlockUserArgs): xdr.ScVal[] {
-  return [rt.encodeAddress(args.blocker), rt.encodeAddress(args.blocked)];
+  return [
+    rt.encodeAddress(args.blocker),
+    rt.encodeAddress(args.blocked),
+    rt.encodeOption(args.reason, (v18) => rt.encodeString(v18)),
+  ];
 }
 
 /** Return value of `block_user`. */
@@ -1357,7 +1986,7 @@ export function encodeGetAppealArgs(args: GetAppealArgs): xdr.ScVal[] {
 
 /** Return value of `get_appeal`. */
 export function decodeGetAppealResult(v: xdr.ScVal): Appeal | null {
-  return rt.decodeOption(v, (v21) => decodeAppeal(v21));
+  return rt.decodeOption(v, (v19) => decodeAppeal(v19));
 }
 
 /**
@@ -1375,7 +2004,7 @@ export function encodeGetDmKeyArgs(args: GetDmKeyArgs): xdr.ScVal[] {
 
 /** Return value of `get_dm_key`. */
 export function decodeGetDmKeyResult(v: xdr.ScVal): Uint8Array | null {
-  return rt.decodeOption(v, (v22) => rt.decodeBytesN(v22, 32));
+  return rt.decodeOption(v, (v20) => rt.decodeBytesN(v20, 32));
 }
 
 export interface GetReportArgs {
@@ -1390,7 +2019,7 @@ export function encodeGetReportArgs(args: GetReportArgs): xdr.ScVal[] {
 
 /** Return value of `get_report`. */
 export function decodeGetReportResult(v: xdr.ScVal): Report | null {
-  return rt.decodeOption(v, (v23) => decodeReport(v23));
+  return rt.decodeOption(v, (v21) => decodeReport(v21));
 }
 
 export interface GrantRoleArgs {
@@ -1444,6 +2073,21 @@ export function decodeIsBlockedResult(v: xdr.ScVal): boolean {
   return rt.decodeBool(v);
 }
 
+export interface SetConfigArgs {
+  admin: string;
+  interval: bigint;
+}
+
+/** Arguments of `set_config`, in call order. */
+export function encodeSetConfigArgs(args: SetConfigArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.admin), rt.encodeU64(args.interval)];
+}
+
+/** Return value of `set_config`. */
+export function decodeSetConfigResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 /**
  * Commit to the content of a new post without publishing it yet.
  *
@@ -1494,7 +2138,7 @@ export function encodeCreatePoolArgs(args: CreatePoolArgs): xdr.ScVal[] {
     rt.encodeAddress(args.admin),
     rt.encodeSymbol(args.pool_id),
     rt.encodeAddress(args.token),
-    rt.encodeVec(args.initial_admins, (v24) => rt.encodeAddress(v24)),
+    rt.encodeVec(args.initial_admins, (v22) => rt.encodeAddress(v22)),
     rt.encodeU32(args.threshold),
   ];
 }
@@ -1555,7 +2199,7 @@ export function encodeGetProfileArgs(args: GetProfileArgs): xdr.ScVal[] {
 
 /** Return value of `get_profile`. */
 export function decodeGetProfileResult(v: xdr.ScVal): Profile | null {
-  return rt.decodeOption(v, (v25) => decodeProfile(v25));
+  return rt.decodeOption(v, (v23) => decodeProfile(v23));
 }
 
 export interface GovExecuteArgs {
@@ -1577,7 +2221,7 @@ export interface GovProposeArgs {
   parameter: GovParameter;
   new_value: bigint;
   new_address: string | null;
-  metadata: ProposalMetadata | null;
+  metadata: ProposalMetadata;
 }
 
 /** Arguments of `gov_propose`, in call order. */
@@ -1586,14 +2230,29 @@ export function encodeGovProposeArgs(args: GovProposeArgs): xdr.ScVal[] {
     rt.encodeAddress(args.proposer),
     encodeGovParameter(args.parameter),
     rt.encodeU64(args.new_value),
-    rt.encodeOption(args.new_address, (v26) => rt.encodeAddress(v26)),
-    rt.encodeOption(args.metadata, (v27) => encodeProposalMetadata(v27)),
+    rt.encodeOption(args.new_address, (v24) => rt.encodeAddress(v24)),
+    encodeProposalMetadata(args.metadata),
   ];
 }
 
 /** Return value of `gov_propose`. */
 export function decodeGovProposeResult(v: xdr.ScVal): bigint {
   return rt.decodeU64(v);
+}
+
+export interface RemovePostArgs {
+  caller: string;
+  post_id: bigint;
+}
+
+/** Arguments of `remove_post`, in call order. */
+export function encodeRemovePostArgs(args: RemovePostArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.caller), rt.encodeU64(args.post_id)];
+}
+
+/** Return value of `remove_post`. */
+export function decodeRemovePostResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
 }
 
 export interface ReportPostArgs {
@@ -1702,6 +2361,28 @@ export function decodeVoteAppealResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
+/**
+ * Follow a bounded set of users after validating every relationship.
+ * An invalid or blocked target fails before the first edge is written.
+ */
+export interface BatchFollowArgs {
+  follower: string;
+  followees: Array<string>;
+}
+
+/** Arguments of `batch_follow`, in call order. */
+export function encodeBatchFollowArgs(args: BatchFollowArgs): xdr.ScVal[] {
+  return [
+    rt.encodeAddress(args.follower),
+    rt.encodeVec(args.followees, (v25) => rt.encodeAddress(v25)),
+  ];
+}
+
+/** Return value of `batch_follow`. */
+export function decodeBatchFollowResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 /** Arguments of `get_treasury`, in call order. */
 export function encodeGetTreasuryArgs(_args: rt.NoArgs = {}): xdr.ScVal[] {
   return [];
@@ -1709,7 +2390,7 @@ export function encodeGetTreasuryArgs(_args: rt.NoArgs = {}): xdr.ScVal[] {
 
 /** Return value of `get_treasury`. */
 export function decodeGetTreasuryResult(v: xdr.ScVal): string | null {
-  return rt.decodeOption(v, (v28) => rt.decodeAddress(v28));
+  return rt.decodeOption(v, (v26) => rt.decodeAddress(v26));
 }
 
 /**
@@ -1814,7 +2495,7 @@ export function encodeGetFollowersArgs(args: GetFollowersArgs): xdr.ScVal[] {
 
 /** Return value of `get_followers`. */
 export function decodeGetFollowersResult(v: xdr.ScVal): Array<string> {
-  return rt.decodeVec(v, (v29) => rt.decodeAddress(v29));
+  return rt.decodeVec(v, (v27) => rt.decodeAddress(v27));
 }
 
 export interface GetFollowingArgs {
@@ -1830,7 +2511,7 @@ export function encodeGetFollowingArgs(args: GetFollowingArgs): xdr.ScVal[] {
 
 /** Return value of `get_following`. */
 export function decodeGetFollowingResult(v: xdr.ScVal): Array<string> {
-  return rt.decodeVec(v, (v30) => rt.decodeAddress(v30));
+  return rt.decodeVec(v, (v28) => rt.decodeAddress(v28));
 }
 
 /**
@@ -1857,12 +2538,12 @@ export interface PoolWithdrawArgs {
 /** Arguments of `pool_withdraw`, in call order. */
 export function encodePoolWithdrawArgs(args: PoolWithdrawArgs): xdr.ScVal[] {
   return [
-    rt.encodeVec(args.signers, (v31) => rt.encodeAddress(v31)),
+    rt.encodeVec(args.signers, (v29) => rt.encodeAddress(v29)),
     rt.encodeSymbol(args.pool_id),
     rt.encodeI128(args.amount),
     rt.encodeAddress(args.recipient),
-    rt.encodeOption(args.min_out_amount, (v32) => rt.encodeI128(v32)),
-    rt.encodeOption(args.deadline, (v33) => rt.encodeU64(v33)),
+    rt.encodeOption(args.min_out_amount, (v30) => rt.encodeI128(v30)),
+    rt.encodeOption(args.deadline, (v31) => rt.encodeU64(v31)),
   ];
 }
 
@@ -1905,7 +2586,7 @@ export interface ReviewReportArgs {
 export function encodeReviewReportArgs(args: ReviewReportArgs): xdr.ScVal[] {
   return [
     rt.encodeAddress(args.moderator),
-    rt.encodeVec(args.signers, (v34) => rt.encodeAddress(v34)),
+    rt.encodeVec(args.signers, (v32) => rt.encodeAddress(v32)),
     rt.encodeU64(args.post_id),
     rt.encodeAddress(args.reporter),
     encodeReportStatus(args.verdict),
@@ -1914,6 +2595,32 @@ export function encodeReviewReportArgs(args: ReviewReportArgs): xdr.ScVal[] {
 
 /** Return value of `review_report`. */
 export function decodeReviewReportResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
+/**
+ * Rotate the Ed25519 public key for an existing oracle. Admin only.
+ *
+ * Emits `OracleRotatedEvent` with the old and new public keys and the
+ * current ledger number.
+ */
+export interface RotateOracleArgs {
+  admin: string;
+  name: string;
+  new_pubkey: Uint8Array;
+}
+
+/** Arguments of `rotate_oracle`, in call order. */
+export function encodeRotateOracleArgs(args: RotateOracleArgs): xdr.ScVal[] {
+  return [
+    rt.encodeAddress(args.admin),
+    rt.encodeSymbol(args.name),
+    rt.encodeBytesN(args.new_pubkey, 32),
+  ];
+}
+
+/** Return value of `rotate_oracle`. */
+export function decodeRotateOracleResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
@@ -1926,7 +2633,7 @@ export interface AddPoolAdminArgs {
 /** Arguments of `add_pool_admin`, in call order. */
 export function encodeAddPoolAdminArgs(args: AddPoolAdminArgs): xdr.ScVal[] {
   return [
-    rt.encodeVec(args.signers, (v35) => rt.encodeAddress(v35)),
+    rt.encodeVec(args.signers, (v33) => rt.encodeAddress(v33)),
     rt.encodeSymbol(args.pool_id),
     rt.encodeAddress(args.new_admin),
   ];
@@ -1987,7 +2694,7 @@ export function encodeGetGovAppealArgs(args: GetGovAppealArgs): xdr.ScVal[] {
 
 /** Return value of `get_gov_appeal`. */
 export function decodeGetGovAppealResult(v: xdr.ScVal): GovAppeal | null {
-  return rt.decodeOption(v, (v36) => decodeGovAppeal(v36));
+  return rt.decodeOption(v, (v34) => decodeGovAppeal(v34));
 }
 
 export interface GetLikeCountArgs {
@@ -2022,6 +2729,21 @@ export function encodeGovGetConfigArgs(_args: rt.NoArgs = {}): xdr.ScVal[] {
 /** Return value of `gov_get_config`. */
 export function decodeGovGetConfigResult(v: xdr.ScVal): GovConfig {
   return decodeGovConfig(v);
+}
+
+export interface IsPoolMemberArgs {
+  pool_id: string;
+  member: string;
+}
+
+/** Arguments of `is_pool_member`, in call order. */
+export function encodeIsPoolMemberArgs(args: IsPoolMemberArgs): xdr.ScVal[] {
+  return [rt.encodeSymbol(args.pool_id), rt.encodeAddress(args.member)];
+}
+
+/** Return value of `is_pool_member`. */
+export function decodeIsPoolMemberResult(v: xdr.ScVal): boolean {
+  return rt.decodeBool(v);
 }
 
 /**
@@ -2079,6 +2801,20 @@ export function decodeUnpauseModuleResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
+export interface ExecuteUpgradeArgs {
+  admin: string;
+}
+
+/** Arguments of `execute_upgrade`, in call order. */
+export function encodeExecuteUpgradeArgs(args: ExecuteUpgradeArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.admin)];
+}
+
+/** Return value of `execute_upgrade`. */
+export function decodeExecuteUpgradeResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 export interface GetAppealVoteArgs {
   appeal_id: bigint;
   voter: string;
@@ -2091,7 +2827,7 @@ export function encodeGetAppealVoteArgs(args: GetAppealVoteArgs): xdr.ScVal[] {
 
 /** Return value of `get_appeal_vote`. */
 export function decodeGetAppealVoteResult(v: xdr.ScVal): AppealVote | null {
-  return rt.decodeOption(v, (v37) => decodeAppealVote(v37));
+  return rt.decodeOption(v, (v35) => decodeAppealVote(v35));
 }
 
 export interface GetPoolAdminsArgs {
@@ -2104,8 +2840,8 @@ export function encodeGetPoolAdminsArgs(args: GetPoolAdminsArgs): xdr.ScVal[] {
 }
 
 /** Return value of `get_pool_admins`. */
-export function decodeGetPoolAdminsResult(v: xdr.ScVal): Array<string> {
-  return rt.decodeVec(v, (v38) => rt.decodeAddress(v38));
+export function decodeGetPoolAdminsResult(v: xdr.ScVal): Array<string> | null {
+  return rt.decodeOption(v, (v36) => rt.decodeVec(v36, (v37) => rt.decodeAddress(v37)));
 }
 
 export interface GetRentExpiryArgs {
@@ -2148,8 +2884,27 @@ export function decodeGovInitConfigResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
+export interface ProposeUpgradeArgs {
+  admin: string;
+  new_wasm_hash: Uint8Array;
+}
+
+/** Arguments of `propose_upgrade`, in call order. */
+export function encodeProposeUpgradeArgs(args: ProposeUpgradeArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.admin), rt.encodeBytesN(args.new_wasm_hash, 32)];
+}
+
+/** Return value of `propose_upgrade`. */
+export function decodeProposeUpgradeResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 /**
- * Register or rotate an Ed25519 oracle public key. Admin only.
+ * Register a new Ed25519 oracle public key. Admin only.
+ *
+ * Re-registering an existing name is rejected; use `rotate_oracle` to
+ * replace a key. Emits `OracleRegisteredEvent` with the oracle name,
+ * public key, and the current ledger number.
  */
 export interface RegisterOracleArgs {
   admin: string;
@@ -2204,7 +2959,7 @@ export function encodeGetRecentPostsArgs(args: GetRecentPostsArgs): xdr.ScVal[] 
 
 /** Return value of `get_recent_posts`. */
 export function decodeGetRecentPostsResult(v: xdr.ScVal): Array<bigint> {
-  return rt.decodeVec(v, (v39) => rt.decodeU64(v39));
+  return rt.decodeVec(v, (v38) => rt.decodeU64(v38));
 }
 
 export interface GetReportCountArgs {
@@ -2235,7 +2990,7 @@ export function encodeGovGetDelegateArgs(args: GovGetDelegateArgs): xdr.ScVal[] 
 
 /** Return value of `gov_get_delegate`. */
 export function decodeGovGetDelegateResult(v: xdr.ScVal): string | null {
-  return rt.decodeOption(v, (v40) => rt.decodeAddress(v40));
+  return rt.decodeOption(v, (v39) => rt.decodeAddress(v39));
 }
 
 export interface GovGetProposalArgs {
@@ -2286,7 +3041,7 @@ export function encodePruneNullifiersArgs(args: PruneNullifiersArgs): xdr.ScVal[
   return [
     rt.encodeAddress(args.user),
     rt.encodeU32(args.epoch),
-    rt.encodeVec(args.nullifiers, (v41) => rt.encodeBytesN(v41, 32)),
+    rt.encodeVec(args.nullifiers, (v40) => rt.encodeBytesN(v40, 32)),
   ];
 }
 
@@ -2335,13 +3090,13 @@ export interface BatchCreatePostArgs {
 export function encodeBatchCreatePostArgs(args: BatchCreatePostArgs): xdr.ScVal[] {
   return [
     rt.encodeAddress(args.author),
-    rt.encodeVec(args.contents, (v42) => rt.encodeString(v42)),
+    rt.encodeVec(args.contents, (v41) => rt.encodeString(v41)),
   ];
 }
 
 /** Return value of `batch_create_post`. */
 export function decodeBatchCreatePostResult(v: xdr.ScVal): Array<bigint> {
-  return rt.decodeVec(v, (v43) => rt.decodeU64(v43));
+  return rt.decodeVec(v, (v42) => rt.decodeU64(v42));
 }
 
 /** Arguments of `get_appeal_config`, in call order. */
@@ -2351,7 +3106,7 @@ export function encodeGetAppealConfigArgs(_args: rt.NoArgs = {}): xdr.ScVal[] {
 
 /** Return value of `get_appeal_config`. */
 export function decodeGetAppealConfigResult(v: xdr.ScVal): AppealConfig | null {
-  return rt.decodeOption(v, (v44) => decodeAppealConfig(v44));
+  return rt.decodeOption(v, (v43) => decodeAppealConfig(v43));
 }
 
 /** Arguments of `get_profile_count`, in call order. */
@@ -2383,7 +3138,7 @@ export interface RemovePoolAdminArgs {
 /** Arguments of `remove_pool_admin`, in call order. */
 export function encodeRemovePoolAdminArgs(args: RemovePoolAdminArgs): xdr.ScVal[] {
   return [
-    rt.encodeVec(args.signers, (v45) => rt.encodeAddress(v45)),
+    rt.encodeVec(args.signers, (v44) => rt.encodeAddress(v44)),
     rt.encodeSymbol(args.pool_id),
     rt.encodeAddress(args.admin),
   ];
@@ -2447,7 +3202,7 @@ export interface VerifyCredentialArgs {
 export function encodeVerifyCredentialArgs(args: VerifyCredentialArgs): xdr.ScVal[] {
   return [
     rt.encodeAddress(args.user),
-    rt.encodeVec(args.proof, (v46) => rt.encodeBytesN(v46, 32)),
+    rt.encodeVec(args.proof, (v45) => rt.encodeBytesN(v45, 32)),
     rt.encodeBytesN(args.leaf, 32),
     rt.encodeBytesN(args.nullifier, 32),
   ];
@@ -2488,7 +3243,7 @@ export function encodeGetCommittedPostArgs(args: GetCommittedPostArgs): xdr.ScVa
 
 /** Return value of `get_committed_post`. */
 export function decodeGetCommittedPostResult(v: xdr.ScVal): CommittedPost | null {
-  return rt.decodeOption(v, (v47) => decodeCommittedPost(v47));
+  return rt.decodeOption(v, (v46) => decodeCommittedPost(v46));
 }
 
 export interface GetModeratorBondArgs {
@@ -2502,7 +3257,7 @@ export function encodeGetModeratorBondArgs(args: GetModeratorBondArgs): xdr.ScVa
 
 /** Return value of `get_moderator_bond`. */
 export function decodeGetModeratorBondResult(v: xdr.ScVal): ModeratorBond | null {
-  return rt.decodeOption(v, (v48) => decodeModeratorBond(v48));
+  return rt.decodeOption(v, (v47) => decodeModeratorBond(v47));
 }
 
 export interface GetCredentialRootArgs {
@@ -2516,7 +3271,7 @@ export function encodeGetCredentialRootArgs(args: GetCredentialRootArgs): xdr.Sc
 
 /** Return value of `get_credential_root`. */
 export function decodeGetCredentialRootResult(v: xdr.ScVal): Uint8Array | null {
-  return rt.decodeOption(v, (v49) => rt.decodeBytesN(v49, 32));
+  return rt.decodeOption(v, (v48) => rt.decodeBytesN(v48, 32));
 }
 
 /**
@@ -2533,7 +3288,7 @@ export function encodeGetPostGovAppealArgs(args: GetPostGovAppealArgs): xdr.ScVa
 
 /** Return value of `get_post_gov_appeal`. */
 export function decodeGetPostGovAppealResult(v: xdr.ScVal): bigint | null {
-  return rt.decodeOption(v, (v50) => rt.decodeU64(v50));
+  return rt.decodeOption(v, (v49) => rt.decodeU64(v49));
 }
 
 export interface GetPostsByAuthorArgs {
@@ -2549,7 +3304,17 @@ export function encodeGetPostsByAuthorArgs(args: GetPostsByAuthorArgs): xdr.ScVa
 
 /** Return value of `get_posts_by_author`. */
 export function decodeGetPostsByAuthorResult(v: xdr.ScVal): Array<bigint> {
-  return rt.decodeVec(v, (v51) => rt.decodeU64(v51));
+  return rt.decodeVec(v, (v50) => rt.decodeU64(v50));
+}
+
+/** Arguments of `get_upgrade_timelock`, in call order. */
+export function encodeGetUpgradeTimelockArgs(_args: rt.NoArgs = {}): xdr.ScVal[] {
+  return [];
+}
+
+/** Return value of `get_upgrade_timelock`. */
+export function decodeGetUpgradeTimelockResult(v: xdr.ScVal): number {
+  return rt.decodeU32(v);
 }
 
 /**
@@ -2564,11 +3329,29 @@ export interface MigrateFollowGraphArgs {
 
 /** Arguments of `migrate_follow_graph`, in call order. */
 export function encodeMigrateFollowGraphArgs(args: MigrateFollowGraphArgs): xdr.ScVal[] {
-  return [rt.encodeAddress(args.admin), rt.encodeVec(args.users, (v52) => rt.encodeAddress(v52))];
+  return [rt.encodeAddress(args.admin), rt.encodeVec(args.users, (v51) => rt.encodeAddress(v51))];
 }
 
 /** Return value of `migrate_follow_graph`. */
 export function decodeMigrateFollowGraphResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
+/**
+ * Configure the upgrade proposal timelock. Admin only.
+ */
+export interface SetUpgradeTimelockArgs {
+  admin: string;
+  timelock_ledgers: number;
+}
+
+/** Arguments of `set_upgrade_timelock`, in call order. */
+export function encodeSetUpgradeTimelockArgs(args: SetUpgradeTimelockArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.admin), rt.encodeU32(args.timelock_ledgers)];
+}
+
+/** Return value of `set_upgrade_timelock`. */
+export function decodeSetUpgradeTimelockResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
@@ -2640,6 +3423,34 @@ export function decodeBatchCleanupProfileResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
+export interface CreatePoolWithGateArgs {
+  admin: string;
+  pool_id: string;
+  token: string;
+  initial_admins: Array<string>;
+  threshold: number;
+  gate_token: string | null;
+  min_balance: bigint;
+}
+
+/** Arguments of `create_pool_with_gate`, in call order. */
+export function encodeCreatePoolWithGateArgs(args: CreatePoolWithGateArgs): xdr.ScVal[] {
+  return [
+    rt.encodeAddress(args.admin),
+    rt.encodeSymbol(args.pool_id),
+    rt.encodeAddress(args.token),
+    rt.encodeVec(args.initial_admins, (v52) => rt.encodeAddress(v52)),
+    rt.encodeU32(args.threshold),
+    rt.encodeOption(args.gate_token, (v53) => rt.encodeAddress(v53)),
+    rt.encodeI128(args.min_balance),
+  ];
+}
+
+/** Return value of `create_pool_with_gate`. */
+export function decodeCreatePoolWithGateResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 /**
  * Read the off-chain content hash anchored to a post, if one was set.
  */
@@ -2654,7 +3465,7 @@ export function encodeGetPostContentHashArgs(args: GetPostContentHashArgs): xdr.
 
 /** Return value of `get_post_content_hash`. */
 export function decodeGetPostContentHashResult(v: xdr.ScVal): Uint8Array | null {
-  return rt.decodeOption(v, (v53) => rt.decodeBytesN(v53, 32));
+  return rt.decodeOption(v, (v54) => rt.decodeBytesN(v54, 32));
 }
 
 /**
@@ -2676,7 +3487,7 @@ export function encodeGetSuggestedFollowsArgs(args: GetSuggestedFollowsArgs): xd
 
 /** Return value of `get_suggested_follows`. */
 export function decodeGetSuggestedFollowsResult(v: xdr.ScVal): Array<string> {
-  return rt.decodeVec(v, (v54) => rt.decodeAddress(v54));
+  return rt.decodeVec(v, (v55) => rt.decodeAddress(v55));
 }
 
 /**
@@ -2731,7 +3542,7 @@ export interface UpdatePoolThresholdArgs {
 /** Arguments of `update_pool_threshold`, in call order. */
 export function encodeUpdatePoolThresholdArgs(args: UpdatePoolThresholdArgs): xdr.ScVal[] {
   return [
-    rt.encodeVec(args.signers, (v55) => rt.encodeAddress(v55)),
+    rt.encodeVec(args.signers, (v56) => rt.encodeAddress(v56)),
     rt.encodeSymbol(args.pool_id),
     rt.encodeU32(args.threshold),
   ];
@@ -2739,6 +3550,26 @@ export function encodeUpdatePoolThresholdArgs(args: UpdatePoolThresholdArgs): xd
 
 /** Return value of `update_pool_threshold`. */
 export function decodeUpdatePoolThresholdResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
+/**
+ * Dismiss a pending report after its configured expiry and send its stake
+ * to the treasury. This is permissionless so stale reports can be cleaned
+ * up without relying on the original reporter or a moderator.
+ */
+export interface DismissExpiredReportArgs {
+  post_id: bigint;
+  reporter: string;
+}
+
+/** Arguments of `dismiss_expired_report`, in call order. */
+export function encodeDismissExpiredReportArgs(args: DismissExpiredReportArgs): xdr.ScVal[] {
+  return [rt.encodeU64(args.post_id), rt.encodeAddress(args.reporter)];
+}
+
+/** Return value of `dismiss_expired_report`. */
+export function decodeDismissExpiredReportResult(v: xdr.ScVal): void {
   rt.decodeVoid(v);
 }
 
@@ -2792,7 +3623,7 @@ export function encodeGetAddressByUsernameArgs(args: GetAddressByUsernameArgs): 
 
 /** Return value of `get_address_by_username`. */
 export function decodeGetAddressByUsernameResult(v: xdr.ScVal): string | null {
-  return rt.decodeOption(v, (v56) => rt.decodeAddress(v56));
+  return rt.decodeOption(v, (v57) => rt.decodeAddress(v57));
 }
 
 export interface GetReporterReputationArgs {
@@ -2871,6 +3702,35 @@ export function decodeVerifyPostContentHashResult(v: xdr.ScVal): boolean {
   return rt.decodeBool(v);
 }
 
+/** Arguments of `get_report_expiry_ledgers`, in call order. */
+export function encodeGetReportExpiryLedgersArgs(_args: rt.NoArgs = {}): xdr.ScVal[] {
+  return [];
+}
+
+/** Return value of `get_report_expiry_ledgers`. */
+export function decodeGetReportExpiryLedgersResult(v: xdr.ScVal): number {
+  return rt.decodeU32(v);
+}
+
+/**
+ * Configure how long a pending moderation report may remain unresolved.
+ * Expired reports can be dismissed by anyone with `dismiss_expired_report`.
+ */
+export interface SetReportExpiryLedgersArgs {
+  admin: string;
+  expiry_ledgers: number;
+}
+
+/** Arguments of `set_report_expiry_ledgers`, in call order. */
+export function encodeSetReportExpiryLedgersArgs(args: SetReportExpiryLedgersArgs): xdr.ScVal[] {
+  return [rt.encodeAddress(args.admin), rt.encodeU32(args.expiry_ledgers)];
+}
+
+/** Return value of `set_report_expiry_ledgers`. */
+export function decodeSetReportExpiryLedgersResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 /**
  * Verify a signed analytics attestation.
  *
@@ -2906,6 +3766,33 @@ export function decodeVerifyAnalyticsAttestationResult(v: xdr.ScVal): boolean {
   return rt.decodeBool(v);
 }
 
+/** Arguments of `get_min_post_interval_seconds`, in call order. */
+export function encodeGetMinPostIntervalSecondsArgs(_args: rt.NoArgs = {}): xdr.ScVal[] {
+  return [];
+}
+
+/** Return value of `get_min_post_interval_seconds`. */
+export function decodeGetMinPostIntervalSecondsResult(v: xdr.ScVal): bigint {
+  return rt.decodeU64(v);
+}
+
+export interface SetMinPostIntervalSecondsArgs {
+  admin: string;
+  interval: bigint;
+}
+
+/** Arguments of `set_min_post_interval_seconds`, in call order. */
+export function encodeSetMinPostIntervalSecondsArgs(
+  args: SetMinPostIntervalSecondsArgs
+): xdr.ScVal[] {
+  return [rt.encodeAddress(args.admin), rt.encodeU64(args.interval)];
+}
+
+/** Return value of `set_min_post_interval_seconds`. */
+export function decodeSetMinPostIntervalSecondsResult(v: xdr.ScVal): void {
+  rt.decodeVoid(v);
+}
+
 /** Every contract function: its name, argument encoder and result decoder. */
 export const methods = {
   tip: { name: "tip", encodeArgs: encodeTipArgs, decodeResult: decodeTipResult },
@@ -2935,10 +3822,20 @@ export const methods = {
     encodeArgs: encodeIsPausedArgs,
     decodeResult: decodeIsPausedResult,
   },
+  join_pool: {
+    name: "join_pool",
+    encodeArgs: encodeJoinPoolArgs,
+    decodeResult: decodeJoinPoolResult,
+  },
   like_post: {
     name: "like_post",
     encodeArgs: encodeLikePostArgs,
     decodeResult: decodeLikePostResult,
+  },
+  batch_like: {
+    name: "batch_like",
+    encodeArgs: encodeBatchLikeArgs,
+    decodeResult: decodeBatchLikeResult,
   },
   block_user: {
     name: "block_user",
@@ -2974,6 +3871,11 @@ export const methods = {
     name: "is_blocked",
     encodeArgs: encodeIsBlockedArgs,
     decodeResult: decodeIsBlockedResult,
+  },
+  set_config: {
+    name: "set_config",
+    encodeArgs: encodeSetConfigArgs,
+    decodeResult: decodeSetConfigResult,
   },
   commit_post: {
     name: "commit_post",
@@ -3015,6 +3917,11 @@ export const methods = {
     encodeArgs: encodeGovProposeArgs,
     decodeResult: decodeGovProposeResult,
   },
+  remove_post: {
+    name: "remove_post",
+    encodeArgs: encodeRemovePostArgs,
+    decodeResult: decodeRemovePostResult,
+  },
   report_post: {
     name: "report_post",
     encodeArgs: encodeReportPostArgs,
@@ -3039,6 +3946,11 @@ export const methods = {
     name: "vote_appeal",
     encodeArgs: encodeVoteAppealArgs,
     decodeResult: decodeVoteAppealResult,
+  },
+  batch_follow: {
+    name: "batch_follow",
+    encodeArgs: encodeBatchFollowArgs,
+    decodeResult: decodeBatchFollowResult,
   },
   get_treasury: {
     name: "get_treasury",
@@ -3095,6 +4007,11 @@ export const methods = {
     encodeArgs: encodeReviewReportArgs,
     decodeResult: decodeReviewReportResult,
   },
+  rotate_oracle: {
+    name: "rotate_oracle",
+    encodeArgs: encodeRotateOracleArgs,
+    decodeResult: decodeRotateOracleResult,
+  },
   add_pool_admin: {
     name: "add_pool_admin",
     encodeArgs: encodeAddPoolAdminArgs,
@@ -3130,6 +4047,11 @@ export const methods = {
     encodeArgs: encodeGovGetConfigArgs,
     decodeResult: decodeGovGetConfigResult,
   },
+  is_pool_member: {
+    name: "is_pool_member",
+    encodeArgs: encodeIsPoolMemberArgs,
+    decodeResult: decodeIsPoolMemberResult,
+  },
   publish_dm_key: {
     name: "publish_dm_key",
     encodeArgs: encodePublishDmKeyArgs,
@@ -3144,6 +4066,11 @@ export const methods = {
     name: "unpause_module",
     encodeArgs: encodeUnpauseModuleArgs,
     decodeResult: decodeUnpauseModuleResult,
+  },
+  execute_upgrade: {
+    name: "execute_upgrade",
+    encodeArgs: encodeExecuteUpgradeArgs,
+    decodeResult: decodeExecuteUpgradeResult,
   },
   get_appeal_vote: {
     name: "get_appeal_vote",
@@ -3164,6 +4091,11 @@ export const methods = {
     name: "gov_init_config",
     encodeArgs: encodeGovInitConfigArgs,
     decodeResult: decodeGovInitConfigResult,
+  },
+  propose_upgrade: {
+    name: "propose_upgrade",
+    encodeArgs: encodeProposeUpgradeArgs,
+    decodeResult: decodeProposeUpgradeResult,
   },
   register_oracle: {
     name: "register_oracle",
@@ -3280,10 +4212,20 @@ export const methods = {
     encodeArgs: encodeGetPostsByAuthorArgs,
     decodeResult: decodeGetPostsByAuthorResult,
   },
+  get_upgrade_timelock: {
+    name: "get_upgrade_timelock",
+    encodeArgs: encodeGetUpgradeTimelockArgs,
+    decodeResult: decodeGetUpgradeTimelockResult,
+  },
   migrate_follow_graph: {
     name: "migrate_follow_graph",
     encodeArgs: encodeMigrateFollowGraphArgs,
     decodeResult: decodeMigrateFollowGraphResult,
+  },
+  set_upgrade_timelock: {
+    name: "set_upgrade_timelock",
+    encodeArgs: encodeSetUpgradeTimelockArgs,
+    decodeResult: decodeSetUpgradeTimelockResult,
   },
   stake_moderator_bond: {
     name: "stake_moderator_bond",
@@ -3304,6 +4246,11 @@ export const methods = {
     name: "batch_cleanup_profile",
     encodeArgs: encodeBatchCleanupProfileArgs,
     decodeResult: decodeBatchCleanupProfileResult,
+  },
+  create_pool_with_gate: {
+    name: "create_pool_with_gate",
+    encodeArgs: encodeCreatePoolWithGateArgs,
+    decodeResult: decodeCreatePoolWithGateResult,
   },
   get_post_content_hash: {
     name: "get_post_content_hash",
@@ -3329,6 +4276,11 @@ export const methods = {
     name: "update_pool_threshold",
     encodeArgs: encodeUpdatePoolThresholdArgs,
     decodeResult: decodeUpdatePoolThresholdResult,
+  },
+  dismiss_expired_report: {
+    name: "dismiss_expired_report",
+    encodeArgs: encodeDismissExpiredReportArgs,
+    decodeResult: decodeDismissExpiredReportResult,
   },
   unstake_moderator_bond: {
     name: "unstake_moderator_bond",
@@ -3370,10 +4322,30 @@ export const methods = {
     encodeArgs: encodeVerifyPostContentHashArgs,
     decodeResult: decodeVerifyPostContentHashResult,
   },
+  get_report_expiry_ledgers: {
+    name: "get_report_expiry_ledgers",
+    encodeArgs: encodeGetReportExpiryLedgersArgs,
+    decodeResult: decodeGetReportExpiryLedgersResult,
+  },
+  set_report_expiry_ledgers: {
+    name: "set_report_expiry_ledgers",
+    encodeArgs: encodeSetReportExpiryLedgersArgs,
+    decodeResult: decodeSetReportExpiryLedgersResult,
+  },
   verify_analytics_attestation: {
     name: "verify_analytics_attestation",
     encodeArgs: encodeVerifyAnalyticsAttestationArgs,
     decodeResult: decodeVerifyAnalyticsAttestationResult,
+  },
+  get_min_post_interval_seconds: {
+    name: "get_min_post_interval_seconds",
+    encodeArgs: encodeGetMinPostIntervalSecondsArgs,
+    decodeResult: decodeGetMinPostIntervalSecondsResult,
+  },
+  set_min_post_interval_seconds: {
+    name: "set_min_post_interval_seconds",
+    encodeArgs: encodeSetMinPostIntervalSecondsArgs,
+    decodeResult: decodeSetMinPostIntervalSecondsResult,
   },
 } as const;
 
@@ -3446,8 +4418,20 @@ export class LinkoraContract {
     return rt.invoke(this.contractId, "is_paused", encodeIsPausedArgs());
   }
 
+  joinPool(args: JoinPoolArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "join_pool", encodeJoinPoolArgs(args));
+  }
+
   likePost(args: LikePostArgs): xdr.Operation {
     return rt.invoke(this.contractId, "like_post", encodeLikePostArgs(args));
+  }
+
+  /**
+   * Like several posts in one invocation. Duplicate likes are skipped.
+   * Returns the number of newly applied likes.
+   */
+  batchLike(args: BatchLikeArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "batch_like", encodeBatchLikeArgs(args));
   }
 
   blockUser(args: BlockUserArgs): xdr.Operation {
@@ -3483,6 +4467,10 @@ export class LinkoraContract {
 
   isBlocked(args: IsBlockedArgs): xdr.Operation {
     return rt.invoke(this.contractId, "is_blocked", encodeIsBlockedArgs(args));
+  }
+
+  setConfig(args: SetConfigArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "set_config", encodeSetConfigArgs(args));
   }
 
   /**
@@ -3533,6 +4521,10 @@ export class LinkoraContract {
     return rt.invoke(this.contractId, "gov_propose", encodeGovProposeArgs(args));
   }
 
+  removePost(args: RemovePostArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "remove_post", encodeRemovePostArgs(args));
+  }
+
   reportPost(args: ReportPostArgs): xdr.Operation {
     return rt.invoke(this.contractId, "report_post", encodeReportPostArgs(args));
   }
@@ -3565,6 +4557,14 @@ export class LinkoraContract {
    */
   voteAppeal(args: VoteAppealArgs): xdr.Operation {
     return rt.invoke(this.contractId, "vote_appeal", encodeVoteAppealArgs(args));
+  }
+
+  /**
+   * Follow a bounded set of users after validating every relationship.
+   * An invalid or blocked target fails before the first edge is written.
+   */
+  batchFollow(args: BatchFollowArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "batch_follow", encodeBatchFollowArgs(args));
   }
 
   getTreasury(): xdr.Operation {
@@ -3636,6 +4636,16 @@ export class LinkoraContract {
     return rt.invoke(this.contractId, "review_report", encodeReviewReportArgs(args));
   }
 
+  /**
+   * Rotate the Ed25519 public key for an existing oracle. Admin only.
+   *
+   * Emits `OracleRotatedEvent` with the old and new public keys and the
+   * current ledger number.
+   */
+  rotateOracle(args: RotateOracleArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "rotate_oracle", encodeRotateOracleArgs(args));
+  }
+
   addPoolAdmin(args: AddPoolAdminArgs): xdr.Operation {
     return rt.invoke(this.contractId, "add_pool_admin", encodeAddPoolAdminArgs(args));
   }
@@ -3673,6 +4683,10 @@ export class LinkoraContract {
     return rt.invoke(this.contractId, "gov_get_config", encodeGovGetConfigArgs());
   }
 
+  isPoolMember(args: IsPoolMemberArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "is_pool_member", encodeIsPoolMemberArgs(args));
+  }
+
   /**
    * Publish a user's X25519 public key for encrypted direct messages.
    * This key is separate from the Stellar signing key for security reasons.
@@ -3696,6 +4710,10 @@ export class LinkoraContract {
     return rt.invoke(this.contractId, "unpause_module", encodeUnpauseModuleArgs(args));
   }
 
+  executeUpgrade(args: ExecuteUpgradeArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "execute_upgrade", encodeExecuteUpgradeArgs(args));
+  }
+
   getAppealVote(args: GetAppealVoteArgs): xdr.Operation {
     return rt.invoke(this.contractId, "get_appeal_vote", encodeGetAppealVoteArgs(args));
   }
@@ -3712,8 +4730,16 @@ export class LinkoraContract {
     return rt.invoke(this.contractId, "gov_init_config", encodeGovInitConfigArgs(args));
   }
 
+  proposeUpgrade(args: ProposeUpgradeArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "propose_upgrade", encodeProposeUpgradeArgs(args));
+  }
+
   /**
-   * Register or rotate an Ed25519 oracle public key. Admin only.
+   * Register a new Ed25519 oracle public key. Admin only.
+   *
+   * Re-registering an existing name is rejected; use `rotate_oracle` to
+   * replace a key. Emits `OracleRegisteredEvent` with the oracle name,
+   * public key, and the current ledger number.
    */
   registerOracle(args: RegisterOracleArgs): xdr.Operation {
     return rt.invoke(this.contractId, "register_oracle", encodeRegisterOracleArgs(args));
@@ -3852,6 +4878,10 @@ export class LinkoraContract {
     return rt.invoke(this.contractId, "get_posts_by_author", encodeGetPostsByAuthorArgs(args));
   }
 
+  getUpgradeTimelock(): xdr.Operation {
+    return rt.invoke(this.contractId, "get_upgrade_timelock", encodeGetUpgradeTimelockArgs());
+  }
+
   /**
    * Admin function to migrate users from the legacy Vec-based social graph
    * to the new adjacency-set layout. Processable in chunks of up to 50
@@ -3859,6 +4889,13 @@ export class LinkoraContract {
    */
   migrateFollowGraph(args: MigrateFollowGraphArgs): xdr.Operation {
     return rt.invoke(this.contractId, "migrate_follow_graph", encodeMigrateFollowGraphArgs(args));
+  }
+
+  /**
+   * Configure the upgrade proposal timelock. Admin only.
+   */
+  setUpgradeTimelock(args: SetUpgradeTimelockArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "set_upgrade_timelock", encodeSetUpgradeTimelockArgs(args));
   }
 
   /**
@@ -3883,6 +4920,10 @@ export class LinkoraContract {
 
   batchCleanupProfile(args: BatchCleanupProfileArgs): xdr.Operation {
     return rt.invoke(this.contractId, "batch_cleanup_profile", encodeBatchCleanupProfileArgs(args));
+  }
+
+  createPoolWithGate(args: CreatePoolWithGateArgs): xdr.Operation {
+    return rt.invoke(this.contractId, "create_pool_with_gate", encodeCreatePoolWithGateArgs(args));
   }
 
   /**
@@ -3921,6 +4962,19 @@ export class LinkoraContract {
 
   updatePoolThreshold(args: UpdatePoolThresholdArgs): xdr.Operation {
     return rt.invoke(this.contractId, "update_pool_threshold", encodeUpdatePoolThresholdArgs(args));
+  }
+
+  /**
+   * Dismiss a pending report after its configured expiry and send its stake
+   * to the treasury. This is permissionless so stale reports can be cleaned
+   * up without relying on the original reporter or a moderator.
+   */
+  dismissExpiredReport(args: DismissExpiredReportArgs): xdr.Operation {
+    return rt.invoke(
+      this.contractId,
+      "dismiss_expired_report",
+      encodeDismissExpiredReportArgs(args)
+    );
   }
 
   /**
@@ -3994,6 +5048,26 @@ export class LinkoraContract {
     );
   }
 
+  getReportExpiryLedgers(): xdr.Operation {
+    return rt.invoke(
+      this.contractId,
+      "get_report_expiry_ledgers",
+      encodeGetReportExpiryLedgersArgs()
+    );
+  }
+
+  /**
+   * Configure how long a pending moderation report may remain unresolved.
+   * Expired reports can be dismissed by anyone with `dismiss_expired_report`.
+   */
+  setReportExpiryLedgers(args: SetReportExpiryLedgersArgs): xdr.Operation {
+    return rt.invoke(
+      this.contractId,
+      "set_report_expiry_ledgers",
+      encodeSetReportExpiryLedgersArgs(args)
+    );
+  }
+
   /**
    * Verify a signed analytics attestation.
    *
@@ -4008,9 +5082,73 @@ export class LinkoraContract {
       encodeVerifyAnalyticsAttestationArgs(args)
     );
   }
+
+  getMinPostIntervalSeconds(): xdr.Operation {
+    return rt.invoke(
+      this.contractId,
+      "get_min_post_interval_seconds",
+      encodeGetMinPostIntervalSecondsArgs()
+    );
+  }
+
+  setMinPostIntervalSeconds(args: SetMinPostIntervalSecondsArgs): xdr.Operation {
+    return rt.invoke(
+      this.contractId,
+      "set_min_post_interval_seconds",
+      encodeSetMinPostIntervalSecondsArgs(args)
+    );
+  }
 }
 
 // ── Events ─────────────────────────────────────────────────────────────
+
+export interface UpgradeExecutedEvent {
+  version: number;
+  executor: string;
+  new_wasm_hash: Uint8Array;
+  executed_at_ledger: number;
+}
+
+/** Leading topic(s) identifying `UpgradeExecutedEvent`. */
+export const UPGRADE_EXECUTED_EVENT_TOPICS = ["upgrade_executed_event"] as const;
+
+export function decodeUpgradeExecutedEvent(
+  topics: xdr.ScVal[],
+  data: xdr.ScVal
+): UpgradeExecutedEvent {
+  rt.expectTopics(topics, UPGRADE_EXECUTED_EVENT_TOPICS, 1, "UpgradeExecutedEvent");
+  const d = rt.decodeStruct(data, "UpgradeExecutedEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    executor: rt.decodeAddress(rt.field(d, "executor")),
+    new_wasm_hash: rt.decodeBytesN(rt.field(d, "new_wasm_hash"), 32),
+    executed_at_ledger: rt.decodeU32(rt.field(d, "executed_at_ledger")),
+  };
+}
+
+export interface UpgradeProposedEvent {
+  version: number;
+  proposer: string;
+  new_wasm_hash: Uint8Array;
+  execute_after_ledger: number;
+}
+
+/** Leading topic(s) identifying `UpgradeProposedEvent`. */
+export const UPGRADE_PROPOSED_EVENT_TOPICS = ["upgrade_proposed_event"] as const;
+
+export function decodeUpgradeProposedEvent(
+  topics: xdr.ScVal[],
+  data: xdr.ScVal
+): UpgradeProposedEvent {
+  rt.expectTopics(topics, UPGRADE_PROPOSED_EVENT_TOPICS, 1, "UpgradeProposedEvent");
+  const d = rt.decodeStruct(data, "UpgradeProposedEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    proposer: rt.decodeAddress(rt.field(d, "proposer")),
+    new_wasm_hash: rt.decodeBytesN(rt.field(d, "new_wasm_hash"), 32),
+    execute_after_ledger: rt.decodeU32(rt.field(d, "execute_after_ledger")),
+  };
+}
 
 export interface TipEvent {
   version: number;
@@ -4039,6 +5177,7 @@ export interface BlockEvent {
   version: number;
   blocker: string;
   blocked: string;
+  reason: string | null;
 }
 
 /** Leading topic(s) identifying `BlockEvent`. */
@@ -4046,10 +5185,12 @@ export const BLOCK_EVENT_TOPICS = ["block_event"] as const;
 
 export function decodeBlockEvent(topics: xdr.ScVal[], data: xdr.ScVal): BlockEvent {
   rt.expectTopics(topics, BLOCK_EVENT_TOPICS, 3, "BlockEvent");
+  const d = rt.decodeStruct(data, "BlockEvent");
   return {
     version: rt.decodeU32(rt.item(topics, 1)),
     blocker: rt.decodeAddress(rt.item(topics, 2)),
     blocked: rt.decodeAddress(rt.item(topics, 3)),
+    reason: rt.decodeOption(rt.field(d, "reason"), (v58) => rt.decodeString(v58)),
   };
 }
 
@@ -4100,6 +5241,22 @@ export function decodePostDeleted(topics: xdr.ScVal[], data: xdr.ScVal): PostDel
   return {
     post_id: rt.decodeU64(rt.item(topics, 1)),
     author: rt.decodeAddress(rt.item(topics, 2)),
+  };
+}
+
+export interface PostRemoved {
+  post_id: bigint;
+  removed_by: string;
+}
+
+/** Leading topic(s) identifying `PostRemoved`. */
+export const POST_REMOVED_TOPICS = ["post_removed"] as const;
+
+export function decodePostRemoved(topics: xdr.ScVal[], data: xdr.ScVal): PostRemoved {
+  rt.expectTopics(topics, POST_REMOVED_TOPICS, 2, "PostRemoved");
+  return {
+    post_id: rt.decodeU64(rt.item(topics, 1)),
+    removed_by: rt.decodeAddress(rt.item(topics, 2)),
   };
 }
 
@@ -4240,6 +5397,24 @@ export function decodeFeeUpdatedEvent(topics: xdr.ScVal[], data: xdr.ScVal): Fee
   };
 }
 
+export interface PoolJoinedEvent {
+  version: number;
+  pool_id: string;
+  member: string;
+}
+
+/** Leading topic(s) identifying `PoolJoinedEvent`. */
+export const POOL_JOINED_EVENT_TOPICS = ["pool_joined_event"] as const;
+
+export function decodePoolJoinedEvent(topics: xdr.ScVal[], data: xdr.ScVal): PoolJoinedEvent {
+  rt.expectTopics(topics, POOL_JOINED_EVENT_TOPICS, 3, "PoolJoinedEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    pool_id: rt.decodeSymbol(rt.item(topics, 2)),
+    member: rt.decodeAddress(rt.item(topics, 3)),
+  };
+}
+
 export interface ProfileSetEvent {
   version: number;
   user: string;
@@ -4310,7 +5485,7 @@ export function decodePoolCreatedEvent(topics: xdr.ScVal[], data: xdr.ScVal): Po
     version: rt.decodeU32(rt.item(topics, 1)),
     pool_id: rt.decodeSymbol(rt.item(topics, 2)),
     token: rt.decodeAddress(rt.field(d, "token")),
-    admins: rt.decodeVec(rt.field(d, "admins"), (v57) => rt.decodeAddress(v57)),
+    admins: rt.decodeVec(rt.field(d, "admins"), (v59) => rt.decodeAddress(v59)),
     threshold: rt.decodeU32(rt.field(d, "threshold")),
   };
 }
@@ -4333,6 +5508,28 @@ export function decodePoolDepositEvent(topics: xdr.ScVal[], data: xdr.ScVal): Po
     depositor: rt.decodeAddress(rt.item(topics, 2)),
     pool_id: rt.decodeSymbol(rt.item(topics, 3)),
     amount: rt.decodeI128(rt.field(d, "amount")),
+  };
+}
+
+/**
+ * Emitted after a bounded post cleanup pass.
+ */
+export interface PostCleanupEvent {
+  version: number;
+  post_id: bigint;
+  entries_removed: number;
+}
+
+/** Leading topic(s) identifying `PostCleanupEvent`. */
+export const POST_CLEANUP_EVENT_TOPICS = ["post_cleanup_event"] as const;
+
+export function decodePostCleanupEvent(topics: xdr.ScVal[], data: xdr.ScVal): PostCleanupEvent {
+  rt.expectTopics(topics, POST_CLEANUP_EVENT_TOPICS, 2, "PostCleanupEvent");
+  const d = rt.decodeStruct(data, "PostCleanupEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    post_id: rt.decodeU64(rt.item(topics, 2)),
+    entries_removed: rt.decodeU32(rt.field(d, "entries_removed")),
   };
 }
 
@@ -4479,6 +5676,32 @@ export function decodePostRevealedEvent(topics: xdr.ScVal[], data: xdr.ScVal): P
     post_id: rt.decodeU64(rt.item(topics, 2)),
     author: rt.decodeAddress(rt.item(topics, 3)),
     content_hash: rt.decodeBytesN(rt.field(d, "content_hash"), 32),
+  };
+}
+
+/**
+ * Emitted when an existing analytics oracle's public key is rotated.
+ */
+export interface OracleRotatedEvent {
+  version: number;
+  oracle_name: string;
+  old_pubkey: Uint8Array;
+  new_pubkey: Uint8Array;
+  ledger: number;
+}
+
+/** Leading topic(s) identifying `OracleRotatedEvent`. */
+export const ORACLE_ROTATED_EVENT_TOPICS = ["oracle_rotated_event"] as const;
+
+export function decodeOracleRotatedEvent(topics: xdr.ScVal[], data: xdr.ScVal): OracleRotatedEvent {
+  rt.expectTopics(topics, ORACLE_ROTATED_EVENT_TOPICS, 2, "OracleRotatedEvent");
+  const d = rt.decodeStruct(data, "OracleRotatedEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    oracle_name: rt.decodeSymbol(rt.item(topics, 2)),
+    old_pubkey: rt.decodeBytesN(rt.field(d, "old_pubkey"), 32),
+    new_pubkey: rt.decodeBytesN(rt.field(d, "new_pubkey"), 32),
+    ledger: rt.decodeU32(rt.field(d, "ledger")),
   };
 }
 
@@ -4650,6 +5873,31 @@ export function decodePoolAdminAddedEvent(
   };
 }
 
+/**
+ * Emitted after a bounded profile cleanup pass.
+ */
+export interface ProfileCleanupEvent {
+  version: number;
+  user: string;
+  entries_removed: number;
+}
+
+/** Leading topic(s) identifying `ProfileCleanupEvent`. */
+export const PROFILE_CLEANUP_EVENT_TOPICS = ["profile_cleanup_event"] as const;
+
+export function decodeProfileCleanupEvent(
+  topics: xdr.ScVal[],
+  data: xdr.ScVal
+): ProfileCleanupEvent {
+  rt.expectTopics(topics, PROFILE_CLEANUP_EVENT_TOPICS, 2, "ProfileCleanupEvent");
+  const d = rt.decodeStruct(data, "ProfileCleanupEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    user: rt.decodeAddress(rt.item(topics, 2)),
+    entries_removed: rt.decodeU32(rt.field(d, "entries_removed")),
+  };
+}
+
 export interface ProfileDeletedEvent {
   version: number;
   user: string;
@@ -4788,6 +6036,36 @@ export function decodeTreasuryUpdatedEvent(
     name: rt.decodeSymbol(rt.item(topics, 2)),
     old_treasury: rt.decodeAddress(rt.field(d, "old_treasury")),
     new_treasury: rt.decodeAddress(rt.field(d, "new_treasury")),
+  };
+}
+
+/**
+ * Emitted when a new analytics oracle is registered.
+ *
+ * `ledger` is the ledger sequence at registration time and serves as the
+ * event's timestamp.
+ */
+export interface OracleRegisteredEvent {
+  version: number;
+  oracle_name: string;
+  pubkey: Uint8Array;
+  ledger: number;
+}
+
+/** Leading topic(s) identifying `OracleRegisteredEvent`. */
+export const ORACLE_REGISTERED_EVENT_TOPICS = ["oracle_registered_event"] as const;
+
+export function decodeOracleRegisteredEvent(
+  topics: xdr.ScVal[],
+  data: xdr.ScVal
+): OracleRegisteredEvent {
+  rt.expectTopics(topics, ORACLE_REGISTERED_EVENT_TOPICS, 2, "OracleRegisteredEvent");
+  const d = rt.decodeStruct(data, "OracleRegisteredEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    oracle_name: rt.decodeSymbol(rt.item(topics, 2)),
+    pubkey: rt.decodeBytesN(rt.field(d, "pubkey"), 32),
+    ledger: rt.decodeU32(rt.field(d, "ledger")),
   };
 }
 
@@ -5094,6 +6372,39 @@ export function decodePostRemovedByModerationEvent(
 }
 
 /**
+ * Emitted when the trusted credential authority key is set or rotated.
+ * `old_authority` is `None` when no authority was previously configured.
+ */
+export interface CredentialAuthorityUpdatedEvent {
+  version: number;
+  admin: string;
+  old_authority: Uint8Array | null;
+  new_authority: Uint8Array;
+}
+
+/** Leading topic(s) identifying `CredentialAuthorityUpdatedEvent`. */
+export const CREDENTIAL_AUTHORITY_UPDATED_EVENT_TOPICS = ["cred_authority_updated"] as const;
+
+export function decodeCredentialAuthorityUpdatedEvent(
+  topics: xdr.ScVal[],
+  data: xdr.ScVal
+): CredentialAuthorityUpdatedEvent {
+  rt.expectTopics(
+    topics,
+    CREDENTIAL_AUTHORITY_UPDATED_EVENT_TOPICS,
+    2,
+    "CredentialAuthorityUpdatedEvent"
+  );
+  const d = rt.decodeStruct(data, "CredentialAuthorityUpdatedEvent");
+  return {
+    version: rt.decodeU32(rt.item(topics, 1)),
+    admin: rt.decodeAddress(rt.item(topics, 2)),
+    old_authority: rt.decodeOption(rt.field(d, "old_authority"), (v60) => rt.decodeBytesN(v60, 32)),
+    new_authority: rt.decodeBytesN(rt.field(d, "new_authority"), 32),
+  };
+}
+
+/**
  * Published when a withdrawal would deliver less than the caller's
  * `min_out_amount`. The withdrawal then reverts, so the event is rolled back
  * with the failed invocation and is only observable in the failed-call
@@ -5132,11 +6443,14 @@ export function decodeWithdrawalSlippageExceededEvent(
 
 /** Any event this contract emits, tagged by its spec name. */
 export type ContractEvent =
+  | { name: "UpgradeExecutedEvent"; event: UpgradeExecutedEvent }
+  | { name: "UpgradeProposedEvent"; event: UpgradeProposedEvent }
   | { name: "TipEvent"; event: TipEvent }
   | { name: "BlockEvent"; event: BlockEvent }
   | { name: "FollowEvent"; event: FollowEvent }
   | { name: "PausedEvent"; event: PausedEvent }
   | { name: "PostDeleted"; event: PostDeleted }
+  | { name: "PostRemoved"; event: PostRemoved }
   | { name: "GovVoteEvent"; event: GovVoteEvent }
   | { name: "UnblockEvent"; event: UnblockEvent }
   | { name: "LikePostEvent"; event: LikePostEvent }
@@ -5144,11 +6458,13 @@ export type ContractEvent =
   | { name: "UnfollowEvent"; event: UnfollowEvent }
   | { name: "UnpausedEvent"; event: UnpausedEvent }
   | { name: "FeeUpdatedEvent"; event: FeeUpdatedEvent }
+  | { name: "PoolJoinedEvent"; event: PoolJoinedEvent }
   | { name: "ProfileSetEvent"; event: ProfileSetEvent }
   | { name: "AppealFiledEvent"; event: AppealFiledEvent }
   | { name: "ContractUpgraded"; event: ContractUpgraded }
   | { name: "PoolCreatedEvent"; event: PoolCreatedEvent }
   | { name: "PoolDepositEvent"; event: PoolDepositEvent }
+  | { name: "PostCleanupEvent"; event: PostCleanupEvent }
   | { name: "PostCreatedEvent"; event: PostCreatedEvent }
   | { name: "RoleGrantedEvent"; event: RoleGrantedEvent }
   | { name: "RoleRevokedEvent"; event: RoleRevokedEvent }
@@ -5156,6 +6472,7 @@ export type ContractEvent =
   | { name: "PoolWithdrawEvent"; event: PoolWithdrawEvent }
   | { name: "PostReportedEvent"; event: PostReportedEvent }
   | { name: "PostRevealedEvent"; event: PostRevealedEvent }
+  | { name: "OracleRotatedEvent"; event: OracleRotatedEvent }
   | { name: "PostCommittedEvent"; event: PostCommittedEvent }
   | { name: "AppealResolvedEvent"; event: AppealResolvedEvent }
   | { name: "DmKeyPublishedEvent"; event: DmKeyPublishedEvent }
@@ -5163,12 +6480,14 @@ export type ContractEvent =
   | { name: "GovAppealVotedEvent"; event: GovAppealVotedEvent }
   | { name: "ModuleUnpausedEvent"; event: ModuleUnpausedEvent }
   | { name: "PoolAdminAddedEvent"; event: PoolAdminAddedEvent }
+  | { name: "ProfileCleanupEvent"; event: ProfileCleanupEvent }
   | { name: "ProfileDeletedEvent"; event: ProfileDeletedEvent }
   | { name: "ProposalSignedEvent"; event: ProposalSignedEvent }
   | { name: "EmergencyBypassEvent"; event: EmergencyBypassEvent }
   | { name: "ProposalCreatedEvent"; event: ProposalCreatedEvent }
   | { name: "ReportDismissedEvent"; event: ReportDismissedEvent }
   | { name: "TreasuryUpdatedEvent"; event: TreasuryUpdatedEvent }
+  | { name: "OracleRegisteredEvent"; event: OracleRegisteredEvent }
   | { name: "PoolAdminRemovedEvent"; event: PoolAdminRemovedEvent }
   | { name: "ProposalExecutedEvent"; event: ProposalExecutedEvent }
   | { name: "GovAppealResolvedEvent"; event: GovAppealResolvedEvent }
@@ -5181,6 +6500,7 @@ export type ContractEvent =
   | { name: "PoolThresholdUpdatedEvent"; event: PoolThresholdUpdatedEvent }
   | { name: "CredentialRootUpdatedEvent"; event: CredentialRootUpdatedEvent }
   | { name: "PostRemovedByModerationEvent"; event: PostRemovedByModerationEvent }
+  | { name: "CredentialAuthorityUpdatedEvent"; event: CredentialAuthorityUpdatedEvent }
   | { name: "WithdrawalSlippageExceededEvent"; event: WithdrawalSlippageExceededEvent };
 
 /**
@@ -5191,6 +6511,10 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
   const first = topics[0];
   if (!first || first.switch() !== xdr.ScValType.scvSymbol()) return null;
   switch (first.sym().toString()) {
+    case "upgrade_executed_event":
+      return { name: "UpgradeExecutedEvent", event: decodeUpgradeExecutedEvent(topics, data) };
+    case "upgrade_proposed_event":
+      return { name: "UpgradeProposedEvent", event: decodeUpgradeProposedEvent(topics, data) };
     case "tip_event":
       return { name: "TipEvent", event: decodeTipEvent(topics, data) };
     case "block_event":
@@ -5201,6 +6525,8 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
       return { name: "PausedEvent", event: decodePausedEvent(topics, data) };
     case "post_deleted":
       return { name: "PostDeleted", event: decodePostDeleted(topics, data) };
+    case "post_removed":
+      return { name: "PostRemoved", event: decodePostRemoved(topics, data) };
     case "gov_vote_event":
       return { name: "GovVoteEvent", event: decodeGovVoteEvent(topics, data) };
     case "unblock_event":
@@ -5215,6 +6541,8 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
       return { name: "UnpausedEvent", event: decodeUnpausedEvent(topics, data) };
     case "fee_updated_event":
       return { name: "FeeUpdatedEvent", event: decodeFeeUpdatedEvent(topics, data) };
+    case "pool_joined_event":
+      return { name: "PoolJoinedEvent", event: decodePoolJoinedEvent(topics, data) };
     case "profile_set_event":
       return { name: "ProfileSetEvent", event: decodeProfileSetEvent(topics, data) };
     case "appeal_filed_event":
@@ -5225,6 +6553,8 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
       return { name: "PoolCreatedEvent", event: decodePoolCreatedEvent(topics, data) };
     case "pool_deposit_event":
       return { name: "PoolDepositEvent", event: decodePoolDepositEvent(topics, data) };
+    case "post_cleanup_event":
+      return { name: "PostCleanupEvent", event: decodePostCleanupEvent(topics, data) };
     case "post_created_event":
       return { name: "PostCreatedEvent", event: decodePostCreatedEvent(topics, data) };
     case "role_granted_event":
@@ -5239,6 +6569,8 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
       return { name: "PostReportedEvent", event: decodePostReportedEvent(topics, data) };
     case "post_revealed_event":
       return { name: "PostRevealedEvent", event: decodePostRevealedEvent(topics, data) };
+    case "oracle_rotated_event":
+      return { name: "OracleRotatedEvent", event: decodeOracleRotatedEvent(topics, data) };
     case "post_committed_event":
       return { name: "PostCommittedEvent", event: decodePostCommittedEvent(topics, data) };
     case "appeal_resolved_event":
@@ -5253,6 +6585,8 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
       return { name: "ModuleUnpausedEvent", event: decodeModuleUnpausedEvent(topics, data) };
     case "pool_admin_added_event":
       return { name: "PoolAdminAddedEvent", event: decodePoolAdminAddedEvent(topics, data) };
+    case "profile_cleanup_event":
+      return { name: "ProfileCleanupEvent", event: decodeProfileCleanupEvent(topics, data) };
     case "profile_deleted_event":
       return { name: "ProfileDeletedEvent", event: decodeProfileDeletedEvent(topics, data) };
     case "proposal_signed_event":
@@ -5265,6 +6599,8 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
       return { name: "ReportDismissedEvent", event: decodeReportDismissedEvent(topics, data) };
     case "treasury_updated_event":
       return { name: "TreasuryUpdatedEvent", event: decodeTreasuryUpdatedEvent(topics, data) };
+    case "oracle_registered_event":
+      return { name: "OracleRegisteredEvent", event: decodeOracleRegisteredEvent(topics, data) };
     case "pool_admin_removed_event":
       return { name: "PoolAdminRemovedEvent", event: decodePoolAdminRemovedEvent(topics, data) };
     case "proposal_executed_event":
@@ -5312,6 +6648,11 @@ export function decodeEvent(topics: xdr.ScVal[], data: xdr.ScVal): ContractEvent
       return {
         name: "PostRemovedByModerationEvent",
         event: decodePostRemovedByModerationEvent(topics, data),
+      };
+    case "cred_authority_updated":
+      return {
+        name: "CredentialAuthorityUpdatedEvent",
+        event: decodeCredentialAuthorityUpdatedEvent(topics, data),
       };
     case "withdrawal_slippage_exceeded":
       return {

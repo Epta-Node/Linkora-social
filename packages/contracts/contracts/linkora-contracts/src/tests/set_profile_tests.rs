@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_set_profile_username_too_short_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -30,7 +30,7 @@ fn test_set_profile_username_minimum_length_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "username must start with a letter")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_set_profile_username_starting_with_number_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -43,7 +43,7 @@ fn test_set_profile_username_starting_with_number_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username must start with a letter")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_set_profile_username_starting_with_underscore_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -56,7 +56,7 @@ fn test_set_profile_username_starting_with_underscore_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username can only contain alphanumeric characters and underscores")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_set_profile_username_with_special_chars_panics() {
     let env = Env::default();
     env.mock_all_auths();
