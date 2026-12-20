@@ -95,6 +95,18 @@ EOF
     print_warning "Please edit CHANGELOG.md to add the actual changes"
 }
 
+# Function to regenerate the SDK API reference (docs/sdk/api) so the release
+# commit and tag always ship an up-to-date reference.
+refresh_sdk_reference() {
+    if ! command -v pnpm >/dev/null 2>&1; then
+        print_error "pnpm is required to regenerate the SDK API reference"
+        exit 1
+    fi
+    print_info "Regenerating SDK API reference (docs/sdk/api)"
+    pnpm --filter linkora-sdk docs
+    print_info "SDK API reference refreshed"
+}
+
 # Function to create git tag
 create_git_tag() {
     local version=$1
@@ -168,6 +180,9 @@ main() {
     
     # Add changelog entry
     add_changelog_entry "$new_version"
+
+    # Refresh the generated SDK API reference
+    refresh_sdk_reference
     
     # Create git tag
     create_git_tag "$new_version"

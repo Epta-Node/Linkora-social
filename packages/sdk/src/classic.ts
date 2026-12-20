@@ -2,6 +2,7 @@ import { Asset } from "@stellar/stellar-base";
 import { fetchWithTimeout } from "./utils/fetch.js";
 import { NetworkError, ValidationError } from "./errors.js";
 
+/** A classic account balance entry as returned by Horizon. */
 export interface ClassicBalance {
   asset_type: string;
   asset_code?: string;
@@ -10,6 +11,7 @@ export interface ClassicBalance {
   limit?: string;
 }
 
+/** Subset of a Horizon account record: ID, sequence and balances. */
 export interface ClassicAccountInfo {
   id: string;
   account_id: string;
@@ -18,6 +20,7 @@ export interface ClassicAccountInfo {
   balances: ClassicBalance[];
 }
 
+/** Configuration for {@link ClassicAccountClient}. */
 export interface ClassicAccountConfig {
   networkPassphrase?: string;
   horizonUrl?: string;

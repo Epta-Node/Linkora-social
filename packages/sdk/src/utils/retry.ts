@@ -303,7 +303,9 @@ export async function withRetry<T>(
 
 // ── Media/Attestation Size Estimates (Issue #1353) ───────────────────────────
 
+/** Default maximum estimated XDR size, in bytes, for media payloads (64 KB). */
 export const DEFAULT_MAX_MEDIA_BYTES = 64 * 1024; // 64 KB
+/** Default maximum estimated XDR size, in bytes, for attestation payloads (32 KB). */
 export const DEFAULT_MAX_ATTESTATION_BYTES = 32 * 1024; // 32 KB
 
 /**
@@ -362,6 +364,7 @@ export function validateMediaSize(
 
 // ── Soroban Footprint & Budget Limits Check (Issue #1347) ──────────────────────
 
+/** Advisory Soroban network limits used by {@link checkSorobanLimits}. */
 export const SOROBAN_LIMITS = {
   MAX_XDR_SIZE_BYTES: 130_000,
   MAX_INSTRUCTIONS: 100_000_000,
@@ -369,6 +372,7 @@ export const SOROBAN_LIMITS = {
   MAX_OPERATIONS: 100,
 };
 
+/** Result of {@link checkSorobanLimits}: measured metrics, the limits used and any warnings. */
 export interface SorobanLimitReport {
   withinLimits: boolean;
   metrics: {

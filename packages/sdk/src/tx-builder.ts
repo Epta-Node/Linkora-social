@@ -8,6 +8,7 @@ import {
 } from "@stellar/stellar-base";
 import { InvalidInputError } from "./errors.js";
 
+/** Signer that can optionally report its public key, used to check the transaction source. */
 export interface SourceAccountSigner {
   getPublicKey?: () => Promise<string> | string;
 }
