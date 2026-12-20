@@ -2,7 +2,7 @@ use super::super::test::*;
 use soroban_sdk::{testutils::Address as _, Address, BytesN, Env};
 
 #[test]
-#[should_panic(expected = "authority_pubkey must not be an all-zero or malformed public key")]
+#[should_panic(expected = "Error(Contract, #198)")]
 fn test_set_credential_authority_zero_pubkey_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -13,7 +13,7 @@ fn test_set_credential_authority_zero_pubkey_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "new_root must not be an all-zero or malformed public key")]
+#[should_panic(expected = "Error(Contract, #199)")]
 fn test_update_credential_root_zero_root_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -31,7 +31,7 @@ fn test_update_credential_root_zero_root_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "signature must not be an all-zero or malformed signature")]
+#[should_panic(expected = "Error(Contract, #202)")]
 fn test_update_credential_root_zero_signature_rejected_governance() {
     let env = Env::default();
     env.mock_all_auths();

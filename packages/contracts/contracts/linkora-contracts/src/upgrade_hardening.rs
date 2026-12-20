@@ -43,12 +43,12 @@ impl LinkoraContract {
     pub fn propose_upgrade_impl(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
 
         let current_ledger = env.ledger().sequence();
         let timelock = Self::get_upgrade_timelock(env.clone());
-        let execute_after = current_ledger + timelock;
+        let execute_after = current_ledger.saturating_add(timelock);
 
         let proposal = UpgradeProposal {
             new_wasm_hash: new_wasm_hash.clone(),
@@ -79,7 +79,7 @@ impl LinkoraContract {
     pub fn execute_upgrade_pinned(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
 
         // Get the proposal
@@ -87,20 +87,20 @@ impl LinkoraContract {
             .storage()
             .instance()
             .get(&UPGRADE_PROPOSAL)
-            .expect("no upgrade proposal found");
+            .unwrap_or_else(|| env.panic_with_error(ContractError::UpgradeNotProposed));
 
         // Verify hash matches exactly
         if proposal.new_wasm_hash != new_wasm_hash {
-            panic!("wasm hash does not match proposed hash");
+            env.panic_with_error(ContractError::UpgradeHashMismatch);
         }
 
         // Verify timelock has passed
         let current_ledger = env.ledger().sequence();
         let timelock = Self::get_upgrade_timelock(env.clone());
-        let execute_after = proposal.proposed_at_ledger + timelock;
+        let execute_after = proposal.proposed_at_ledger.saturating_add(timelock);
 
         if current_ledger < execute_after {
-            panic!("upgrade timelock has not passed");
+            env.panic_with_error(ContractError::TimeLockNotExpired);
         }
 
         // Execute the upgrade
@@ -129,11 +129,11 @@ impl LinkoraContract {
     pub fn cancel_upgrade_impl(env: Env, admin: Address) {
         Self::bump_instance(&env);
         admin.require_auth();
-        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, &admin);
         Self::require_role(&env, &admin, Role::Admin);
 
         if !env.storage().instance().has(&UPGRADE_PROPOSAL) {
-            panic!("no upgrade proposal to cancel");
+            env.panic_with_error(ContractError::UpgradeNotProposed);
         }
 
         env.storage().instance().remove(&UPGRADE_PROPOSAL);
@@ -148,7 +148,7 @@ impl LinkoraContract {
         {
             let current_ledger = env.ledger().sequence();
             let timelock = Self::get_upgrade_timelock(env.clone());
-            let execute_after = proposal.proposed_at_ledger + timelock;
+            let execute_after = proposal.proposed_at_ledger.saturating_add(timelock);
             current_ledger >= execute_after
         } else {
             false
