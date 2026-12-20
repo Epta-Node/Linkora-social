@@ -1,11 +1,14 @@
 # Fuzz / invariant testing
 
-The contract crate uses [`proptest`](https://docs.rs/proptest) (not
-`cargo-fuzz`/libFuzzer) for property-based testing: it runs entirely on
-stable Rust through `cargo test`, needs no nightly toolchain or coverage
-instrumentation, and can drive the real `LinkoraContractClient` (auth,
-storage, token transfers) the same way the unit tests do — libFuzzer targets
-would need a hand-rolled harness to get that.
+The contract crate uses [`proptest`](https://docs.rs/proptest) for
+property-based testing: it runs entirely on stable Rust through
+`cargo test`, needs no nightly toolchain or coverage instrumentation, and
+can drive the real `LinkoraContractClient` (auth, storage, token
+transfers) the same way the unit tests do. In addition, a cargo-fuzz
+(libFuzzer) target for tip amount validation lives in
+`packages/contracts/fuzz/` and runs in CI on nightly for 60 seconds; see
+that directory's README. The same tip-amount property is covered on stable
+by `fuzz_tip.rs` so `cargo test` exercises it without nightly.
 
 ## Files
 
@@ -20,7 +23,9 @@ would need a hand-rolled harness to get that.
     only the author's share, never the fee.
   - `invariant_pool_balance_conservation` — `Pool.balance` always equals
     `sum(deposits) - sum(withdrawals)` for any interleaving of the two.
-- `fuzz_tip.rs` — fee-split arithmetic properties (overflow/rounding).
+- `fuzz_tip.rs` — fee-split arithmetic properties (overflow/rounding), plus
+  tip amount validation over the full `i128` range against the real `tip`
+  entry point (issue #1976; also fuzzed by the `tip_amount` cargo-fuzz target).
 - `fuzz_pools.rs` — pool deposit/withdraw/signer-gate invariants (issue #1691):
   - `prop_pool_balance_equals_deposits_minus_withdrawals` — balance
     conservation under arbitrary interleaving of deposits and partial
