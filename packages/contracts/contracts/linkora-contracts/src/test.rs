@@ -4065,6 +4065,143 @@ fn test_username_freed_on_change() {
     );
 }
 
+// ── Issue #2019: two-step admin transfer ─────────────────────────────────
+
+#[test]
+fn test_propose_admin_records_pending_without_changing_active_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    assert_eq!(client.get_admin(), admin);
+
+    client.propose_admin(&admin, &proposed);
+
+    // Proposing alone must NOT change the active admin.
+    assert_eq!(client.get_admin(), admin);
+    // The pending candidate is recorded.
+    assert_eq!(client.get_pending_admin(), Some(proposed.clone()));
+}
+
+#[test]
+fn test_propose_admin_overwrites_pending_candidate() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+
+    client.propose_admin(&admin, &first);
+    assert_eq!(client.get_pending_admin(), Some(first.clone()));
+
+    // A second proposal replaces the pending candidate.
+    client.propose_admin(&admin, &second);
+    assert_eq!(client.get_pending_admin(), Some(second.clone()));
+    assert_ne!(client.get_pending_admin(), Some(first));
+    // The active admin is unchanged throughout.
+    assert_eq!(client.get_admin(), admin);
+}
+
+#[test]
+#[should_panic(expected = "Admin role required")]
+fn test_propose_admin_rejects_non_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let non_admin = Address::generate(&env);
+    let proposed = Address::generate(&env);
+    client.propose_admin(&non_admin, &proposed);
+}
+
+#[test]
+fn test_accept_admin_finalizes_transfer() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(client.get_admin(), admin);
+    assert_eq!(client.get_pending_admin(), Some(proposed.clone()));
+
+    // Only the pending admin can finalize the transfer.
+    client.accept_admin(&proposed);
+
+    // Active admin updated and pending state cleared.
+    assert_eq!(client.get_admin(), proposed);
+    assert_eq!(client.get_pending_admin(), None);
+}
+
+#[test]
+#[should_panic(expected = "only the pending admin can accept the transfer")]
+fn test_accept_admin_rejects_non_pending_caller() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    let not_pending = Address::generate(&env);
+
+    client.propose_admin(&admin, &proposed);
+    client.accept_admin(&not_pending);
+}
+
+#[test]
+#[should_panic(expected = "no pending admin transfer to accept")]
+fn test_accept_admin_rejects_when_no_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.accept_admin(&admin);
+}
+
+#[test]
+#[should_panic(expected = "no pending admin transfer to revoke")]
+fn test_revoke_admin_rejects_when_no_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.revoke_admin(&admin);
+}
+
+#[test]
+fn test_revoke_admin_clears_pending_without_changing_active_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(client.get_admin(), admin);
+
+    client.revoke_admin(&admin);
+
+    assert_eq!(client.get_admin(), admin);
+    assert_eq!(client.get_pending_admin(), None);
+}
+
+#[test]
+#[should_panic(expected = "the pending admin transfer has expired")]
+fn test_accept_admin_rejects_after_timeout() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+
+    // Advance the ledger beyond the pending transfer expiry.
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + PENDING_ADMIN_TIMEOUT_LEDGERS + 1);
+
+    client.accept_admin(&proposed);
+}
+
 #[test]
 fn test_pool_admin_added_event() {
     let env = Env::default();

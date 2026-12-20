@@ -112,6 +112,8 @@ const PROFILE_CREATED_CT: Symbol = symbol_short!("PROF_CT");
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const TREASURY: Symbol = symbol_short!("TREASURY");
 const FEE_BPS: Symbol = symbol_short!("FEE_BPS");
+const PENDING_ADMIN: Symbol = symbol_short!("PEND_ADM");
+const PENDING_ADMIN_EXPIRY: Symbol = symbol_short!("PEND_EXP");
 const INITIALIZED: Symbol = symbol_short!("INIT");
 const TIP_COOLDOWN_WINDOW: Symbol = symbol_short!("TIP_CD_W");
 pub const DEFAULT_MIN_POST_INTERVAL_SECONDS: u64 = 10;
@@ -143,6 +145,10 @@ const LEDGER_THRESHOLD: u32 = 535_000 - 100;
 // TIP_COOLDOWN_LEDGERS: default per-tipper per-post cooldown (~1 day at 5s/ledger).
 
 const TIP_COOLDOWN_LEDGERS: u32 = 17_280;
+
+/// How long a proposed two-step admin transfer remains valid before expiring
+/// (~30 days at 5s/ledger). After this window the pending candidate lapses.
+const PENDING_ADMIN_TIMEOUT_LEDGERS: u32 = 518_400;
 
 /// Default timelock for the hardening upgrade ceremony (~1 day).
 const DEFAULT_UPGRADE_TIMELOCK_LEDGERS: u32 = 17_280;
@@ -974,6 +980,38 @@ pub struct RoleRevokedEvent {
     pub sender: Address,
 }
 
+// ── Admin transfer events (Issue #2019) ─────────────────────────────────
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminProposedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub proposer: Address,
+    pub proposed_admin: Address,
+    pub expiry_ledger: u32,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminAcceptedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub new_admin: Address,
+    pub sender: Address,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminRevokedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub sender: Address,
+}
+
 #[contractevent]
 #[derive(Clone)]
 pub struct GovProposalCreatedEvent {
@@ -1348,6 +1386,131 @@ impl LinkoraContract {
     pub fn has_role(env: Env, account: Address, role: Role) -> bool {
         validate_non_default_address(&env, "account", &account);
         Self::has_role_internal(&env, &account, role)
+    }
+
+    // ── Admin transfer (two-step, Issue #2019) ────────────────────────────
+
+    /// Returns the current active admin (the `ADMIN` instance slot set at
+    /// `initialize`). Used to assert that proposing a transfer does not by
+    /// itself change the active admin.
+    pub fn get_admin(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get::<Symbol, Address>(&ADMIN)
+            .unwrap_or_else(|| env.current_contract_address())
+    }
+
+    /// Returns the pending admin candidate, if a two-step transfer is
+    /// currently proposed and not yet expired.
+    pub fn get_pending_admin(env: Env) -> Option<Address> {
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        let expiry: u32 = env
+            .storage()
+            .instance()
+            .get(&PENDING_ADMIN_EXPIRY)
+            .unwrap_or(0);
+        match pending {
+            Some(admin) if env.ledger().sequence() <= expiry => Some(admin),
+            _ => None,
+        }
+    }
+
+    /// Propose a new admin (step 1 of a two-step admin transfer).
+    ///
+    /// The caller must hold the Admin role. Proposing records a pending
+    /// candidate plus an expiry, but does NOT change the active admin. The
+    /// pending candidate must call `accept_admin` before the timeout to
+    /// finalize the transfer. A second proposal overwrites the pending
+    /// candidate.
+    pub fn propose_admin(env: Env, admin: Address, proposed_admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, "proposed_admin", &proposed_admin);
+        Self::require_role(&env, &admin, Role::Admin);
+        require_with_error!(
+            &env,
+            proposed_admin != admin,
+            "proposed admin must differ from the current admin"
+        );
+        let expiry_ledger = env.ledger().sequence() + PENDING_ADMIN_TIMEOUT_LEDGERS;
+        env.storage()
+            .instance()
+            .set(&PENDING_ADMIN, &proposed_admin);
+        env.storage()
+            .instance()
+            .set(&PENDING_ADMIN_EXPIRY, &expiry_ledger);
+        AdminProposedEvent {
+            version: EVENT_VERSION,
+            proposer: admin,
+            proposed_admin,
+            expiry_ledger,
+        }
+        .publish(&env);
+    }
+
+    /// Accept a pending admin transfer (step 2). Only the pending admin may
+    /// call this. Finalizes the transfer by installing the pending admin as
+    /// the active admin and clearing the pending state. Rejects when there is
+    /// no pending transfer, the caller is not the pending admin, or the
+    /// transfer has expired.
+    pub fn accept_admin(env: Env, admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        require_with_error!(
+            &env,
+            pending.is_some(),
+            "no pending admin transfer to accept"
+        );
+        let pending = pending.unwrap();
+        require_with_error!(
+            &env,
+            pending == admin,
+            "only the pending admin can accept the transfer"
+        );
+        let expiry: u32 = env
+            .storage()
+            .instance()
+            .get(&PENDING_ADMIN_EXPIRY)
+            .unwrap_or(0);
+        require_with_error!(
+            &env,
+            env.ledger().sequence() <= expiry,
+            "the pending admin transfer has expired"
+        );
+        env.storage().instance().remove(&PENDING_ADMIN);
+        env.storage().instance().remove(&PENDING_ADMIN_EXPIRY);
+        env.storage().instance().set(&ADMIN, &admin);
+        AdminAcceptedEvent {
+            version: EVENT_VERSION,
+            sender: admin.clone(),
+            new_admin: admin,
+        }
+        .publish(&env);
+    }
+
+    /// Revoke (cancel) a pending admin transfer. Only an admin may call this.
+    /// Clears the pending state without changing the active admin.
+    pub fn revoke_admin(env: Env, admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        Self::require_role(&env, &admin, Role::Admin);
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        require_with_error!(
+            &env,
+            pending.is_some(),
+            "no pending admin transfer to revoke"
+        );
+        env.storage().instance().remove(&PENDING_ADMIN);
+        env.storage().instance().remove(&PENDING_ADMIN_EXPIRY);
+        AdminRevokedEvent {
+            version: EVENT_VERSION,
+            sender: admin,
+        }
+        .publish(&env);
     }
 
     // ── Profiles ──────────────────────────────────────────────────────────────
