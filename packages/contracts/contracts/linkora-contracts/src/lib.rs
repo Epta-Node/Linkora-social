@@ -12,8 +12,10 @@ use soroban_sdk::testutils::storage::Persistent as _;
 mod errors;
 mod upgrade_hardening;
 mod validation;
+mod version;
 
 use errors::ContractError;
+pub use version::{ContractVersion, STORAGE_LAYOUT_REVISION};
 
 use validation::{
     validate_address_list, validate_amount, validate_content, validate_gov_parameter,
@@ -3176,7 +3178,16 @@ impl LinkoraContract {
         initial_admins: Vec<Address>,
         threshold: u32,
     ) {
-        Self::create_pool_with_gate(env, admin, pool_id, token, initial_admins, threshold, None, 0);
+        Self::create_pool_with_gate(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            None,
+            0,
+        );
     }
 
     pub fn create_pool_with_gate(
@@ -3253,7 +3264,11 @@ impl LinkoraContract {
             .expect("pool not found");
 
         let gate_token_key = StorageKey::PoolGateToken(pool_id.clone());
-        if let Some(gate_token) = env.storage().persistent().get::<_, Address>(&gate_token_key) {
+        if let Some(gate_token) = env
+            .storage()
+            .persistent()
+            .get::<_, Address>(&gate_token_key)
+        {
             let gate_min_key = StorageKey::PoolGateMinBalance(pool_id.clone());
             let min_balance: i128 = env.storage().persistent().get(&gate_min_key).unwrap_or(0);
             let token_client = token::Client::new(&env, &gate_token);
@@ -3264,7 +3279,10 @@ impl LinkoraContract {
         }
 
         let member_key = StorageKey::PoolMember(pool_id.clone(), caller.clone());
-        assert!(!env.storage().persistent().has(&member_key), "already a member");
+        assert!(
+            !env.storage().persistent().has(&member_key),
+            "already a member"
+        );
         env.storage().persistent().set(&member_key, &true);
         Self::bump(&env, &member_key);
 
@@ -3651,6 +3669,19 @@ impl LinkoraContract {
             .get::<Symbol, ContractState>(&CONTRACT_STATE)
             .map(|state| state.upgrade_timelock_ledgers)
             .unwrap_or(DEFAULT_UPGRADE_TIMELOCK_LEDGERS)
+    }
+
+    /// Version metadata of the deployed Wasm (Issue #2011).
+    ///
+    /// Returns the crate's semantic version (from `Cargo.toml`) and the
+    /// storage layout revision this build expects. Both are compile-time
+    /// constants: the call reads no storage, needs no auth, and works before
+    /// `initialize`. Clients should compare `layout_revision` with the value
+    /// they were built against and refuse to decode stored data on a
+    /// mismatch. This is distinct from `ContractState.version`, which counts
+    /// upgrades performed on this instance.
+    pub fn get_contract_version(env: Env) -> ContractVersion {
+        ContractVersion::current(&env)
     }
 
     // ── Governance ────────────────────────────────────────────────────────────
