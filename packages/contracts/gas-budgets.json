@@ -1,0 +1,58 @@
+{
+  "description": "CPU instruction budgets for core LinkoraContract entry points. Regenerate with scripts/measure-contract-costs.sh --update after an intentional cost change.",
+  "functions": {
+    "block_user": {
+      "budget_instructions": 1901000,
+      "measured_instructions": 1727532
+    },
+    "create_pool": {
+      "budget_instructions": 1351000,
+      "measured_instructions": 1227593
+    },
+    "create_post": {
+      "budget_instructions": 1641000,
+      "measured_instructions": 1491307
+    },
+    "delete_post": {
+      "budget_instructions": 1523000,
+      "measured_instructions": 1384007
+    },
+    "follow": {
+      "budget_instructions": 2856000,
+      "measured_instructions": 2595632
+    },
+    "get_post": {
+      "budget_instructions": 1121000,
+      "measured_instructions": 1018809
+    },
+    "initialize": {
+      "budget_instructions": 1102000,
+      "measured_instructions": 1001102
+    },
+    "like_post": {
+      "budget_instructions": 1991000,
+      "measured_instructions": 1809570
+    },
+    "pool_deposit": {
+      "budget_instructions": 1544000,
+      "measured_instructions": 1402885
+    },
+    "pool_withdraw": {
+      "budget_instructions": 1639000,
+      "measured_instructions": 1489552
+    },
+    "set_profile": {
+      "budget_instructions": 1861000,
+      "measured_instructions": 1690993
+    },
+    "tip": {
+      "budget_instructions": 2722000,
+      "measured_instructions": 2473961
+    },
+    "unfollow": {
+      "budget_instructions": 1898000,
+      "measured_instructions": 1725415
+    }
+  },
+  "headroom_percent": 10
+}

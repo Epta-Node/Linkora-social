@@ -5,12 +5,14 @@ import type { SorobanEvent } from "./events/types.js";
 export { ParseError };
 export type { SorobanEvent };
 
+/** Normalized payload of a post-created event, as returned by {@link parsePostCreatedEvent}. */
 export interface PostCreatedEvent {
   id: bigint;
   author: string;
   version: number;
 }
 
+/** Normalized payload of a tip event, as returned by {@link parseTipSentEvent}. */
 export interface TipSentEvent {
   tipper: string;
   postId: bigint;
@@ -19,18 +21,21 @@ export interface TipSentEvent {
   version: number;
 }
 
+/** Normalized payload of a follow event, as returned by {@link parseFollowedEvent}. */
 export interface FollowedEvent {
   follower: string;
   followee: string;
   version: number;
 }
 
+/** Normalized payload of a pool-joined event, as returned by {@link parsePoolJoinedEvent}. */
 export interface PoolJoinedEvent {
   poolId: string;
   member: string;
   version: number;
 }
 
+/** Normalized payload of a post-removed/deleted event, as returned by {@link parsePostRemovedEvent}. */
 export interface PostRemovedEvent {
   postId: bigint;
   reporter: string;
@@ -141,6 +146,12 @@ function parseString(val: unknown, fieldName: string): string {
   throw new ParseError(`Field '${fieldName}' must be a valid non-empty string, got: ${val}`);
 }
 
+/**
+ * Strictly parse a raw post-created event, reading fields from the event data
+ * and falling back to positional topics.
+ *
+ * @throws {ParseError} If the event is malformed, has a different topic, or a field is missing/invalid.
+ */
 export function parsePostCreatedEvent(raw: SorobanEvent): PostCreatedEvent {
   const { topics, data } = extractPayload(raw);
   const eventName = typeof topics[0] === "string" ? topics[0].toLowerCase() : "";
@@ -162,6 +173,12 @@ export function parsePostCreatedEvent(raw: SorobanEvent): PostCreatedEvent {
   };
 }
 
+/**
+ * Strictly parse a raw tip event, reading fields from the event data and
+ * falling back to positional topics. `fee` defaults to `0n` when absent.
+ *
+ * @throws {ParseError} If the event is malformed, has a different topic, or a field is missing/invalid.
+ */
 export function parseTipSentEvent(raw: SorobanEvent): TipSentEvent {
   const { topics, data } = extractPayload(raw);
   const eventName = typeof topics[0] === "string" ? topics[0].toLowerCase() : "";
@@ -188,6 +205,12 @@ export function parseTipSentEvent(raw: SorobanEvent): TipSentEvent {
   };
 }
 
+/**
+ * Strictly parse a raw follow event, reading fields from the event data and
+ * falling back to positional topics.
+ *
+ * @throws {ParseError} If the event is malformed, has a different topic, or a field is missing/invalid.
+ */
 export function parseFollowedEvent(raw: SorobanEvent): FollowedEvent {
   const { topics, data } = extractPayload(raw);
   const eventName = typeof topics[0] === "string" ? topics[0].toLowerCase() : "";
@@ -209,6 +232,12 @@ export function parseFollowedEvent(raw: SorobanEvent): FollowedEvent {
   };
 }
 
+/**
+ * Strictly parse a raw pool-joined event, reading fields from the event data
+ * and falling back to positional topics.
+ *
+ * @throws {ParseError} If the event is malformed, has a different topic, or a field is missing/invalid.
+ */
 export function parsePoolJoinedEvent(raw: SorobanEvent): PoolJoinedEvent {
   const { topics, data } = extractPayload(raw);
   const eventName = typeof topics[0] === "string" ? topics[0].toLowerCase() : "";
@@ -230,6 +259,12 @@ export function parsePoolJoinedEvent(raw: SorobanEvent): PoolJoinedEvent {
   };
 }
 
+/**
+ * Strictly parse a raw post-removed (or post-deleted) event, reading fields
+ * from the event data and falling back to positional topics.
+ *
+ * @throws {ParseError} If the event is malformed, has a different topic, or a field is missing/invalid.
+ */
 export function parsePostRemovedEvent(raw: SorobanEvent): PostRemovedEvent {
   const { topics, data } = extractPayload(raw);
   const eventName = typeof topics[0] === "string" ? topics[0].toLowerCase() : "";

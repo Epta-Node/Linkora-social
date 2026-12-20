@@ -2,15 +2,19 @@ import * as rpc from "@stellar/stellar-sdk/rpc";
 import type { RetryAttemptInfo, RetryReason } from "./utils/retry.js";
 import { TimeoutError } from "./errors.js";
 
+/** RPC connection state reported by {@link ConnectionHealthMonitor}. */
 export type ConnectionStatus = "connected" | "disconnected";
+/** Listener for {@link ConnectionStatus} changes. */
 export type ConnectionStatusCallback = (status: ConnectionStatus) => void;
 
 /** Every event emitted by the monitor, including automatic reconnection. */
 export type ConnectionEvent = ConnectionStatus | "reconnecting";
+/** Listener for every {@link ConnectionEvent}; `attempt` is set for reconnection events. */
 export type ConnectionEventCallback = (event: ConnectionEvent, attempt?: number) => void;
 /** Receives the 1-based number of the reconnection cycle that just started. */
 export type ReconnectingCallback = (attempt: number) => void;
 
+/** Result of a single RPC health check, including the network passphrase comparison. */
 export interface RpcHealthResult {
   healthy: boolean;
   expectedNetworkPassphrase: string;
@@ -49,6 +53,7 @@ function emptyRetryMetrics(): RetryMetrics {
   };
 }
 
+/** Options for periodic RPC health checks and automatic reconnection. */
 export interface HealthCheckConfig {
   /** Interval in ms between health checks. Default: 30000 */
   intervalMs?: number;
