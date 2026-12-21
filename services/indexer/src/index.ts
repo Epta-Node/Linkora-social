@@ -167,6 +167,7 @@ const gracefulShutdown = new GracefulShutdown({
   abortController,
   scoreRefreshStop: () => scoreRefreshService.stop(),
   detachNotificationDispatcher,
+  ingestPipeline,
   shutdownTimeoutMs: cfg.shutdownTimeoutMs,
   onSignal: (signal) => {
     logger.info({ signal }, "Graceful shutdown initiated");
