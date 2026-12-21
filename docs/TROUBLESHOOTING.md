@@ -70,7 +70,7 @@ but cannot apply migrations.
 Start the local service and check the connection string:
 
 ```bash
-docker compose up -d postgres-indexer
+docker compose up -d postgres redis
 psql "$DATABASE_URL" -c 'select 1'
 ```
 
@@ -80,7 +80,7 @@ The indexer normally uses a URL such as:
 postgresql://linkora:linkora@localhost:5432/linkora
 ```
 
-Check that the hostname is `postgres-indexer` from inside Docker Compose but
+Check that the hostname is `postgres` from inside Docker Compose but
 `localhost` from the host. Apply migrations before starting the indexer:
 
 ```bash

@@ -94,7 +94,7 @@ schema snapshot after an intentional change.
 
 ## 🚀 New Contributors Start Here
 
-**Never contributed to Linkora before?** Start with the **[Getting Started Guide](./docs/GETTING_STARTED.md)** — a complete, step-by-step walkthrough from cloning the repo to running the full stack locally and opening your first PR.
+**Never contributed to Linkora before?** Follow the **[Contributor Onboarding guide](./docs/ONBOARDING.md)** for a tested, step-by-step setup on a fresh machine, then use the **[Getting Started Guide](./docs/GETTING_STARTED.md)** — a complete, step-by-step walkthrough from cloning the repo to running the full stack locally and opening your first PR.
 
 It covers:
 
@@ -114,6 +114,7 @@ The complete, organized documentation index lives at [`docs/INDEX.md`](./docs/IN
 | Document                                                           | Description                                                           |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------- |
 | [🚀 Getting Started Guide](./docs/GETTING_STARTED.md)              | **Start here** — zero to first PR walkthrough                         |
+| [Contributor Onboarding](./docs/ONBOARDING.md)                     | Fresh Ubuntu 22.04 to running stack, common errors, architecture map  |
 | [Documentation Index](./docs/INDEX.md)                             | Master table of contents for all developer docs                       |
 | [Monorepo Developer Guide](./docs/MONOREPO_GUIDE.md)               | pnpm workspace structure, dependency management, and filter commands  |
 | [Contract API Reference](./docs/CONTRACT_API.md)                   | Full function reference, storage layout, and event schema             |
