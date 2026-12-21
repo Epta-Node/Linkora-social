@@ -62,6 +62,22 @@ Each tick:
 
 Shutdown waits for the tick in flight (section 9).
 
+### 2.1.1 Missed cron run recovery
+
+The daily creator stats job persists its last successful run timestamp in
+`oracle_cron_state` (`src/cron-recovery.ts`). On startup:
+
+1. `CronRecoveryScheduler.recoverOnStartup()` compares `now` against
+   `last_successful_run_at` to count missed intervals of size
+   `DAILY_STATS_INTERVAL_MS`.
+2. Missed intervals are executed sequentially in chronological order using
+   contiguous `[windowStartMs, windowEndMs)` slices, producing the same
+   aggregates as an uninterrupted run sequence.
+3. Catch-up depth is capped at `ORACLE_MAX_CATCHUP_RUNS` (default `7`). If more
+   runs were missed than the bound allows, the oracle logs a warning with the
+   skipped range and executes only the most recent bounded runs to prevent
+   backlog stampedes.
+
 ### 2.2 Computing the report
 
 `runWindow` calls `fetchCreatorStats(db, windowStart, windowEnd)`. The query
@@ -424,6 +440,9 @@ see whether limits are shared.
 | `ORACLE_NAME`                                                                                          | `default`                    | Symbol the contract stores the key under. Must match the `register_oracle` name |
 | `NETWORK_PASSPHRASE`                                                                                   | Test SDF Network             | Must match the RPC network                                                      |
 | `WINDOW_LEDGERS`                                                                                       | `1000`                       | Ledgers per window, and tick interval (× 5 s)                                   |
+| `DAILY_STATS_CRON`                                                                                     | `0 0 * * *`                  | Cron expression for daily creator stats job (`off` to disable)                  |
+| `DAILY_STATS_INTERVAL_MS`                                                                              | `86400000` (24 h)            | Window / tick interval for the daily creator stats job                          |
+| `ORACLE_MAX_CATCHUP_RUNS`                                                                              | `7`                          | Maximum missed cron runs to catch up on startup before warning and skipping     |
 | `PORT`                                                                                                 | `4000`                       | HTTP port                                                                       |
 | `SECRETS`                                                                                              | `env:ORACLE_PRIVATE_KEY_HEX` | Keystore source (section 3.1)                                                   |
 | `ADMIN_SECRET`                                                                                         | unset                        | Bearer token for admin routes. Admin disabled if unset                          |
