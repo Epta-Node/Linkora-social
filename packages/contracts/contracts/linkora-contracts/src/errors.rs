@@ -132,6 +132,7 @@
 //! | 209  | InvalidTimeLock           | time-lock out of range |
 //! | 210  | InvalidVoteWindow         | vote window must be positive |
 //! | 211  | IndexCorrupted            | storage index entry missing |
+//! | 212  | BatchTotalMismatch        | batch amounts must sum to the deposit |
 
 use soroban_sdk::contracterror;
 
@@ -374,6 +375,8 @@ pub enum ContractError {
     InvalidVoteWindow = 210,
     /// Storage index entry missing.
     IndexCorrupted = 211,
+    /// Batch amounts must sum to the deposit.
+    BatchTotalMismatch = 212,
 }
 
 impl ContractError {
@@ -491,6 +494,7 @@ impl ContractError {
         ContractError::InvalidTimeLock,
         ContractError::InvalidVoteWindow,
         ContractError::IndexCorrupted,
+        ContractError::BatchTotalMismatch,
     ];
 
     /// Stable numeric code (the `#[repr(u32)]` discriminant).
@@ -618,6 +622,7 @@ impl ContractError {
             ContractError::InvalidTimeLock => "time-lock out of range",
             ContractError::InvalidVoteWindow => "vote window must be positive",
             ContractError::IndexCorrupted => "storage index entry missing",
+            ContractError::BatchTotalMismatch => "batch amounts must sum to the deposit",
         }
     }
 }

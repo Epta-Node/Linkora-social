@@ -163,6 +163,8 @@ const MAX_PAGINATION_LIMIT: u32 = 50;
 /// Maximum number of posts accepted by `batch_create_post` in one call.
 const MAX_BATCH_POST_SIZE: u32 = 10;
 const MAX_BATCH_FOLLOW_SIZE: u32 = 10;
+/// Most recipients a single `batch_tip` call may pay.
+const MAX_BATCH_TIP_SIZE: u32 = 10;
 /// Maximum raw post IDs scanned by `get_recent_posts` in one call.
 const MAX_RECENT_SCAN: u32 = 500;
 const MAX_CREDENTIAL_PROOF_DEPTH: u32 = 20;
@@ -718,6 +720,43 @@ pub struct TipEvent {
     #[topic]
     pub post_id: u64,
     pub amount: i128,
+    pub fee: i128,
+}
+
+/// One recipient and the gross amount they are tipped in a `batch_tip` call.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TipPayout {
+    pub recipient: Address,
+    pub amount: i128,
+}
+
+/// Emitted once per recipient settled by `batch_tip`.
+#[contractevent]
+#[derive(Clone)]
+pub struct BatchTipEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub tipper: Address,
+    #[topic]
+    pub recipient: Address,
+    pub token: Address,
+    pub amount: i128,
+    pub fee: i128,
+}
+
+/// Emitted once per `batch_tip` call after every recipient is paid.
+#[contractevent]
+#[derive(Clone)]
+pub struct BatchTipSummaryEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub tipper: Address,
+    pub token: Address,
+    pub count: u32,
+    pub total: i128,
     pub fee: i128,
 }
 
@@ -3327,6 +3366,90 @@ impl LinkoraContract {
             fee: fee_amount,
         }
         .publish(&env);
+    }
+
+    /// Tip several recipients in one transaction.
+    ///
+    /// `deposit` is the total the tipper commits; the sum of `payouts`
+    /// amounts must equal it exactly or the call fails with
+    /// [`ContractError::BatchTotalMismatch`] before any funds move. The batch
+    /// holds 1 to `MAX_BATCH_TIP_SIZE` entries. Each amount is split with the
+    /// protocol fee like [`Self::tip`]; recipient shares are paid directly and
+    /// the combined fee goes to the treasury in one transfer. Emits one
+    /// `BatchTipEvent` per recipient and a closing `BatchTipSummaryEvent`.
+    /// Returns the number of recipients paid.
+    pub fn batch_tip(
+        env: Env,
+        tipper: Address,
+        token: Address,
+        deposit: i128,
+        payouts: Vec<TipPayout>,
+    ) -> u32 {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Tips);
+        tipper.require_auth();
+        validate_non_default_address(&env, &tipper);
+        validate_non_default_address(&env, &token);
+        validate_amount(&env, deposit);
+        require_with_error!(
+            &env,
+            !payouts.is_empty() && payouts.len() <= MAX_BATCH_TIP_SIZE,
+            ContractError::InvalidBatchSize
+        );
+
+        // Validate every entry and the total before any transfer.
+        let mut sum: i128 = 0;
+        for payout in payouts.iter() {
+            validate_non_default_address(&env, &payout.recipient);
+            validate_amount(&env, payout.amount);
+            if Self::is_blocked(env.clone(), payout.recipient.clone(), tipper.clone())
+                || Self::is_blocked(env.clone(), tipper.clone(), payout.recipient.clone())
+            {
+                env.panic_with_error(ContractError::Blocked);
+            }
+            sum = math::raise(&env, math::add(sum, payout.amount));
+        }
+        require_with_error!(&env, sum == deposit, ContractError::BatchTotalMismatch);
+
+        let fee_bps = Self::get_fee_bps(env.clone());
+        let token_client = token::Client::new(&env, &token);
+        let mut fee_total: i128 = 0;
+        for payout in payouts.iter() {
+            let (fee_amount, recipient_amount) =
+                math::raise(&env, math::split_fee(payout.amount, fee_bps));
+            fee_total = math::raise(&env, math::add(fee_total, fee_amount));
+            token_client.transfer(&tipper, &payout.recipient, &recipient_amount);
+            BatchTipEvent {
+                version: EVENT_VERSION,
+                tipper: tipper.clone(),
+                recipient: payout.recipient.clone(),
+                token: token.clone(),
+                amount: payout.amount,
+                fee: fee_amount,
+            }
+            .publish(&env);
+        }
+
+        if fee_total > 0 {
+            let treasury: Address = env
+                .storage()
+                .instance()
+                .get(&TREASURY)
+                .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
+            token_client.transfer(&tipper, &treasury, &fee_total);
+        }
+
+        let count = payouts.len();
+        BatchTipSummaryEvent {
+            version: EVENT_VERSION,
+            tipper,
+            token,
+            count,
+            total: deposit,
+            fee: fee_total,
+        }
+        .publish(&env);
+        count
     }
 
     // ── Community Pool ────────────────────────────────────────────────────────
