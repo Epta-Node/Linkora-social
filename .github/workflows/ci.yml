@@ -220,3 +220,34 @@ jobs:
           cargo test -p linkora-contracts --test fuzz_credential
           cargo test -p linkora-contracts --test fuzz_governance
           cargo test -p linkora-contracts --test fuzz_oracle
+
+  fuzz-tip-amount:
+    name: Fuzz tip amount validation (cargo-fuzz, 60s)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: packages/contracts
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('packages/contracts/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Run tip_amount fuzzer for 60 seconds
+        run: cargo +nightly fuzz run tip_amount -- -max_total_time=60

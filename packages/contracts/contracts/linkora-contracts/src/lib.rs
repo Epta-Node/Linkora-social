@@ -14,6 +14,7 @@ mod upgrade_hardening;
 mod validation;
 
 pub use errors::{ContractError, RentError};
+pub use validation::MAX_PROTOCOL_AMOUNT;
 
 use validation::{
     validate_address_list, validate_amount, validate_content, validate_gov_parameter,

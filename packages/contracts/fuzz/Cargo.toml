@@ -1,0 +1,24 @@
+[package]
+name = "linkora-contracts-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+linkora-contracts = { path = "../contracts/linkora-contracts" }
+soroban-sdk = { version = "26", features = ["alloc", "testutils"] }
+
+[[bin]]
+name = "tip_amount"
+path = "fuzz_targets/tip_amount.rs"
+test = false
+doc = false
+bench = false
+
+# Detach from the contracts workspace: this crate is built by cargo-fuzz on
+# nightly and must not affect `cargo test` on stable.
+[workspace]
