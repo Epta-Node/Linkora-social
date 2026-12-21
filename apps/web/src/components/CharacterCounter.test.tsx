@@ -6,7 +6,7 @@ describe("CharacterCounter", () => {
   it("shows green when under 80% of the limit", () => {
     expect(getCharacterCounterStatus(100, 280)).toBe("ok");
     render(<CharacterCounter contentLength={100} maxLength={280} />);
-    const counter = screen.getByLabelText("180 characters remaining");
+    const counter = screen.getByLabelText("180 bytes remaining");
     expect(counter).toHaveAttribute("data-status", "ok");
     expect(counter).toHaveStyle({ color: "#22c55e" });
   });
@@ -15,7 +15,7 @@ describe("CharacterCounter", () => {
     expect(getCharacterCounterStatus(224, 280)).toBe("warning");
     expect(getCharacterCounterStatus(279, 280)).toBe("warning");
     render(<CharacterCounter contentLength={240} maxLength={280} />);
-    const counter = screen.getByLabelText("40 characters remaining");
+    const counter = screen.getByLabelText("40 bytes remaining");
     expect(counter).toHaveAttribute("data-status", "warning");
     expect(counter).toHaveStyle({ color: "#eab308" });
   });
@@ -24,7 +24,7 @@ describe("CharacterCounter", () => {
     expect(getCharacterCounterStatus(280, 280)).toBe("limit");
     expect(getCharacterCounterStatus(300, 280)).toBe("limit");
     render(<CharacterCounter contentLength={285} maxLength={280} />);
-    const counter = screen.getByLabelText("-5 characters remaining");
+    const counter = screen.getByLabelText("-5 bytes remaining");
     expect(counter).toHaveAttribute("data-status", "limit");
     expect(counter).toHaveStyle({ color: "#ef4444" });
   });

@@ -10,8 +10,12 @@ import { rpc, TransactionBuilder } from "@stellar/stellar-sdk";
 import { CharacterCounter } from "./CharacterCounter";
 import { validatePostContent } from "@/lib/validate";
 import { submitPost, CreatePostPayload, CreatePostResult } from "./CreatePost";
+import {
+  POST_CONTENT_FALLBACK_MAX_BYTES as MAX_CONTENT_LENGTH,
+  postContentTooLongMessage,
+  utf8ByteLength,
+} from "@linkora/types";
 
-const MAX_CONTENT_LENGTH = 280;
 const TRANSACTION_FEE_ESTIMATE = "0.00001 XLM";
 
 type FreighterShimWindow = Window &
@@ -50,7 +54,8 @@ export function ComposeModal({ submitFn = submitPost }: ComposeModalProps = {}) 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
 
-  const charCount = content.length;
+  // Byte-aware count: the contract limit is UTF-8 bytes, not JS code units.
+  const charCount = utf8ByteLength(content);
   const isOverLimit = charCount > MAX_CONTENT_LENGTH;
   const isEmpty = content.trim().length === 0;
   const isDisabled = isEmpty || isOverLimit || publishState.status !== "idle";
@@ -450,11 +455,21 @@ export function ComposeModal({ submitFn = submitPost }: ComposeModalProps = {}) 
                       onChange={handleContentChange}
                       onKeyDown={handleKeyDown}
                       placeholder="What's happening?"
-                      maxLength={MAX_CONTENT_LENGTH}
+                      maxLength={MAX_CONTENT_LENGTH + 50} // soft cap; hard byte validation below
                       disabled={publishState.status !== "idle"}
                       style={styles.textarea}
                     />
                   </div>
+
+                  {/* Field error adjacent to the composer input */}
+                  {isOverLimit && (
+                    <div
+                      role="alert"
+                      style={{ color: "#ef4444", fontSize: "0.8rem", marginTop: "4px" }}
+                    >
+                      {postContentTooLongMessage(MAX_CONTENT_LENGTH, charCount)}
+                    </div>
+                  )}
 
                   {/* Footer with counter and fee */}
                   <div style={styles.formFooter}>
