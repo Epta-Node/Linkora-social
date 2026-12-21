@@ -1,0 +1,14 @@
+name: Nightly full-stack smoke
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run post, tip, and read smoke flow
+        run: ./tests/smoke/full-stack.sh
