@@ -2,6 +2,9 @@ import React from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PostCard, type Post, getPostExcerpt, getPostUrl } from "../PostCard";
+import { Toaster } from "../ui/Toaster";
+import { resetToasts } from "@/lib/toast";
+import { SHARE_TOAST_DURATION_MS } from "@/lib/share";
 
 const mockPost: Post = {
   id: "post-123",
@@ -334,5 +337,50 @@ describe("PostCard Share Functionality", () => {
 
     expect(document.execCommand).toHaveBeenCalledWith("copy");
     expect(screen.getByText("Copied!")).toBeInTheDocument();
+  });
+
+  it("confirms a copied link with a toast that auto-dismisses (#2057)", async () => {
+    resetToasts();
+    Object.defineProperty(global.navigator, "share", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    const mockWriteText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(global.navigator, "clipboard", {
+      value: { writeText: mockWriteText },
+      configurable: true,
+      writable: true,
+    });
+
+    render(
+      <>
+        <PostCard post={mockPost} baseUrl="https://linkora.social" />
+        <Toaster />
+      </>
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Share post" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: /copy link/i }));
+    });
+
+    expect(mockWriteText).toHaveBeenCalledWith("https://linkora.social/post/post-123");
+    const toastEl = screen.getByTestId("toast-success");
+    expect(toastEl).toHaveTextContent("Link copied");
+    expect(toastEl).toHaveTextContent("https://linkora.social/post/post-123");
+
+    act(() => {
+      jest.advanceTimersByTime(SHARE_TOAST_DURATION_MS);
+    });
+    expect(screen.queryByTestId("toast-success")).not.toBeInTheDocument();
+  });
+
+  it("getPostUrl builds the absolute share URL", () => {
+    expect(getPostUrl("post-123", "https://linkora.social/")).toBe(
+      "https://linkora.social/post/post-123"
+    );
   });
 });

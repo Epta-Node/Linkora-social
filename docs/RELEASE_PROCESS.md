@@ -112,6 +112,11 @@ version = "0.1.0"   # <-- bump this
 
 `scripts/release.sh` reads and writes this field automatically.
 
+The deployed Wasm reports this value on-chain through `get_contract_version()`, together with
+a storage layout revision. A release that changes the storage layout must also bump
+`STORAGE_LAYOUT_REVISION` in `src/version.rs`; see
+[Contract Version Metadata](CONTRACT_API.md#22-contract-version-metadata).
+
 ### 3.3 Deployed contract IDs
 
 Every production and testnet deployment must be recorded in
@@ -401,6 +406,13 @@ If a release contains a critical bug, deprecate before shipping a patch:
 ```bash
 npm deprecate linkora-sdk@"<= X.Y.Z" "Critical bug — upgrade to X.Y.(Z+1)"
 ```
+
+### 7.6 API reference
+
+The markdown API reference in `docs/sdk/api` is regenerated from the SDK's
+JSDoc on every release: `scripts/release.sh` runs `pnpm --filter linkora-sdk docs`
+before committing and tagging, and the `Publish SDK` workflow regenerates it on
+publish and attaches `sdk-api-reference.tar.gz` to the GitHub Release.
 
 ---
 

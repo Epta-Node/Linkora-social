@@ -45,6 +45,7 @@ export interface RetryPolicy {
   maxDelayMs: number;
 }
 
+/** Default {@link RetryPolicy}: 3 attempts, 500 ms base delay, 10 s maximum delay. */
 export const DEFAULT_RETRY_POLICY: Readonly<RetryPolicy> = {
   maxAttempts: 3,
   baseDelayMs: 500,

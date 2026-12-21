@@ -19,6 +19,7 @@
 
 import { LinkoraError } from "./errors.js";
 
+/** One page of list results plus the cursor for the next page. */
 export interface Page<T> {
   items: T[];
   /**
@@ -28,6 +29,7 @@ export interface Page<T> {
   nextCursor?: string;
 }
 
+/** Options controlling cursor-based list pagination. */
 export interface PaginationOptions {
   /** Items per page (default 100). */
   pageSize?: number;

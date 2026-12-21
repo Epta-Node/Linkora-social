@@ -29,6 +29,7 @@ pub struct Post {
     pub tip_total: i128,
     pub timestamp: u64,
     pub like_count: u64,
+    pub removed: bool,
 }
 
 /// Client-like wrapper invoking the WASM Linkora contract by function name.

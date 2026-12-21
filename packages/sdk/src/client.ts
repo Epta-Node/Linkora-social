@@ -202,6 +202,7 @@ function ensureMaxBytes(value: Uint8Array, fieldName: string, maxBytes: number =
   }
 }
 
+/** Configuration for {@link LinkoraClient}. */
 export interface ClientConfig {
   contractId: string;
   rpcUrl: string;
@@ -230,6 +231,7 @@ export interface ClientConfig {
   retryPolicy?: Partial<RetryPolicy>;
 }
 
+/** Parameters for deploying a creator token through the token factory. */
 export interface DeployCreatorTokenParams {
   deployer: string;
   name: string;
@@ -238,6 +240,7 @@ export interface DeployCreatorTokenParams {
   initialSupply: bigint;
 }
 
+/** Parameters for setting a profile and deploying its creator token in one call (the deployer is `user`). */
 export interface SetProfileWithNewTokenParams {
   user: string;
   username: string;

@@ -10,6 +10,7 @@
 
 1. [Stellar HTTP Authentication (v1)](#1-stellar-http-authentication-v1)
 2. [Soroban Storage Layout](#2-soroban-storage-layout)
+   - [Contract Version Metadata](#22-contract-version-metadata)
    - [Contract Error Codes](#contract-error-codes)
 3. [The Signed Message](#3-the-signed-message)
 4. [Canonical Path](#4-canonical-path)
@@ -104,59 +105,162 @@ storage is reserved for counters, configuration, roles, pause flags, and contrac
 Persistent keys are bumped to `LEDGER_THRESHOLD`/`LEDGER_BUMP` on writes and reads.
 Temporary tip-cooldown keys use the same lifecycle helpers in temporary storage.
 
+### 2.2 Contract version metadata
+
+`get_contract_version() -> ContractVersion` reports which build of `linkora-contracts` is
+deployed and which storage layout it expects. It takes no arguments, needs no authorization,
+reads no storage, and can be called before `initialize`.
+
+| Field             | Type     | Meaning                                                                                    |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `semver`          | `String` | Semantic version of the crate, generated from `version` in `linkora-contracts/Cargo.toml`. |
+| `major`           | `u32`    | Major component of `semver` (from `CARGO_PKG_VERSION_MAJOR`).                              |
+| `minor`           | `u32`    | Minor component of `semver` (from `CARGO_PKG_VERSION_MINOR`).                              |
+| `patch`           | `u32`    | Patch component of `semver` (from `CARGO_PKG_VERSION_PATCH`).                              |
+| `layout_revision` | `u32`    | Storage layout revision (`STORAGE_LAYOUT_REVISION` in `src/version.rs`). Starts at `1`.    |
+
+- **`semver`** describes the code and its public API, following the bump rules in
+  [`RELEASE_PROCESS.md`](./RELEASE_PROCESS.md#bump-rules). Two builds with the same `semver`
+  expose the same entry points.
+- **`layout_revision`** describes how persisted data is encoded and keyed. It changes only when
+  a build can no longer read storage written by the previous revision the same way (for example
+  a new field in a stored `#[contracttype]` or a renamed `StorageKey` variant). Clients and the
+  indexer should record the revision they were built against and stop decoding stored values
+  when the deployed contract reports a different one.
+- Neither field is the upgrade counter `ContractState.version` stored under `CT_STATE`, which
+  starts at `1` on `initialize` and increments on every `upgrade` of that instance.
+
+The rules for bumping `layout_revision` are in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md#contract-version-and-storage-layout-revision).
+
 ### Contract Error Codes
 
-`ContractError` codes are stable client-facing identifiers. A triggering example is the
-smallest call sequence that should be treated as that error class by clients. Some current
-validation paths still panic with a string message; map those messages to the closest code
-below until they are migrated to typed errors.
+Every failure path in `LinkoraContract` aborts with a typed `ContractError`
+(defined in `packages/contracts/contracts/linkora-contracts/src/errors.rs`), so a
+failed invocation surfaces to clients as `Error(Contract, #<code>)` — there are no
+free-form panic strings left to parse. The SDK maps each code to a typed error in
+`packages/sdk/src/errors.ts` (`ContractErrorCode`, `CONTRACT_ERROR_MESSAGES`).
 
-| Code | Variant | Triggering example |
-| --- | --- | --- |
-| 100 | `AlreadyInitialized` | Call `initialize` a second time after the first call sets `INIT`. |
-| 101 | `NotInitialized` | Call an admin-only entry point before `initialize`. |
-| 102 | `UsernameTaken` | Call `set_profile` with a username already owned by another address. |
-| 103 | `UsernameTooShort` | Call `set_profile` with a two-character username. |
-| 104 | `UsernameTooLong` | Call `set_profile` with a 33-character username. |
-| 105 | `ContentTooLong` | Call `create_post` with 281 characters of content. |
-| 106 | `ContentEmpty` | Call `create_post` with an empty content string. |
-| 107 | `Blocked` | Call `follow`, `tip_post`, or `like_post` across an existing block edge. |
-| 108 | `NotBlocked` | Call `unblock_user` for a user who was never blocked. |
-| 109 | `Unauthorized` | Call a permission-gated entry point without its generic caller permission. |
-| 110 | `PostNotFound` | Call `get_post` with an ID that has no `Post` record. |
-| 111 | `ProfileNotFound` | Call a profile-dependent entry point for an address with no profile. |
-| 112 | `PoolNotFound` | Call `pool_deposit` with an unregistered pool symbol. |
-| 113 | `PoolExists` | Call `create_pool` twice with the same symbol. |
-| 114 | `InvalidThreshold` | Call `create_pool` with threshold `0` or `3` for two admins. |
-| 115 | `InsufficientSigners` | Call `pool_withdraw` with one signer when the pool threshold is two. |
-| 116 | `UnauthorizedSigner` | Include an address outside the pool admin set in `pool_withdraw`. |
-| 117 | `LowBalance` | Withdraw more from a pool than its token balance. |
-| 118 | `WrongToken` | Deposit a token that does not match the pool's registered token. |
-| 119 | `AlreadyPaused` | Pause a module that is already paused. |
-| 120 | `NotPaused` | Unpause a module that is running. |
-| 121 | `ContractPaused` | Call an entry point whose module pause flag is set. |
-| 122 | `AlreadyFollowing` | Call `follow` twice for the same follower/followee pair. |
-| 123 | `NotFollowing` | Call `unfollow` when no follow edge exists. |
-| 124 | `SelfInteractionNotAllowed` | Like, tip, or follow your own post or address. |
-| 125 | `InvalidAmount` | Tip with amount `0` or an amount above the protocol maximum. |
-| 126 | `TipCooldownActive` | Tip the same post again before the tipper cooldown ledger passes. |
-| 127 | `InvalidCooldown` | Configure a governance or tip cooldown outside its allowed range. |
-| 128 | `GraphEntryExpired` | Traverse a follow-graph edge whose TTL lapsed before it was bumped. |
-| 129 | `UnauthorizedRole` | Call `register_oracle` as an address without `Role::Admin`. |
-| 130 | `PoolAdminNotFound` | Remove an address that is not in the pool admin list. |
-| 131 | `PoolAdminExists` | Add an address already present in the pool admin list. |
-| 132 | `ProposalNotFound` | Call `gov_vote` with an unused proposal ID. |
-| 133 | `ProposalExpired` | Vote or execute after the proposal's vote window closes. |
-| 134 | `TimeLockNotExpired` | Execute before `created_ledger + vote_window + time_lock`. |
-| 135 | `QuorumNotMet` | Execute a proposal with one approval and two rejections at 60% quorum. |
-| 136 | `AlreadyVoted` | Call `gov_vote` twice from the same voter on one proposal. |
-| 137 | `ReportNotFound` | Resolve a post/reporter pair with no stored report. |
-| 138 | `InvalidVerdict` | Resolve a report with `ReportStatus::Pending`. |
-| 139 | `InvalidPostId` | Call a post entry point with ID `0`. |
-| 140 | `ZeroAddress` | Pass the all-zero account or contract address to a validator. |
-| 141 | `CannotRemoveLastAdmin` | Revoke `Role::Admin` from the final admin. |
-| 142 | `CannotRemoveLastUpgrader` | Revoke `Role::Upgrader` from the final upgrader. |
-| 143 | `MathOverflow` | Convert or multiply an amount past the `i128`/`u32` protocol bound. |
+Codes are **stable**: a code is never renumbered or reused, and new variants are
+appended at the end. The message column is the human-readable text for the code
+(`ContractError::message()` in Rust); the trigger column is the smallest call that
+produces it. A unit test (`src/tests/error_codes.rs`) fails if this table drifts
+from the enum.
+
+| Code | Variant                     | Message                                                                            | Trigger                                                                                                                                   |
+| ---- | --------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 100  | `AlreadyInitialized`        | contract already initialized                                                       | Call `initialize` a second time after the first call sets `INIT`.                                                                         |
+| 101  | `NotInitialized`            | contract not initialized                                                           | Call an admin-only entry point before `initialize`.                                                                                       |
+| 102  | `UsernameTaken`             | username taken                                                                     | Call `set_profile` with a username already owned by another address.                                                                      |
+| 103  | `UsernameTooShort`          | username must be at least 3 characters                                             | Call `set_profile` with a two-character username.                                                                                         |
+| 104  | `UsernameTooLong`           | username must be at most 32 characters                                             | Call `set_profile` with a 33-character username.                                                                                          |
+| 105  | `ContentTooLong`            | content must be at most 280 characters                                             | Call `create_post` with 281 characters of content.                                                                                        |
+| 106  | `ContentEmpty`              | content cannot be empty                                                            | Call `create_post` with an empty content string.                                                                                          |
+| 107  | `Blocked`                   | blocked                                                                            | Call `follow`, `tip`, or `like_post` across an existing block edge.                                                                       |
+| 108  | `NotBlocked`                | user is not blocked                                                                | Call `unblock_user` for a user who was never blocked.                                                                                     |
+| 109  | `Unauthorized`              | unauthorized                                                                       | Call `remove_post` as neither the author nor a moderator.                                                                                 |
+| 110  | `PostNotFound`              | post not found                                                                     | Call `tip`, `like_post` or `delete_post` with an ID that has no `Post` record.                                                            |
+| 111  | `ProfileNotFound`           | profile not found                                                                  | Call a profile-dependent entry point (e.g. `pay_rent`) for an address with no profile.                                                    |
+| 112  | `PoolNotFound`              | pool not found                                                                     | Call `pool_deposit` with an unregistered pool symbol, or moderate before the `mods` pool exists.                                          |
+| 113  | `PoolExists`                | pool exists                                                                        | Call `create_pool` twice with the same symbol.                                                                                            |
+| 114  | `InvalidThreshold`          | invalid threshold                                                                  | Call `create_pool` with threshold `0` or `3` for two admins, or remove an admin below the threshold.                                      |
+| 115  | `InsufficientSigners`       | insufficient signers                                                               | Call `pool_withdraw` with one signer when the pool threshold is two.                                                                      |
+| 116  | `UnauthorizedSigner`        | unauthorized signer                                                                | Include an address outside the pool (or `mods`) admin set as a signer or reviewer.                                                        |
+| 117  | `LowBalance`                | low balance                                                                        | Withdraw more from a pool than its recorded balance.                                                                                      |
+| 118  | `WrongToken`                | wrong token                                                                        | Deposit a token that is not the pool's token, pay rent or bond in a token other than the configured one.                                  |
+| 119  | `AlreadyPaused`             | already paused                                                                     | Pause the contract or a module that is already paused.                                                                                    |
+| 120  | `NotPaused`                 | not paused                                                                         | Unpause the contract or a module that is running.                                                                                         |
+| 121  | `ContractPaused`            | contract is paused                                                                 | Call an entry point while the contract or its module is paused.                                                                           |
+| 122  | `AlreadyFollowing`          | already following                                                                  | Call `follow` twice for the same follower/followee pair.                                                                                  |
+| 123  | `NotFollowing`              | not following                                                                      | Call `unfollow` when no follow edge exists.                                                                                               |
+| 124  | `SelfInteractionNotAllowed` | self interaction not allowed                                                       | Follow, block or delegate to yourself, report your own post, or vote on your own appeal.                                                  |
+| 125  | `InvalidAmount`             | invalid amount                                                                     | Tip, deposit, withdraw, stake or bond `0`, a negative amount, or more than `MAX_PROTOCOL_AMOUNT`.                                         |
+| 126  | `TipCooldownActive`         | tip cooldown not expired                                                           | Tip the same post again before the tipper cooldown window passes.                                                                         |
+| 127  | `InvalidCooldown`           | invalid cooldown                                                                   | Configure a tip cooldown of `0` ledgers.                                                                                                  |
+| 128  | `GraphEntryExpired`         | graph entry expired - pay rent                                                     | Traverse a follow-graph edge whose TTL lapsed before it was bumped.                                                                       |
+| 129  | `UnauthorizedRole`          | role required                                                                      | Call an admin, pauser or moderator entry point without the required role.                                                                 |
+| 130  | `PoolAdminNotFound`         | pool admin not found                                                               | Remove an address that is not in the pool admin list.                                                                                     |
+| 131  | `PoolAdminExists`           | pool admin already exists                                                          | Add an address already present in the pool admin list.                                                                                    |
+| 132  | `ProposalNotFound`          | proposal not found                                                                 | Call `gov_vote` or `gov_execute` with an unused proposal ID.                                                                              |
+| 133  | `ProposalExpired`           | proposal has expired                                                               | Vote after the vote window closes, or execute after the execution deadline.                                                               |
+| 134  | `TimeLockNotExpired`        | time-lock not expired                                                              | Execute a proposal or a pinned upgrade before its time-lock elapses.                                                                      |
+| 135  | `QuorumNotMet`              | quorum not met                                                                     | Execute a proposal with one approval and two rejections at 60% quorum.                                                                    |
+| 136  | `AlreadyVoted`              | already voted                                                                      | Vote twice from the same address on one proposal or appeal.                                                                               |
+| 137  | `ReportNotFound`            | report not found                                                                   | Resolve or expire a post/reporter pair with no stored report.                                                                             |
+| 138  | `InvalidVerdict`            | verdict must be upheld or dismissed                                                | Resolve a report with `ReportStatus::Pending`.                                                                                            |
+| 139  | `InvalidPostId`             | post id must be positive                                                           | Call a post entry point with ID `0`.                                                                                                      |
+| 140  | `ZeroAddress`               | address must not be the zero address                                               | Pass the all-zero account or contract address to an entry point.                                                                          |
+| 141  | `CannotRemoveLastAdmin`     | cannot revoke last admin                                                           | Revoke `Role::Admin` from the final admin.                                                                                                |
+| 142  | `CannotRemoveLastUpgrader`  | cannot revoke last upgrader                                                        | Revoke `Role::Upgrader` from the final upgrader.                                                                                          |
+| 143  | `MathOverflow`              | arithmetic overflow                                                                | A balance, total, counter or fee calculation would overflow its integer type (e.g. tipping a post whose `tip_total` is near `i128::MAX`). |
+| 144  | `RateLimited`               | rate limited                                                                       | Call `create_post` again before the author's minimum post interval elapses.                                                               |
+| 145  | `NotPostAuthor`             | only the post author can do this                                                   | Delete, set the content hash of, reveal, or appeal a post you did not author.                                                             |
+| 146  | `InvalidRevealTime`         | reveal time must be in the future                                                  | Call `commit_post` with a reveal time at or before the current timestamp.                                                                 |
+| 147  | `PostNotCommitted`          | post is not committed                                                              | Call `reveal_post` for an ID with no committed post.                                                                                      |
+| 148  | `RevealTimeNotReached`      | reveal time not reached                                                            | Call `reveal_post` before the committed reveal time.                                                                                      |
+| 149  | `ContentHashMismatch`       | content hash mismatch                                                              | Call `reveal_post` with content whose sha256 differs from the committed hash.                                                             |
+| 150  | `NotDeleted`                | entry is not deleted                                                               | Run tombstone cleanup for a post or profile that was never deleted.                                                                       |
+| 151  | `InvalidPageLimit`          | limit must be between 1 and 50                                                     | Call a paginated getter with `limit` `0` or above `50`.                                                                                   |
+| 152  | `InvalidBatchSize`          | invalid batch size                                                                 | Batch-follow more than 10 users, batch-post 0 or more than 10 posts, query more than 50 users, or prune more than 50 nullifiers.          |
+| 153  | `InvalidReason`             | invalid reason length                                                              | Block with a reason over 280 characters, or appeal with an empty or over-500-byte reason.                                                 |
+| 154  | `TreasuryNotSet`            | treasury not set                                                                   | Trigger a fee, rent, stake or slash transfer before a treasury is configured.                                                             |
+| 155  | `GateBalanceTooLow`         | insufficient balance for pool entry                                                | Join a token-gated pool while holding less than its minimum gate balance.                                                                 |
+| 156  | `AlreadyMember`             | already a member                                                                   | Join a pool you already belong to.                                                                                                        |
+| 157  | `DeadlineExpired`           | deadline expired                                                                   | Call `pool_withdraw` with a `deadline` earlier than the current timestamp.                                                                |
+| 158  | `DuplicateSigner`           | signers must not contain duplicate addresses                                       | Pass the same address twice in a `signers` list.                                                                                          |
+| 159  | `SlippageExceeded`          | slippage exceeded                                                                  | Call `pool_withdraw` with `min_out_amount` above the amount that would be received.                                                       |
+| 160  | `InvalidBps`                | basis points out of range                                                          | Set a fee, slash, rent, decay or pool fee rate above `10_000` bps (or `0` where a positive rate is required).                             |
+| 161  | `GovernanceNotConfigured`   | governance not configured                                                          | Propose, vote or execute before `gov_init_config`.                                                                                        |
+| 162  | `InvalidProposalValue`      | proposal value out of range                                                        | Propose or execute a parameter change whose value is outside the parameter's allowed range.                                               |
+| 163  | `MissingProposalAddress`    | treasury proposals require new_address                                             | Propose a `Treasury` change without `new_address`.                                                                                        |
+| 164  | `InvalidProposalMetadata`   | invalid proposal metadata                                                          | Propose with an empty or over-100-character title, an empty or over-1000-character description, or a rationale over 5000 characters.      |
+| 165  | `InvalidProposalId`         | proposal id must be positive                                                       | Call a governance entry point with proposal ID `0`.                                                                                       |
+| 166  | `ProposalNotActive`         | proposal not active                                                                | Vote on, execute or veto a proposal that was already executed, rejected or vetoed.                                                        |
+| 167  | `NoVotesCast`               | no votes cast                                                                      | Execute a proposal that received no votes.                                                                                                |
+| 168  | `VetoWindowClosed`          | veto only during time-lock window                                                  | Veto a proposal outside its time-lock window.                                                                                             |
+| 169  | `OracleAlreadyRegistered`   | oracle already registered; use rotate_oracle                                       | Call `register_oracle` for a name that is already registered.                                                                             |
+| 170  | `OracleNotRegistered`       | oracle not registered                                                              | Rotate or submit an attestation for an unknown oracle name.                                                                               |
+| 171  | `InvalidAttestationWindow`  | attestation outside time window                                                    | Submit an attestation whose window is inverted or does not contain the current time.                                                      |
+| 172  | `AttestationReplayed`       | attestation already submitted                                                      | Submit the same attestation report twice.                                                                                                 |
+| 173  | `InvalidWasmHash`           | wasm hash must not be empty                                                        | Propose an upgrade to the all-zero WASM hash.                                                                                             |
+| 174  | `UpgradeHashMismatch`       | wasm hash does not match proposed hash                                             | Call `execute_upgrade_pinned` with a hash other than the proposed one.                                                                    |
+| 175  | `UpgradeNotProposed`        | no upgrade proposal found                                                          | Execute or cancel an upgrade when none is proposed.                                                                                       |
+| 176  | `AlreadyReported`           | already reported                                                                   | Report the same post twice from one reporter.                                                                                             |
+| 177  | `TooManyOpenReports`        | open reports limit reached                                                         | File a report while the reporter already has the maximum number of open reports.                                                          |
+| 178  | `InvalidReportExpiry`       | report expiry must be positive                                                     | Set the report expiry to `0` ledgers.                                                                                                     |
+| 179  | `ReportAlreadyResolved`     | report already resolved                                                            | Resolve or expire a report that is no longer pending.                                                                                     |
+| 180  | `ReportNotExpired`          | report has not expired                                                             | Expire a report before its expiry ledger.                                                                                                 |
+| 181  | `NoModerationDecision`      | no moderation decision to appeal                                                   | Appeal a post that has no recorded moderation removal.                                                                                    |
+| 182  | `AppealWindowClosed`        | appeal window has closed                                                           | Appeal after the appeal deadline ledger.                                                                                                  |
+| 183  | `AppealAlreadyFiled`        | appeal already filed                                                               | Appeal the same removal twice.                                                                                                            |
+| 184  | `AppealNotFound`            | appeal not found                                                                   | Vote on, resolve or review an appeal ID that does not exist.                                                                              |
+| 185  | `AppealAlreadyResolved`     | appeal already resolved                                                            | Vote on or resolve an appeal that is no longer pending.                                                                                   |
+| 186  | `AppealsInProgress`         | moderator has appeals in progress                                                  | Withdraw a moderator bond while appeals against that moderator are being voted on.                                                        |
+| 187  | `BondNotFound`              | no moderator bond                                                                  | Withdraw a bond for a moderator who never posted one.                                                                                     |
+| 188  | `AmountExceedsBond`         | amount exceeds bond                                                                | Withdraw more than the moderator's bonded amount.                                                                                         |
+| 189  | `VotingClosed`              | voting period has ended                                                            | Vote on an appeal after its voting period ends.                                                                                           |
+| 190  | `VotingStillOpen`           | voting period still open                                                           | Resolve an appeal before its voting period ends.                                                                                          |
+| 191  | `PartyCannotVote`           | parties to the appeal cannot vote                                                  | Vote on an appeal as its appellant or its moderator.                                                                                      |
+| 192  | `NoVotingPower`             | only governance token holders can vote                                             | Vote on an appeal with a zero governance-token balance.                                                                                   |
+| 193  | `AppealNotResolved`         | appeal not resolved yet                                                            | Withdraw an appeal vote while the appeal is still being voted on.                                                                         |
+| 194  | `VoteNotFound`              | no vote to withdraw                                                                | Withdraw an appeal vote that was never cast.                                                                                              |
+| 195  | `VoteAlreadyWithdrawn`      | vote already withdrawn                                                             | Withdraw the same appeal vote twice.                                                                                                      |
+| 196  | `AppealsNotConfigured`      | appeal voting not configured                                                       | File a governance appeal before the appeal configuration is set.                                                                          |
+| 197  | `CredentialAuthorityNotSet` | credential authority not set                                                       | Update a credential root before a credential authority is registered.                                                                     |
+| 198  | `InvalidPublicKey`          | public key must not be all-zero                                                    | Register an all-zero credential authority or Ed25519 key.                                                                                 |
+| 199  | `InvalidCredentialRoot`     | credential root must not be all-zero                                               | Update a credential root to all-zero bytes.                                                                                               |
+| 200  | `ProofTooDeep`              | credential proof exceeds the maximum supported depth                               | Verify a credential with a Merkle proof deeper than the supported maximum.                                                                |
+| 201  | `EpochStillActive`          | credential epoch is still active                                                   | Prune nullifiers for the current credential epoch.                                                                                        |
+| 202  | `InvalidSignature`          | signature must not be all-zero                                                     | Pass an all-zero signature.                                                                                                               |
+| 203  | `InvalidUsernameFormat`     | username must start with a letter and contain only letters, digits and underscores | Call `set_profile` with `1abc` or `bad-name`.                                                                                             |
+| 204  | `UsernameReserved`          | username is reserved                                                               | Call `set_profile` with a reserved name such as `admin`.                                                                                  |
+| 205  | `EmptyList`                 | list cannot be empty                                                               | Pass an empty `signers`, `followees`, `users` or `initial_admins` list.                                                                   |
+| 206  | `TooManyPoolAdmins`         | too many pool admins                                                               | Create a pool with more than `MAX_POOL_ADMINS` initial admins.                                                                            |
+| 207  | `InvalidQuorum`             | quorum out of range                                                                | Configure governance with a quorum of `0` or above `100`.                                                                                 |
+| 208  | `InvalidQuorumFloor`        | invalid quorum floor                                                               | Configure a quorum decay floor of `0` or above the initial quorum.                                                                        |
+| 209  | `InvalidTimeLock`           | time-lock out of range                                                             | Configure a governance or upgrade time-lock of `0` or above its maximum.                                                                  |
+| 210  | `InvalidVoteWindow`         | vote window must be positive                                                       | Configure a governance vote window of `0` ledgers.                                                                                        |
+| 211  | `IndexCorrupted`            | storage index entry missing                                                        | Internal invariant: a follow-graph index entry is missing during removal.                                                                 |
 
 `RentError::Expired` (code `1`) is reserved for the storage-rent guard path when an entry's
 TTL lapsed before it could be bumped.

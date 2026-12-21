@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { useI18n } from "../../i18n";
 
 import { PoolRow, PoolSearchResult } from "../../components/PoolRow";
 import { ProfileRow, ProfileSearchResult } from "../../components/ProfileRow";
@@ -74,6 +75,7 @@ export default function ExploreScreen() {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const router = useRouter();
+  const { t, plural } = useI18n();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [results, setResults] = useState<SearchResults>({
@@ -113,7 +115,7 @@ export default function ExploreScreen() {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Search failed");
+          setError(err instanceof Error ? err.message : t("explore.searchFailed"));
           setResults({ profiles: [], pools: [] });
         }
       } finally {
@@ -128,15 +130,15 @@ export default function ExploreScreen() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, searchNonce]);
+  }, [debouncedQuery, searchNonce, t]);
 
   const hasQuery = debouncedQuery.trim().length > 0;
   const hasResults = results.profiles.length > 0 || results.pools.length > 0;
 
   const resultSummary = useMemo(() => {
     const total = results.profiles.length + results.pools.length;
-    return total === 1 ? "1 result" : `${total} results`;
-  }, [results]);
+    return plural("explore.results", total);
+  }, [results, plural]);
 
   return (
     <View style={styles.container}>
@@ -160,7 +162,7 @@ export default function ExploreScreen() {
             <PoolCardSkeleton />
             <View style={styles.center}>
               <ActivityIndicator color={theme.colors.brand.primary} />
-              <Text style={styles.muted}>Searching...</Text>
+              <Text style={styles.muted}>{t("explore.searching")}</Text>
             </View>
           </View>
         ) : error ? (
@@ -168,15 +170,15 @@ export default function ExploreScreen() {
         ) : !hasQuery ? (
           <EmptyState
             icon="🔎"
-            title="Search Linkora"
-            subtitle="Find creators and community pools."
+            title={t("explore.promptTitle")}
+            subtitle={t("explore.promptSubtitle")}
           />
         ) : !hasResults ? (
           <EmptyState
             icon="🧭"
-            title="No matches"
-            subtitle="Try another username, token, or pool name."
-            actionLabel="Clear search"
+            title={t("explore.noMatchesTitle")}
+            subtitle={t("explore.noMatchesSubtitle")}
+            actionLabel={t("explore.clearSearch")}
             onAction={() => {
               setQuery("");
               setSearchNonce((current) => current + 1);
@@ -187,7 +189,7 @@ export default function ExploreScreen() {
             <Text style={styles.summary}>{resultSummary}</Text>
             {results.profiles.length > 0 ? (
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Profiles</Text>
+                <Text style={styles.sectionTitle}>{t("explore.profiles")}</Text>
                 {results.profiles.map((profile) => (
                   <ProfileRow
                     key={profile.address}
@@ -206,7 +208,7 @@ export default function ExploreScreen() {
 
             {results.pools.length > 0 ? (
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Pools</Text>
+                <Text style={styles.sectionTitle}>{t("explore.pools")}</Text>
                 {results.pools.map((pool) => (
                   <PoolRow
                     key={pool.id}

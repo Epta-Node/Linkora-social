@@ -1,7 +1,7 @@
-import path from 'path';
-import { fileURLToPath } from 'url';
+import path from "path";
+import { fileURLToPath } from "url";
 
-const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
 /**
  * Remote hosts the image optimizer may fetch from (#1748). Mirrors
@@ -15,21 +15,21 @@ function imageRemotePatterns() {
   if (indexerUrl) {
     try {
       const { protocol, hostname, port } = new URL(indexerUrl);
-      patterns.push({ protocol: protocol.replace(':', ''), hostname, port });
+      patterns.push({ protocol: protocol.replace(":", ""), hostname, port });
     } catch {
       // Relative or malformed URL: nothing to allow.
     }
   }
-  for (const host of (process.env.NEXT_PUBLIC_IMAGE_HOSTS ?? '').split(',')) {
+  for (const host of (process.env.NEXT_PUBLIC_IMAGE_HOSTS ?? "").split(",")) {
     const hostname = host.trim();
-    if (hostname) patterns.push({ protocol: 'https', hostname });
+    if (hostname) patterns.push({ protocol: "https", hostname });
   }
   return patterns;
 }
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  transpilePackages: ['linkora-sdk', '@linkora/types'],
+  transpilePackages: ["linkora-sdk", "@linkora/types"],
   images: {
     remotePatterns: imageRemotePatterns(),
     // Default and Save-Data qualities (see src/lib/responsiveImage.ts).
@@ -41,16 +41,18 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  // #2057 — share links use /post/<id>, the form the mobile app opens as a
+  // universal link; the web post page lives at /posts/<id>.
+  async redirects() {
+    return [{ source: "/post/:id", destination: "/posts/:id", permanent: false }];
+  },
   webpack: (config) => {
     // Resolve linkora-sdk to its TypeScript source so Next.js can transpile it
     // directly instead of relying on a pre-built dist/ folder.
-    config.resolve.alias['linkora-sdk'] = path.resolve(
-      __dirname,
-      '../../packages/sdk/src',
-    );
+    config.resolve.alias["linkora-sdk"] = path.resolve(__dirname, "../../packages/sdk/src");
     // The SDK source uses ESM `.js` specifiers (which become `.ts` files here).
     config.resolve.extensionAlias = {
-      '.js': ['.ts', '.tsx', '.js'],
+      ".js": [".ts", ".tsx", ".js"],
     };
     return config;
   },

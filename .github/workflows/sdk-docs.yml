@@ -7,6 +7,7 @@ on:
       - "packages/sdk/src/**"
       - "packages/sdk/package.json"
       - "packages/sdk/tsconfig.json"
+      - "packages/sdk/typedoc.json"
       - ".github/workflows/sdk-docs.yml"
   workflow_dispatch:
 
@@ -34,6 +35,21 @@ jobs:
 
       - name: Generate SDK docs
         run: pnpm --filter linkora-sdk docs
+
+      - name: Report whether the committed reference is current
+        run: |
+          if git diff --quiet -- docs/sdk/api && [ -z "$(git ls-files --others --exclude-standard docs/sdk/api)" ]; then
+            echo "docs/sdk/api is up to date."
+          else
+            echo "::warning::docs/sdk/api is stale; run 'pnpm --filter linkora-sdk docs' and commit (the release script does this automatically)."
+          fi
+
+      - name: Upload SDK API reference
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-api-reference
+          path: docs/sdk/api
+          retention-days: 30
 
 # deploy-docs job removed — GitHub Pages is not enabled on this repo.
 # Re-add when https://github.com/Epta-Node/Linkora-social/settings/pages is configured.

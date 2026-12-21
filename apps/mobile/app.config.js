@@ -27,10 +27,27 @@ function resolveIndexerUrl() {
   return raw.replace(/\/$/, "");
 }
 
-module.exports = ({ config }) => ({
-  ...config,
-  extra: {
-    ...config.extra,
-    indexerUrl: resolveIndexerUrl(),
-  },
-});
+// #2074 — EAS builds need the project's id and owner. They come from the
+// environment (repository variables in CI, `eas init` output locally) so the
+// repo does not hard-code one maintainer's Expo account.
+function easConfig(config) {
+  const projectId = process.env.EAS_PROJECT_ID || config.extra?.eas?.projectId;
+  const owner = process.env.EXPO_OWNER || config.owner;
+  return {
+    ...(owner ? { owner } : {}),
+    eas: projectId ? { ...config.extra?.eas, projectId } : config.extra?.eas,
+  };
+}
+
+module.exports = ({ config }) => {
+  const { owner, eas } = easConfig(config);
+  return {
+    ...config,
+    ...(owner ? { owner } : {}),
+    extra: {
+      ...config.extra,
+      ...(eas ? { eas } : {}),
+      indexerUrl: resolveIndexerUrl(),
+    },
+  };
+};

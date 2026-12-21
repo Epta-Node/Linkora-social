@@ -1,170 +1,623 @@
-//! Contract-specific error codes.
+//! Contract error codes: the single source of every failure the Linkora
+//! contract can raise.
 //!
-//! `RentError` is used by the storage-rent/TTL guard path; `ContractError`
-//! enumerates every domain error (profile, post, social graph, pool,
-//! governance, moderation) returned across the contract's public API.
+//! Every guard in the contract aborts through
+//! `env.panic_with_error(ContractError::X)` (usually via the
+//! `require_with_error!` macro), so a failed invocation surfaces to callers as
+//! `Error(Contract, #code)`. The codes are **stable**: a variant is never
+//! renumbered or reused, and new variants are appended at the end. SDK
+//! clients map the code to a typed error (`packages/sdk/src/errors.ts`)
+//! without parsing any message text.
 //!
-//! # Variant catalogue
+//! The human-readable message for each code is available off-chain via
+//! [`ContractError::message`] and is mirrored in the "Contract Error Codes"
+//! table of `docs/CONTRACT_API.md` (code, message and trigger).
 //!
-//! | Code | Variant                   | Description                                                   |
-//! |------|---------------------------|---------------------------------------------------------------|
-//! | 100  | AlreadyInitialized        | Contract has already been initialised; re-init rejected.      |
-//! | 101  | NotInitialized            | Contract has not been initialised yet.                        |
-//! | 102  | UsernameTaken             | The requested username is already claimed by another user.    |
-//! | 103  | UsernameTooShort          | Username is below the minimum length (3 chars).               |
-//! | 104  | UsernameTooLong           | Username exceeds the maximum length (32 chars).               |
-//! | 105  | ContentTooLong            | Post content exceeds the 280-character limit.                 |
-//! | 106  | ContentEmpty              | Post content must not be empty.                               |
-//! | 107  | Blocked                   | Operation rejected because one party has blocked the other.   |
-//! | 108  | NotBlocked                | Attempted to unblock a user that was never blocked.           |
-//! | 109  | Unauthorized              | Generic catch-all: caller lacks permission for the operation. |
-//! | 110  | PostNotFound              | No post exists with the supplied ID.                          |
-//! | 111  | ProfileNotFound           | No profile exists for the supplied address.                   |
-//! | 112  | PoolNotFound              | No pool exists with the supplied symbol.                      |
-//! | 113  | PoolExists                | A pool with that symbol already exists.                       |
-//! | 114  | InvalidThreshold          | M-of-N threshold is 0 or exceeds the admin count.             |
-//! | 115  | InsufficientSigners       | Fewer valid signers than the required M-of-N threshold.       |
-//! | 116  | UnauthorizedSigner        | A signer address is not in the pool's admin set.              |
-//! | 117  | LowBalance                | Pool balance is below the requested withdrawal amount.        |
-//! | 118  | WrongToken                | Token address does not match the pool's registered token.     |
-//! | 119  | AlreadyPaused             | Module (or contract) is already paused.                       |
-//! | 120  | NotPaused                 | Module (or contract) is not currently paused.                 |
-//! | 121  | ContractPaused            | The module this entry-point belongs to is paused.             |
-//! | 122  | AlreadyFollowing          | Caller already follows the target; duplicate follow rejected. |
-//! | 123  | NotFollowing              | Unfollow rejected because the follow edge does not exist.     |
-//! | 124  | SelfInteractionNotAllowed | Follow/tip/like of one's own content is not permitted.        |
-//! | 125  | InvalidAmount             | Amount is zero, negative, or exceeds the protocol maximum.    |
-//! | 126  | TipCooldownActive         | The per-tipper tip cooldown window is still active.           |
-//! | 127  | InvalidCooldown           | Cooldown window length is out of the permitted range.         |
-//! | 128  | GraphEntryExpired         | Follow-graph entry has expired; caller must pay rent first.   |
-//! | 129  | UnauthorizedRole          | Caller does not hold the role required for this operation.    |
-//! | 130  | PoolAdminNotFound         | The address to remove is not in the pool's admin set.         |
-//! | 131  | PoolAdminExists           | The address to add is already in the pool's admin set.        |
-//! | 132  | ProposalNotFound          | No governance proposal exists with the supplied ID.           |
-//! | 133  | ProposalExpired           | The proposal's vote window has closed; it cannot be voted on. |
-//! | 134  | TimeLockNotExpired        | Governance time-lock has not elapsed; execution rejected.     |
-//! | 135  | QuorumNotMet              | Approval percentage did not reach the required quorum.        |
-//! | 136  | AlreadyVoted              | Caller has already cast a vote on this proposal.              |
-//! | 137  | ReportNotFound            | No moderation report exists for this (post, reporter) pair.   |
-//! | 138  | InvalidVerdict            | Moderation verdict must be Upheld or Dismissed, not Pending.  |
-//! | 139  | InvalidPostId             | Post ID is 0 or otherwise out of the valid range.             |
-//! | 140  | ZeroAddress               | Supplied address is the all-zeros sentinel address.           |
-//! | 141  | CannotRemoveLastAdmin     | Removing this admin would leave the contract without any.     |
-//! | 142  | CannotRemoveLastUpgrader  | Removing this upgrader would leave the contract without any.  |
-//! | 143  | MathOverflow              | An arithmetic operation overflowed the i128/u32 bounds.       |
+//! `RentError::Expired` (code `1`) is kept separate for the storage-rent/TTL
+//! guard path.
+//!
+//! # Code catalogue
+//!
+//! | Code | Variant                   | Message |
+//! |------|---------------------------|---------|
+//! | 100  | AlreadyInitialized        | contract already initialized |
+//! | 101  | NotInitialized            | contract not initialized |
+//! | 102  | UsernameTaken             | username taken |
+//! | 103  | UsernameTooShort          | username must be at least 3 characters |
+//! | 104  | UsernameTooLong           | username must be at most 32 characters |
+//! | 105  | ContentTooLong            | content must be at most 280 characters |
+//! | 106  | ContentEmpty              | content cannot be empty |
+//! | 107  | Blocked                   | blocked |
+//! | 108  | NotBlocked                | user is not blocked |
+//! | 109  | Unauthorized              | unauthorized |
+//! | 110  | PostNotFound              | post not found |
+//! | 111  | ProfileNotFound           | profile not found |
+//! | 112  | PoolNotFound              | pool not found |
+//! | 113  | PoolExists                | pool exists |
+//! | 114  | InvalidThreshold          | invalid threshold |
+//! | 115  | InsufficientSigners       | insufficient signers |
+//! | 116  | UnauthorizedSigner        | unauthorized signer |
+//! | 117  | LowBalance                | low balance |
+//! | 118  | WrongToken                | wrong token |
+//! | 119  | AlreadyPaused             | already paused |
+//! | 120  | NotPaused                 | not paused |
+//! | 121  | ContractPaused            | contract is paused |
+//! | 122  | AlreadyFollowing          | already following |
+//! | 123  | NotFollowing              | not following |
+//! | 124  | SelfInteractionNotAllowed | self interaction not allowed |
+//! | 125  | InvalidAmount             | invalid amount |
+//! | 126  | TipCooldownActive         | tip cooldown not expired |
+//! | 127  | InvalidCooldown           | invalid cooldown |
+//! | 128  | GraphEntryExpired         | graph entry expired - pay rent |
+//! | 129  | UnauthorizedRole          | role required |
+//! | 130  | PoolAdminNotFound         | pool admin not found |
+//! | 131  | PoolAdminExists           | pool admin already exists |
+//! | 132  | ProposalNotFound          | proposal not found |
+//! | 133  | ProposalExpired           | proposal has expired |
+//! | 134  | TimeLockNotExpired        | time-lock not expired |
+//! | 135  | QuorumNotMet              | quorum not met |
+//! | 136  | AlreadyVoted              | already voted |
+//! | 137  | ReportNotFound            | report not found |
+//! | 138  | InvalidVerdict            | verdict must be upheld or dismissed |
+//! | 139  | InvalidPostId             | post id must be positive |
+//! | 140  | ZeroAddress               | address must not be the zero address |
+//! | 141  | CannotRemoveLastAdmin     | cannot revoke last admin |
+//! | 142  | CannotRemoveLastUpgrader  | cannot revoke last upgrader |
+//! | 143  | MathOverflow              | arithmetic overflow |
+//! | 144  | RateLimited               | rate limited |
+//! | 145  | NotPostAuthor             | only the post author can do this |
+//! | 146  | InvalidRevealTime         | reveal time must be in the future |
+//! | 147  | PostNotCommitted          | post is not committed |
+//! | 148  | RevealTimeNotReached      | reveal time not reached |
+//! | 149  | ContentHashMismatch       | content hash mismatch |
+//! | 150  | NotDeleted                | entry is not deleted |
+//! | 151  | InvalidPageLimit          | limit must be between 1 and 50 |
+//! | 152  | InvalidBatchSize          | invalid batch size |
+//! | 153  | InvalidReason             | invalid reason length |
+//! | 154  | TreasuryNotSet            | treasury not set |
+//! | 155  | GateBalanceTooLow         | insufficient balance for pool entry |
+//! | 156  | AlreadyMember             | already a member |
+//! | 157  | DeadlineExpired           | deadline expired |
+//! | 158  | DuplicateSigner           | signers must not contain duplicate addresses |
+//! | 159  | SlippageExceeded          | slippage exceeded |
+//! | 160  | InvalidBps                | basis points out of range |
+//! | 161  | GovernanceNotConfigured   | governance not configured |
+//! | 162  | InvalidProposalValue      | proposal value out of range |
+//! | 163  | MissingProposalAddress    | treasury proposals require new_address |
+//! | 164  | InvalidProposalMetadata   | invalid proposal metadata |
+//! | 165  | InvalidProposalId         | proposal id must be positive |
+//! | 166  | ProposalNotActive         | proposal not active |
+//! | 167  | NoVotesCast               | no votes cast |
+//! | 168  | VetoWindowClosed          | veto only during time-lock window |
+//! | 169  | OracleAlreadyRegistered   | oracle already registered; use rotate_oracle |
+//! | 170  | OracleNotRegistered       | oracle not registered |
+//! | 171  | InvalidAttestationWindow  | attestation outside time window |
+//! | 172  | AttestationReplayed       | attestation already submitted |
+//! | 173  | InvalidWasmHash           | wasm hash must not be empty |
+//! | 174  | UpgradeHashMismatch       | wasm hash does not match proposed hash |
+//! | 175  | UpgradeNotProposed        | no upgrade proposal found |
+//! | 176  | AlreadyReported           | already reported |
+//! | 177  | TooManyOpenReports        | open reports limit reached |
+//! | 178  | InvalidReportExpiry       | report expiry must be positive |
+//! | 179  | ReportAlreadyResolved     | report already resolved |
+//! | 180  | ReportNotExpired          | report has not expired |
+//! | 181  | NoModerationDecision      | no moderation decision to appeal |
+//! | 182  | AppealWindowClosed        | appeal window has closed |
+//! | 183  | AppealAlreadyFiled        | appeal already filed |
+//! | 184  | AppealNotFound            | appeal not found |
+//! | 185  | AppealAlreadyResolved     | appeal already resolved |
+//! | 186  | AppealsInProgress         | moderator has appeals in progress |
+//! | 187  | BondNotFound              | no moderator bond |
+//! | 188  | AmountExceedsBond         | amount exceeds bond |
+//! | 189  | VotingClosed              | voting period has ended |
+//! | 190  | VotingStillOpen           | voting period still open |
+//! | 191  | PartyCannotVote           | parties to the appeal cannot vote |
+//! | 192  | NoVotingPower             | only governance token holders can vote |
+//! | 193  | AppealNotResolved         | appeal not resolved yet |
+//! | 194  | VoteNotFound              | no vote to withdraw |
+//! | 195  | VoteAlreadyWithdrawn      | vote already withdrawn |
+//! | 196  | AppealsNotConfigured      | appeal voting not configured |
+//! | 197  | CredentialAuthorityNotSet | credential authority not set |
+//! | 198  | InvalidPublicKey          | public key must not be all-zero |
+//! | 199  | InvalidCredentialRoot     | credential root must not be all-zero |
+//! | 200  | ProofTooDeep              | credential proof exceeds the maximum supported depth |
+//! | 201  | EpochStillActive          | credential epoch is still active |
+//! | 202  | InvalidSignature          | signature must not be all-zero |
+//! | 203  | InvalidUsernameFormat     | username must start with a letter and contain only letters, digits and underscores |
+//! | 204  | UsernameReserved          | username is reserved |
+//! | 205  | EmptyList                 | list cannot be empty |
+//! | 206  | TooManyPoolAdmins         | too many pool admins |
+//! | 207  | InvalidQuorum             | quorum out of range |
+//! | 208  | InvalidQuorumFloor        | invalid quorum floor |
+//! | 209  | InvalidTimeLock           | time-lock out of range |
+//! | 210  | InvalidVoteWindow         | vote window must be positive |
+//! | 211  | IndexCorrupted            | storage index entry missing |
 
 use soroban_sdk::contracterror;
 
+/// Storage-rent guard errors.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum RentError {
-    /// A social-graph entry's TTL lapsed before the operation could bump it.
-    /// The caller must pay rent or re-create the edge before retrying.
+    /// A social-graph or profile entry's TTL lapsed before the operation could
+    /// bump it. The caller must pay rent or re-create the entry before retrying.
     Expired = 1,
 }
 
+/// Domain errors returned across the contract's public API.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum ContractError {
-    /// `initialize` was called after the `INIT` instance flag was set.
+    /// Contract already initialized.
     AlreadyInitialized = 100,
-    /// An admin-only operation ran before `initialize` set the contract state.
+    /// Contract not initialized.
     NotInitialized = 101,
-    /// `set_profile` used a username already owned by another address.
+    /// Username taken.
     UsernameTaken = 102,
-    /// A username shorter than the three-character minimum was supplied.
+    /// Username must be at least 3 characters.
     UsernameTooShort = 103,
-    /// A username longer than the 32-character maximum was supplied.
+    /// Username must be at most 32 characters.
     UsernameTooLong = 104,
-    /// `create_post` or an edit supplied content longer than 280 characters.
+    /// Content must be at most 280 characters.
     ContentTooLong = 105,
-    /// `create_post` or an edit supplied empty content.
+    /// Content cannot be empty.
     ContentEmpty = 106,
-    /// A follow, tip, like, or message was attempted across an existing block edge.
+    /// Blocked.
     Blocked = 107,
-    /// `unblock_user` was called when the blocker-to-target edge did not exist.
+    /// User is not blocked.
     NotBlocked = 108,
-    /// The caller lacks the generic permission required by the entry point.
+    /// Unauthorized.
     Unauthorized = 109,
-    /// A post lookup used an ID with no `Post` record in storage.
+    /// Post not found.
     PostNotFound = 110,
-    /// A profile lookup used an address with no `Profile` record in storage.
+    /// Profile not found.
     ProfileNotFound = 111,
-    /// A pool operation used a symbol with no `Pool` record in storage.
+    /// Pool not found.
     PoolNotFound = 112,
-    /// `create_pool` used a symbol that already has a `Pool` record.
+    /// Pool exists.
     PoolExists = 113,
-    /// A pool threshold was zero or greater than the number of pool admins.
+    /// Invalid threshold.
     InvalidThreshold = 114,
-    /// Fewer valid signers were supplied than the pool's M-of-N threshold requires.
-    /// Clients should surface this as a distinct "not enough signers" message
-    /// rather than a generic auth failure.
+    /// Insufficient signers.
     InsufficientSigners = 115,
-    /// A supplied signer address is not a member of the pool's admin set.
-    /// Distinct from `InsufficientSigners` so clients can tell the user
-    /// *which* signer was wrong rather than just *how many* are missing.
+    /// Unauthorized signer.
     UnauthorizedSigner = 116,
-    /// A pool withdrawal exceeded the pool's available token balance.
+    /// Low balance.
     LowBalance = 117,
-    /// A pool operation used a token address different from the pool's token.
+    /// Wrong token.
     WrongToken = 118,
-    /// A pause call targeted a module that was already paused.
+    /// Already paused.
     AlreadyPaused = 119,
-    /// An unpause call targeted a module that was not paused.
+    /// Not paused.
     NotPaused = 120,
-    /// The entry point's module is currently paused, so the call was rejected.
+    /// Contract is paused.
     ContractPaused = 121,
-    /// A follow was attempted for an edge that already exists.
+    /// Already following.
     AlreadyFollowing = 122,
-    /// An unfollow was attempted for an edge that does not exist.
+    /// Not following.
     NotFollowing = 123,
-    /// A follow, tip, or like targeted the caller's own address or post.
+    /// Self interaction not allowed.
     SelfInteractionNotAllowed = 124,
-    /// A tip amount was zero, negative, or above `MAX_PROTOCOL_AMOUNT`.
+    /// Invalid amount.
     InvalidAmount = 125,
-    /// The per-tipper tip cooldown window is still active; the caller must
-    /// wait before tipping the same post again. Replaces the previous
-    /// opaque `TipCooldownNotExpired` name for clarity.
+    /// Tip cooldown not expired.
     TipCooldownActive = 126,
-    /// A governance or protocol cooldown was zero or outside its allowed range.
+    /// Invalid cooldown.
     InvalidCooldown = 127,
-    /// A graph entry expired before its TTL could be bumped during traversal.
+    /// Graph entry expired - pay rent.
     GraphEntryExpired = 128,
-    /// Caller does not hold the role required for this entry-point
-    /// (e.g. Admin, Moderator, Pauser, Upgrader). Replaces the previous
-    /// generic `RoleRequired` name so SDK consumers can distinguish a
-    /// missing-role failure from a generic `Unauthorized` (109).
+    /// Role required.
     UnauthorizedRole = 129,
-    /// `remove_pool_admin` targeted an address absent from the pool's admin set.
+    /// Pool admin not found.
     PoolAdminNotFound = 130,
-    /// `add_pool_admin` targeted an address already in the pool's admin set.
+    /// Pool admin already exists.
     PoolAdminExists = 131,
-    /// A governance call referenced a proposal ID with no stored proposal.
+    /// Proposal not found.
     ProposalNotFound = 132,
-    /// The proposal's vote window has closed; it can no longer be voted
-    /// on or executed. Previously named `ProposalNotPassed` (which was
-    /// ambiguous — a proposal could also fail quorum after the window).
+    /// Proposal has expired.
     ProposalExpired = 133,
-    /// `gov_execute` ran before the vote window plus time-lock elapsed.
+    /// Time-lock not expired.
     TimeLockNotExpired = 134,
-    /// `gov_execute` found an approval percentage below the effective quorum.
+    /// Quorum not met.
     QuorumNotMet = 135,
-    /// `gov_vote` was called by an address that already voted on the proposal.
+    /// Already voted.
     AlreadyVoted = 136,
-    /// A moderation action referenced a post/reporter pair with no report.
+    /// Report not found.
     ReportNotFound = 137,
-    /// `resolve_report` used a pending or otherwise unsupported verdict value.
+    /// Verdict must be upheld or dismissed.
     InvalidVerdict = 138,
-    /// A post-related call supplied ID `0` or an otherwise invalid post ID.
+    /// Post id must be positive.
     InvalidPostId = 139,
-    /// A validation helper received the all-zero account or contract address.
+    /// Address must not be the zero address.
     ZeroAddress = 140,
-    /// `revoke_role` would have removed the last remaining Admin.
+    /// Cannot revoke last admin.
     CannotRemoveLastAdmin = 141,
-    /// `revoke_role` would have removed the last remaining Upgrader.
+    /// Cannot revoke last upgrader.
     CannotRemoveLastUpgrader = 142,
-    /// An arithmetic operation overflowed an `i128`/`u32` protocol bound.
+    /// Arithmetic overflow.
     MathOverflow = 143,
+    /// Rate limited.
+    RateLimited = 144,
+    /// Only the post author can do this.
+    NotPostAuthor = 145,
+    /// Reveal time must be in the future.
+    InvalidRevealTime = 146,
+    /// Post is not committed.
+    PostNotCommitted = 147,
+    /// Reveal time not reached.
+    RevealTimeNotReached = 148,
+    /// Content hash mismatch.
+    ContentHashMismatch = 149,
+    /// Entry is not deleted.
+    NotDeleted = 150,
+    /// Limit must be between 1 and 50.
+    InvalidPageLimit = 151,
+    /// Invalid batch size.
+    InvalidBatchSize = 152,
+    /// Invalid reason length.
+    InvalidReason = 153,
+    /// Treasury not set.
+    TreasuryNotSet = 154,
+    /// Insufficient balance for pool entry.
+    GateBalanceTooLow = 155,
+    /// Already a member.
+    AlreadyMember = 156,
+    /// Deadline expired.
+    DeadlineExpired = 157,
+    /// Signers must not contain duplicate addresses.
+    DuplicateSigner = 158,
+    /// Slippage exceeded.
+    SlippageExceeded = 159,
+    /// Basis points out of range.
+    InvalidBps = 160,
+    /// Governance not configured.
+    GovernanceNotConfigured = 161,
+    /// Proposal value out of range.
+    InvalidProposalValue = 162,
+    /// Treasury proposals require new_address.
+    MissingProposalAddress = 163,
+    /// Invalid proposal metadata.
+    InvalidProposalMetadata = 164,
+    /// Proposal id must be positive.
+    InvalidProposalId = 165,
+    /// Proposal not active.
+    ProposalNotActive = 166,
+    /// No votes cast.
+    NoVotesCast = 167,
+    /// Veto only during time-lock window.
+    VetoWindowClosed = 168,
+    /// Oracle already registered; use rotate_oracle.
+    OracleAlreadyRegistered = 169,
+    /// Oracle not registered.
+    OracleNotRegistered = 170,
+    /// Attestation outside time window.
+    InvalidAttestationWindow = 171,
+    /// Attestation already submitted.
+    AttestationReplayed = 172,
+    /// Wasm hash must not be empty.
+    InvalidWasmHash = 173,
+    /// Wasm hash does not match proposed hash.
+    UpgradeHashMismatch = 174,
+    /// No upgrade proposal found.
+    UpgradeNotProposed = 175,
+    /// Already reported.
+    AlreadyReported = 176,
+    /// Open reports limit reached.
+    TooManyOpenReports = 177,
+    /// Report expiry must be positive.
+    InvalidReportExpiry = 178,
+    /// Report already resolved.
+    ReportAlreadyResolved = 179,
+    /// Report has not expired.
+    ReportNotExpired = 180,
+    /// No moderation decision to appeal.
+    NoModerationDecision = 181,
+    /// Appeal window has closed.
+    AppealWindowClosed = 182,
+    /// Appeal already filed.
+    AppealAlreadyFiled = 183,
+    /// Appeal not found.
+    AppealNotFound = 184,
+    /// Appeal already resolved.
+    AppealAlreadyResolved = 185,
+    /// Moderator has appeals in progress.
+    AppealsInProgress = 186,
+    /// No moderator bond.
+    BondNotFound = 187,
+    /// Amount exceeds bond.
+    AmountExceedsBond = 188,
+    /// Voting period has ended.
+    VotingClosed = 189,
+    /// Voting period still open.
+    VotingStillOpen = 190,
+    /// Parties to the appeal cannot vote.
+    PartyCannotVote = 191,
+    /// Only governance token holders can vote.
+    NoVotingPower = 192,
+    /// Appeal not resolved yet.
+    AppealNotResolved = 193,
+    /// No vote to withdraw.
+    VoteNotFound = 194,
+    /// Vote already withdrawn.
+    VoteAlreadyWithdrawn = 195,
+    /// Appeal voting not configured.
+    AppealsNotConfigured = 196,
+    /// Credential authority not set.
+    CredentialAuthorityNotSet = 197,
+    /// Public key must not be all-zero.
+    InvalidPublicKey = 198,
+    /// Credential root must not be all-zero.
+    InvalidCredentialRoot = 199,
+    /// Credential proof exceeds the maximum supported depth.
+    ProofTooDeep = 200,
+    /// Credential epoch is still active.
+    EpochStillActive = 201,
+    /// Signature must not be all-zero.
+    InvalidSignature = 202,
+    /// Username must start with a letter and contain only letters, digits and underscores.
+    InvalidUsernameFormat = 203,
+    /// Username is reserved.
+    UsernameReserved = 204,
+    /// List cannot be empty.
+    EmptyList = 205,
+    /// Too many pool admins.
+    TooManyPoolAdmins = 206,
+    /// Quorum out of range.
+    InvalidQuorum = 207,
+    /// Invalid quorum floor.
+    InvalidQuorumFloor = 208,
+    /// Time-lock out of range.
+    InvalidTimeLock = 209,
+    /// Vote window must be positive.
+    InvalidVoteWindow = 210,
+    /// Storage index entry missing.
+    IndexCorrupted = 211,
+}
+
+impl ContractError {
+    /// Every variant, in code order. Used by tests and documentation checks.
+    pub const ALL: &'static [ContractError] = &[
+        ContractError::AlreadyInitialized,
+        ContractError::NotInitialized,
+        ContractError::UsernameTaken,
+        ContractError::UsernameTooShort,
+        ContractError::UsernameTooLong,
+        ContractError::ContentTooLong,
+        ContractError::ContentEmpty,
+        ContractError::Blocked,
+        ContractError::NotBlocked,
+        ContractError::Unauthorized,
+        ContractError::PostNotFound,
+        ContractError::ProfileNotFound,
+        ContractError::PoolNotFound,
+        ContractError::PoolExists,
+        ContractError::InvalidThreshold,
+        ContractError::InsufficientSigners,
+        ContractError::UnauthorizedSigner,
+        ContractError::LowBalance,
+        ContractError::WrongToken,
+        ContractError::AlreadyPaused,
+        ContractError::NotPaused,
+        ContractError::ContractPaused,
+        ContractError::AlreadyFollowing,
+        ContractError::NotFollowing,
+        ContractError::SelfInteractionNotAllowed,
+        ContractError::InvalidAmount,
+        ContractError::TipCooldownActive,
+        ContractError::InvalidCooldown,
+        ContractError::GraphEntryExpired,
+        ContractError::UnauthorizedRole,
+        ContractError::PoolAdminNotFound,
+        ContractError::PoolAdminExists,
+        ContractError::ProposalNotFound,
+        ContractError::ProposalExpired,
+        ContractError::TimeLockNotExpired,
+        ContractError::QuorumNotMet,
+        ContractError::AlreadyVoted,
+        ContractError::ReportNotFound,
+        ContractError::InvalidVerdict,
+        ContractError::InvalidPostId,
+        ContractError::ZeroAddress,
+        ContractError::CannotRemoveLastAdmin,
+        ContractError::CannotRemoveLastUpgrader,
+        ContractError::MathOverflow,
+        ContractError::RateLimited,
+        ContractError::NotPostAuthor,
+        ContractError::InvalidRevealTime,
+        ContractError::PostNotCommitted,
+        ContractError::RevealTimeNotReached,
+        ContractError::ContentHashMismatch,
+        ContractError::NotDeleted,
+        ContractError::InvalidPageLimit,
+        ContractError::InvalidBatchSize,
+        ContractError::InvalidReason,
+        ContractError::TreasuryNotSet,
+        ContractError::GateBalanceTooLow,
+        ContractError::AlreadyMember,
+        ContractError::DeadlineExpired,
+        ContractError::DuplicateSigner,
+        ContractError::SlippageExceeded,
+        ContractError::InvalidBps,
+        ContractError::GovernanceNotConfigured,
+        ContractError::InvalidProposalValue,
+        ContractError::MissingProposalAddress,
+        ContractError::InvalidProposalMetadata,
+        ContractError::InvalidProposalId,
+        ContractError::ProposalNotActive,
+        ContractError::NoVotesCast,
+        ContractError::VetoWindowClosed,
+        ContractError::OracleAlreadyRegistered,
+        ContractError::OracleNotRegistered,
+        ContractError::InvalidAttestationWindow,
+        ContractError::AttestationReplayed,
+        ContractError::InvalidWasmHash,
+        ContractError::UpgradeHashMismatch,
+        ContractError::UpgradeNotProposed,
+        ContractError::AlreadyReported,
+        ContractError::TooManyOpenReports,
+        ContractError::InvalidReportExpiry,
+        ContractError::ReportAlreadyResolved,
+        ContractError::ReportNotExpired,
+        ContractError::NoModerationDecision,
+        ContractError::AppealWindowClosed,
+        ContractError::AppealAlreadyFiled,
+        ContractError::AppealNotFound,
+        ContractError::AppealAlreadyResolved,
+        ContractError::AppealsInProgress,
+        ContractError::BondNotFound,
+        ContractError::AmountExceedsBond,
+        ContractError::VotingClosed,
+        ContractError::VotingStillOpen,
+        ContractError::PartyCannotVote,
+        ContractError::NoVotingPower,
+        ContractError::AppealNotResolved,
+        ContractError::VoteNotFound,
+        ContractError::VoteAlreadyWithdrawn,
+        ContractError::AppealsNotConfigured,
+        ContractError::CredentialAuthorityNotSet,
+        ContractError::InvalidPublicKey,
+        ContractError::InvalidCredentialRoot,
+        ContractError::ProofTooDeep,
+        ContractError::EpochStillActive,
+        ContractError::InvalidSignature,
+        ContractError::InvalidUsernameFormat,
+        ContractError::UsernameReserved,
+        ContractError::EmptyList,
+        ContractError::TooManyPoolAdmins,
+        ContractError::InvalidQuorum,
+        ContractError::InvalidQuorumFloor,
+        ContractError::InvalidTimeLock,
+        ContractError::InvalidVoteWindow,
+        ContractError::IndexCorrupted,
+    ];
+
+    /// Stable numeric code (the `#[repr(u32)]` discriminant).
+    pub const fn code(self) -> u32 {
+        self as u32
+    }
+
+    /// Human-readable message for the code. Not emitted on-chain (the host
+    /// only carries the numeric code); provided for tests, tooling and docs.
+    pub const fn message(self) -> &'static str {
+        match self {
+            ContractError::AlreadyInitialized => "contract already initialized",
+            ContractError::NotInitialized => "contract not initialized",
+            ContractError::UsernameTaken => "username taken",
+            ContractError::UsernameTooShort => "username must be at least 3 characters",
+            ContractError::UsernameTooLong => "username must be at most 32 characters",
+            ContractError::ContentTooLong => "content must be at most 280 characters",
+            ContractError::ContentEmpty => "content cannot be empty",
+            ContractError::Blocked => "blocked",
+            ContractError::NotBlocked => "user is not blocked",
+            ContractError::Unauthorized => "unauthorized",
+            ContractError::PostNotFound => "post not found",
+            ContractError::ProfileNotFound => "profile not found",
+            ContractError::PoolNotFound => "pool not found",
+            ContractError::PoolExists => "pool exists",
+            ContractError::InvalidThreshold => "invalid threshold",
+            ContractError::InsufficientSigners => "insufficient signers",
+            ContractError::UnauthorizedSigner => "unauthorized signer",
+            ContractError::LowBalance => "low balance",
+            ContractError::WrongToken => "wrong token",
+            ContractError::AlreadyPaused => "already paused",
+            ContractError::NotPaused => "not paused",
+            ContractError::ContractPaused => "contract is paused",
+            ContractError::AlreadyFollowing => "already following",
+            ContractError::NotFollowing => "not following",
+            ContractError::SelfInteractionNotAllowed => "self interaction not allowed",
+            ContractError::InvalidAmount => "invalid amount",
+            ContractError::TipCooldownActive => "tip cooldown not expired",
+            ContractError::InvalidCooldown => "invalid cooldown",
+            ContractError::GraphEntryExpired => "graph entry expired - pay rent",
+            ContractError::UnauthorizedRole => "role required",
+            ContractError::PoolAdminNotFound => "pool admin not found",
+            ContractError::PoolAdminExists => "pool admin already exists",
+            ContractError::ProposalNotFound => "proposal not found",
+            ContractError::ProposalExpired => "proposal has expired",
+            ContractError::TimeLockNotExpired => "time-lock not expired",
+            ContractError::QuorumNotMet => "quorum not met",
+            ContractError::AlreadyVoted => "already voted",
+            ContractError::ReportNotFound => "report not found",
+            ContractError::InvalidVerdict => "verdict must be upheld or dismissed",
+            ContractError::InvalidPostId => "post id must be positive",
+            ContractError::ZeroAddress => "address must not be the zero address",
+            ContractError::CannotRemoveLastAdmin => "cannot revoke last admin",
+            ContractError::CannotRemoveLastUpgrader => "cannot revoke last upgrader",
+            ContractError::MathOverflow => "arithmetic overflow",
+            ContractError::RateLimited => "rate limited",
+            ContractError::NotPostAuthor => "only the post author can do this",
+            ContractError::InvalidRevealTime => "reveal time must be in the future",
+            ContractError::PostNotCommitted => "post is not committed",
+            ContractError::RevealTimeNotReached => "reveal time not reached",
+            ContractError::ContentHashMismatch => "content hash mismatch",
+            ContractError::NotDeleted => "entry is not deleted",
+            ContractError::InvalidPageLimit => "limit must be between 1 and 50",
+            ContractError::InvalidBatchSize => "invalid batch size",
+            ContractError::InvalidReason => "invalid reason length",
+            ContractError::TreasuryNotSet => "treasury not set",
+            ContractError::GateBalanceTooLow => "insufficient balance for pool entry",
+            ContractError::AlreadyMember => "already a member",
+            ContractError::DeadlineExpired => "deadline expired",
+            ContractError::DuplicateSigner => "signers must not contain duplicate addresses",
+            ContractError::SlippageExceeded => "slippage exceeded",
+            ContractError::InvalidBps => "basis points out of range",
+            ContractError::GovernanceNotConfigured => "governance not configured",
+            ContractError::InvalidProposalValue => "proposal value out of range",
+            ContractError::MissingProposalAddress => "treasury proposals require new_address",
+            ContractError::InvalidProposalMetadata => "invalid proposal metadata",
+            ContractError::InvalidProposalId => "proposal id must be positive",
+            ContractError::ProposalNotActive => "proposal not active",
+            ContractError::NoVotesCast => "no votes cast",
+            ContractError::VetoWindowClosed => "veto only during time-lock window",
+            ContractError::OracleAlreadyRegistered => {
+                "oracle already registered; use rotate_oracle"
+            }
+            ContractError::OracleNotRegistered => "oracle not registered",
+            ContractError::InvalidAttestationWindow => "attestation outside time window",
+            ContractError::AttestationReplayed => "attestation already submitted",
+            ContractError::InvalidWasmHash => "wasm hash must not be empty",
+            ContractError::UpgradeHashMismatch => "wasm hash does not match proposed hash",
+            ContractError::UpgradeNotProposed => "no upgrade proposal found",
+            ContractError::AlreadyReported => "already reported",
+            ContractError::TooManyOpenReports => "open reports limit reached",
+            ContractError::InvalidReportExpiry => "report expiry must be positive",
+            ContractError::ReportAlreadyResolved => "report already resolved",
+            ContractError::ReportNotExpired => "report has not expired",
+            ContractError::NoModerationDecision => "no moderation decision to appeal",
+            ContractError::AppealWindowClosed => "appeal window has closed",
+            ContractError::AppealAlreadyFiled => "appeal already filed",
+            ContractError::AppealNotFound => "appeal not found",
+            ContractError::AppealAlreadyResolved => "appeal already resolved",
+            ContractError::AppealsInProgress => "moderator has appeals in progress",
+            ContractError::BondNotFound => "no moderator bond",
+            ContractError::AmountExceedsBond => "amount exceeds bond",
+            ContractError::VotingClosed => "voting period has ended",
+            ContractError::VotingStillOpen => "voting period still open",
+            ContractError::PartyCannotVote => "parties to the appeal cannot vote",
+            ContractError::NoVotingPower => "only governance token holders can vote",
+            ContractError::AppealNotResolved => "appeal not resolved yet",
+            ContractError::VoteNotFound => "no vote to withdraw",
+            ContractError::VoteAlreadyWithdrawn => "vote already withdrawn",
+            ContractError::AppealsNotConfigured => "appeal voting not configured",
+            ContractError::CredentialAuthorityNotSet => "credential authority not set",
+            ContractError::InvalidPublicKey => "public key must not be all-zero",
+            ContractError::InvalidCredentialRoot => "credential root must not be all-zero",
+            ContractError::ProofTooDeep => "credential proof exceeds the maximum supported depth",
+            ContractError::EpochStillActive => "credential epoch is still active",
+            ContractError::InvalidSignature => "signature must not be all-zero",
+            ContractError::InvalidUsernameFormat => {
+                "username must start with a letter and contain only letters, digits and underscores"
+            }
+            ContractError::UsernameReserved => "username is reserved",
+            ContractError::EmptyList => "list cannot be empty",
+            ContractError::TooManyPoolAdmins => "too many pool admins",
+            ContractError::InvalidQuorum => "quorum out of range",
+            ContractError::InvalidQuorumFloor => "invalid quorum floor",
+            ContractError::InvalidTimeLock => "time-lock out of range",
+            ContractError::InvalidVoteWindow => "vote window must be positive",
+            ContractError::IndexCorrupted => "storage index entry missing",
+        }
+    }
 }
