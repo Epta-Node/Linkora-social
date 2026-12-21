@@ -1,5 +1,6 @@
 declare const process: undefined | { cwd?: () => string };
 
+/** Persistent storage for the last processed event cursor (paging token). */
 export interface CursorStore {
   /**
    * Get the current cursor.
@@ -40,6 +41,7 @@ export interface CursorStore {
   clear(): Promise<void>;
 }
 
+/** In-memory {@link CursorStore}; the cursor is lost when the process exits. */
 export class MemoryCursorStore implements CursorStore {
   private cursor?: string;
 
@@ -60,6 +62,7 @@ export class MemoryCursorStore implements CursorStore {
   }
 }
 
+/** Browser `localStorage`-backed {@link CursorStore}; falls back to memory if the storage quota is exceeded. */
 export class LocalStorageCursorStore implements CursorStore {
   private fallback?: MemoryCursorStore;
 
@@ -104,12 +107,14 @@ function isQuotaExceededError(err: unknown): boolean {
   );
 }
 
+/** Minimal async key-value interface compatible with Expo SecureStore. */
 export interface SecureStoreAdapter {
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
   deleteItemAsync(key: string): Promise<void>;
 }
 
+/** {@link CursorStore} backed by a {@link SecureStoreAdapter} (React Native / Expo). */
 export class SecureStoreCursorStore implements CursorStore {
   constructor(
     private readonly secureStore: SecureStoreAdapter,
@@ -129,6 +134,7 @@ export class SecureStoreCursorStore implements CursorStore {
   }
 }
 
+/** Node.js file-backed {@link CursorStore}; defaults to `.linkora-event-cursor` in the working directory. */
 export class FileCursorStore implements CursorStore {
   constructor(private path = defaultCursorPath()) {}
 

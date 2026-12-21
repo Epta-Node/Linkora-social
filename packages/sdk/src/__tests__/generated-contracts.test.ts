@@ -68,7 +68,9 @@ describe("generated Linkora bindings match the contract spec", () => {
     );
   });
 
-  it("encode optional struct arguments like contract.Spec", () => {
+  it("encode struct and optional arguments like contract.Spec", () => {
+    // `metadata` is a required struct in the current contract (empty strings
+    // mean "absent"); `new_address` is the optional argument.
     const base = {
       proposer: account(),
       parameter: "FeeBps" as const,
@@ -76,8 +78,8 @@ describe("generated Linkora bindings match the contract spec", () => {
       new_address: null,
     };
     for (const metadata of [
-      null,
-      { title: "Lower fees", description: "Cut the fee", rationale: null },
+      { title: "", description: "", rationale: "" },
+      { title: "Lower fees", description: "Cut the fee", rationale: "" },
       { title: "Lower fees", description: "Cut the fee", rationale: "Growth" },
     ]) {
       const args = { ...base, metadata };
@@ -87,7 +89,6 @@ describe("generated Linkora bindings match the contract spec", () => {
             ...args,
             parameter: { tag: "FeeBps" },
             new_address: undefined,
-            metadata: metadata ?? undefined,
           })
         )
       );
@@ -140,6 +141,7 @@ describe("generated Linkora bindings match the contract spec", () => {
       tip_total: 0n,
       timestamp: 10n,
       like_count: 2n,
+      removed: false,
     };
     const ret = spec.nativeToScVal(post, udt("Post"));
     expect(linkora.decodeGetPostResult(ret)).toEqual(post);
