@@ -20,6 +20,7 @@ import { createEarningsRouter } from "./routes/earnings.js";
 import { createLeaderboardRouter } from "./routes/leaderboard.js";
 import { validateParams } from "./middleware/validate.js";
 import { AttestationCache } from "./attestation-cache.js";
+import { jobRunMetrics } from "./job-metrics.js";
 import { createKeystore, Keystore } from "./secrets.js";
 import { z } from "zod";
 import { notFoundError, isAppError } from "@linkora/types/src/errors.js";
@@ -422,6 +423,12 @@ app.get("/metrics/cache", (_req, res) => {
   res.json(attestationCache.getStats());
 });
 
+app.get("/metrics", (_req, res) => {
+  res
+    .set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+    .send(jobRunMetrics.toPrometheus());
+});
+
 // ── Creator earnings dashboard ────────────────────────────────────────────────
 // GET /analytics/creators/:accountId/earnings — see routes/earnings.ts
 
@@ -565,8 +572,10 @@ async function main(): Promise<void> {
 
   const tick = async () => {
     try {
-      const info = await rpcServer.getLatestLedger();
-      await scheduleLoop(BigInt(info.sequence));
+      await jobRunMetrics.run("window_processing", async () => {
+        const info = await rpcServer.getLatestLedger();
+        await scheduleLoop(BigInt(info.sequence));
+      });
     } catch (err) {
       logger.error({ err }, "Oracle tick error");
     }
@@ -615,6 +624,8 @@ async function runDailyStatsJob(): Promise<void> {
     logger.info("Daily stats job is disabled via DAILY_STATS_CRON=off");
     return;
   }
+  const finishJob = jobRunMetrics.start("daily_creator_stats");
+  let jobFailed = false;
   logger.info({ cron }, "Running daily creator stats job");
 
   try {
@@ -623,94 +634,99 @@ async function runDailyStatsJob(): Promise<void> {
       { author: string; post_count: number }
     >(`SELECT DISTINCT author FROM posts WHERE deleted_at IS NULL`);
 
-  const creatorAddresses: string[] = allCreators.map((r) => r.author);
+    const creatorAddresses: string[] = allCreators.map((r) => r.author);
 
-  // For each creator, aggregate tips from the past 24 hours
-  const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    // For each creator, aggregate tips from the past 24 hours
+    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-  const creatorUpdates: Array<{
-    creatorAddress: string;
-    tipsReceived: string;
-    tipCount: number;
-  }> = [];
+    const creatorUpdates: Array<{
+      creatorAddress: string;
+      tipsReceived: string;
+      tipCount: number;
+    }> = [];
 
-  for (const creatorAddress of creatorAddresses) {
-    const { rows } = await db.query<
-      { total: string; count: string }
-    >(
-      `SELECT
-         COALESCE(SUM(t.amount), 0) AS total,
-         COUNT(t.id) AS count
-       FROM tips t
-       JOIN posts p ON p.id = t.post_id
-       WHERE p.author = $1
-         AND p.deleted_at IS NULL
-         AND t.created_at >= $2`,
-      [creatorAddress, twentyFourHoursAgo]
-    );
-
-    const totalTips = rows[0]?.total ?? "0";
-    const tipCount = Number(rows[0]?.count ?? "0");
-
-    creatorUpdates.push({
-      creatorAddress,
-      tipsReceived: totalTips,
-      tipCount,
-    });
-  }
-
-  // Submit daily stats for each creator via Soroban
-  for (const update of creatorUpdates) {
-    try {
-      const report: AnalyticsReport = {
-        version: 1,
-        creator: Keypair.fromPublicKey(update.creatorAddress).rawPublicKey(),
-        windowStart: BigInt(0), // daily stats use windowStart=0
-        windowEnd: BigInt(0),
-        totalTips: update.tipsReceived,
-        postCount: 0,
-        followerDelta: BigInt(0),
-        uniqueTippers: BigInt(0),
-      };
-
-      const reportCbor = encodeReport(report);
-      const { signature, reportHash } = oracleSigner.signReport(reportCbor);
-
-      const txHash = await submitAttestation(
-        rpcServer,
-        NETWORK_PASSPHRASE,
-        CONTRACT_ID,
-        ORACLE_NAME,
-        reportCbor,
-        signature,
-        oracleSigner.keypair(),
-        update.creatorAddress,
-        BigInt(0),
-        BigInt(0)
+    for (const creatorAddress of creatorAddresses) {
+      const { rows } = await db.query<
+        { total: string; count: string }
+      >(
+        `SELECT
+           COALESCE(SUM(t.amount), 0) AS total,
+           COUNT(t.id) AS count
+         FROM tips t
+         JOIN posts p ON p.id = t.post_id
+         WHERE p.author = $1
+           AND p.deleted_at IS NULL
+           AND t.created_at >= $2`,
+        [creatorAddress, twentyFourHoursAgo]
       );
 
-      logger.info(
-        {
-          creatorAddress: update.creatorAddress,
-          txHash,
-          tipsReceived: update.tipsReceived,
-        },
-        "Daily creator stats attestation submitted"
-      );
-    } catch (err) {
-      logger.error(
-        {
-          creatorAddress: update.creatorAddress,
-          err,
-        },
-        "Daily creator stats attestation submission failed"
-      );
+      const totalTips = rows[0]?.total ?? "0";
+      const tipCount = Number(rows[0]?.count ?? "0");
+
+      creatorUpdates.push({
+        creatorAddress,
+        tipsReceived: totalTips,
+        tipCount,
+      });
     }
-  }
 
-  logger.info("Daily creator stats job completed");
-} catch (err) {
-  logger.error({ err }, "Daily creator stats job failed");
+    // Submit daily stats for each creator via Soroban
+    for (const update of creatorUpdates) {
+      try {
+        const report: AnalyticsReport = {
+          version: 1,
+          creator: Keypair.fromPublicKey(update.creatorAddress).rawPublicKey(),
+          windowStart: BigInt(0), // daily stats use windowStart=0
+          windowEnd: BigInt(0),
+          totalTips: update.tipsReceived,
+          postCount: 0,
+          followerDelta: BigInt(0),
+          uniqueTippers: BigInt(0),
+        };
+
+        const reportCbor = encodeReport(report);
+        const { signature, reportHash } = oracleSigner.signReport(reportCbor);
+
+        const txHash = await submitAttestation(
+          rpcServer,
+          NETWORK_PASSPHRASE,
+          CONTRACT_ID,
+          ORACLE_NAME,
+          reportCbor,
+          signature,
+          oracleSigner.keypair(),
+          update.creatorAddress,
+          BigInt(0),
+          BigInt(0)
+        );
+
+        logger.info(
+          {
+            creatorAddress: update.creatorAddress,
+            txHash,
+            tipsReceived: update.tipsReceived,
+          },
+          "Daily creator stats attestation submitted"
+        );
+      } catch (err) {
+        jobFailed = true;
+        logger.error(
+          {
+            creatorAddress: update.creatorAddress,
+            err,
+          },
+          "Daily creator stats attestation submission failed"
+        );
+      }
+    }
+
+    logger.info("Daily creator stats job completed");
+  } catch (err) {
+    jobFailed = true;
+    logger.error({ err }, "Daily creator stats job failed");
+  } finally {
+    finishJob(jobFailed ? "failure" : "success");
+  }
 }
 
 // ── Start daily stats job on server boot ──────────────────────────────────
