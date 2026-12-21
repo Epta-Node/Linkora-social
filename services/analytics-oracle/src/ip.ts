@@ -22,7 +22,8 @@ function ipv4ToLong(ip: string): number | null {
   if (parts.length !== 4 || parts.some((p) => isNaN(p) || p < 0 || p > 255)) {
     return null;
   }
-  return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+  const [a, b, c, d] = parts as [number, number, number, number];
+  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
 }
 
 export function isIpInCidr(ip: string, cidr: string): boolean {
@@ -33,7 +34,7 @@ export function isIpInCidr(ip: string, cidr: string): boolean {
     return normalizedIp === normalizedCidr;
   }
 
-  const [range, bitsStr] = normalizedCidr.split("/");
+  const [range = "", bitsStr = ""] = normalizedCidr.split("/");
   const bits = parseInt(bitsStr, 10);
 
   const ipLong = ipv4ToLong(normalizedIp);
@@ -88,11 +89,12 @@ export function getClientIP(
 
   for (let i = ips.length - 1; i >= 0; i--) {
     const candidateIp = ips[i];
+    if (!candidateIp) continue;
     const isTrusted = trustedList.some((cidr) => isIpInCidr(candidateIp, cidr));
     if (!isTrusted) {
       return candidateIp;
     }
   }
 
-  return ips[0];
+  return ips[0] ?? socketIp;
 }

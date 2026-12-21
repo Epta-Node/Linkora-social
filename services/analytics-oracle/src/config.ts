@@ -16,11 +16,21 @@
  * ──────────────────────────────────────
  * DB_POOL_MAX                  — Maximum PostgreSQL pool connections (default 20).
  * DB_POOL_IDLE_TIMEOUT_MS      — Milliseconds an idle connection is kept before
- *                               being closed (default 10000).
+ *                                being closed (default 10000).
  * DB_POOL_CONNECTION_TIMEOUT_MS — Milliseconds to wait for a connection before
- *                               failing (default 5000).
+ *                                failing (default 5000).
  * DB_POOL_STATS_INTERVAL_MS    — How often to log pool utilisation (active,
- *                               idle, waiting). 0 (default) disables it.
+ *                                idle, waiting). 0 (default) disables it.
+ *
+ * Read API authentication (issue #2088)
+ * ─────────────────────────────────────
+ * ORACLE_API_TOKENS            — Comma-separated bearer tokens accepted on
+ *                                oracle read endpoints (supports overlap during
+ *                                rotation, with optional `@<ISO-8601>` expiry).
+ * ORACLE_API_TOKEN             — Primary bearer token (convenience single-token var).
+ * ORACLE_API_PREVIOUS_TOKEN    — Previous bearer token accepted during rotation overlap.
+ * ORACLE_API_TOKENS_FILE       — Path to a mounted secret file holding bearer
+ *                                tokens (reloaded automatically on change).
  */
 
 import { resolveRateLimitEnv } from "@linkora/types/src/rate-limit-env.js";

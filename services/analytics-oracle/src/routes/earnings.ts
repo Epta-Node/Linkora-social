@@ -190,7 +190,8 @@ export function createEarningsRouter(db: Pool): Router {
     "/creators/:accountId/earnings",
     validateParams(accountParamsSchema),
     async (req: Request, res: Response): Promise<void> => {
-      const { accountId } = req.params;
+      const rawAccountId = req.params["accountId"];
+      const accountId = Array.isArray(rawAccountId) ? (rawAccountId[0] ?? "") : (rawAccountId ?? "");
       const requestId = (req as Request & { requestId?: string }).requestId;
 
       try {
