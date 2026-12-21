@@ -5,6 +5,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useNetwork } from "../../hooks/useNetwork";
 import { useWallet } from "../../hooks/useWallet";
 import { useTheme } from "../../theme/useTheme";
+import { useI18n } from "../../i18n";
 
 function shortAddress(address: string): string {
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
@@ -14,6 +15,7 @@ function HeaderWalletAddress() {
   const { theme } = useTheme();
   const router = useRouter();
   const { address, connected } = useWallet();
+  const { t } = useI18n();
 
   return (
     <TouchableOpacity
@@ -27,11 +29,13 @@ function HeaderWalletAddress() {
       onPress={() => router.push("/connect" as Parameters<typeof router.push>[0])}
       accessibilityRole="button"
       accessibilityLabel={
-        connected && address ? `Connected wallet ${address}` : "Open wallet connection screen"
+        connected && address
+          ? t("header.connectedWallet", { address })
+          : t("header.openWalletConnection")
       }
     >
       <Text style={[styles.headerWalletText, { color: theme.colors.text.primary }]}>
-        {connected && address ? shortAddress(address) : "Connect"}
+        {connected && address ? shortAddress(address) : t("header.connect")}
       </Text>
     </TouchableOpacity>
   );
@@ -40,13 +44,14 @@ function HeaderWalletAddress() {
 function HeaderNetworkBadge() {
   const router = useRouter();
   const { network, isMainnet } = useNetwork();
+  const { t } = useI18n();
 
   return (
     <TouchableOpacity
       style={[styles.networkBadge, isMainnet && styles.networkBadgeMainnet]}
       onPress={() => router.push("/settings" as Parameters<typeof router.push>[0])}
       accessibilityRole="button"
-      accessibilityLabel={`Open network settings. Active network ${network.label}`}
+      accessibilityLabel={t("header.openNetworkSettings", { network: network.label })}
     >
       <Text style={[styles.networkBadgeText, isMainnet && styles.networkBadgeTextMainnet]}>
         {network.label}
@@ -71,6 +76,7 @@ export function HeaderActions() {
  */
 export default function TabsLayout() {
   const { theme } = useTheme();
+  const { t } = useI18n();
 
   return (
     <Tabs
@@ -96,40 +102,40 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="feed"
         options={{
-          title: "Feed",
-          tabBarLabel: "Feed",
+          title: t("tabs.feed"),
+          tabBarLabel: t("tabs.feed"),
           tabBarIcon: ({ color, size }) => <Home color={color} size={size} />,
         }}
       />
       <Tabs.Screen
         name="explore"
         options={{
-          title: "Explore",
-          tabBarLabel: "Explore",
+          title: t("tabs.explore"),
+          tabBarLabel: t("tabs.explore"),
           tabBarIcon: ({ color, size }) => <Compass color={color} size={size} />,
         }}
       />
       <Tabs.Screen
         name="pools"
         options={{
-          title: "Pools",
-          tabBarLabel: "Pools",
+          title: t("tabs.pools"),
+          tabBarLabel: t("tabs.pools"),
           tabBarIcon: ({ color, size }) => <Droplets color={color} size={size} />,
         }}
       />
       <Tabs.Screen
         name="mini-apps"
         options={{
-          title: "Mini Apps",
-          tabBarLabel: "Mini Apps",
+          title: t("tabs.miniApps"),
+          tabBarLabel: t("tabs.miniApps"),
           tabBarIcon: ({ color, size }) => <LayoutGrid color={color} size={size} />,
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
-          title: "Profile",
-          tabBarLabel: "Profile",
+          title: t("tabs.profile"),
+          tabBarLabel: t("tabs.profile"),
           tabBarIcon: ({ color, size }) => <User color={color} size={size} />,
         }}
       />

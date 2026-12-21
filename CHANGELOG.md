@@ -17,6 +17,25 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Docs: `docs/RELEASE_PROCESS.md` — full release workflow, versioning strategy,
   contract versioning guidance, and npm publish steps (#1721)
 - Docs: `CHANGELOG.md` — initial changelog following Keep a Changelog format (#1721)
+- Mobile: EAS `development`, `preview` and `production` build profiles, each on
+  its own channel and EAS environment, and a `Mobile Preview Build (EAS)` workflow
+  that starts a preview build on every merge to `main` touching the app and links
+  the build page and install artifact in the run summary (#2074)
+- Mobile: three-slide first-launch walkthrough (what Linkora is, wallet setup,
+  tipping); completion is stored on the device and Settings can replay it (#2075)
+- Mobile: `i18n` module with typed message keys and an English catalog. The tab
+  bar, the five tab screens, Settings, the walkthrough and the stack titles read
+  their copy from it; missing keys fall back to English with a warning in
+  development, and a new locale is a catalog file plus one registry line (#2076)
+- Web: "Copy profile link" in the profile header. Copying a post or profile link
+  uses the async clipboard API with a `document.execCommand` fallback, and a toast
+  confirms it and dismisses itself (#2057)
+
+### Fixed
+
+- Web: the copied post link pointed at `/post/<id>`, which had no page; it now
+  redirects to `/posts/<id>`, so the same link opens the post on the web and in
+  the mobile app (#2057)
 
 ---
 
