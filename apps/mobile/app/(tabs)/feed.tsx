@@ -56,10 +56,12 @@ export default function FeedScreen() {
     loadingMore,
     error,
     loadMoreError,
+    refreshError,
     hasMore,
     lastUpdatedAt,
     loadMore,
     refresh,
+    dismissRefreshError,
   } = useFeed();
   const viewTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const viewed = useRef(new Set<string>());
@@ -163,6 +165,20 @@ export default function FeedScreen() {
       {staleText && (
         <View style={styles.staleBanner} testID="feed-stale-banner">
           <Text style={styles.staleText}>{staleText}</Text>
+        </View>
+      )}
+      {refreshError && (
+        <View style={styles.refreshErrorBanner} testID="feed-refresh-error-banner">
+          <Text style={styles.refreshErrorText}>{refreshError}</Text>
+          <Pressable
+            onPress={dismissRefreshError}
+            style={styles.refreshErrorDismiss}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss refresh error"
+            testID="feed-refresh-error-dismiss"
+          >
+            <Text style={styles.refreshErrorDismissText}>✕</Text>
+          </Pressable>
         </View>
       )}
       {loading && posts.length === 0 ? (
@@ -281,5 +297,29 @@ const styles = StyleSheet.create({
   offlineButtonText: {
     color: "#EF4444",
     fontSize: 12,
+  },
+  refreshErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: 10,
+    marginHorizontal: 16,
+    marginBottom: 4,
+    borderRadius: 8,
+    backgroundColor: "#7f1d1d",
+  },
+  refreshErrorText: {
+    flex: 1,
+    color: "#fecaca",
+    fontSize: 13,
+  },
+  refreshErrorDismiss: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  refreshErrorDismissText: {
+    color: "#fecaca",
+    fontSize: 14,
+    fontWeight: "600",
   },
 });
