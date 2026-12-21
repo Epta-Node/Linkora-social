@@ -6,10 +6,15 @@ export type BridgePermission =
   | "profile.read"
   | "profile.update"
   | "post.create"
+  | "tip.send"
   | "social.getFollowers"
   | "social.getFollowing";
 
-export type BridgeErrorCode = "PermissionDenied" | "UserRejected" | "MethodUnavailable";
+export type BridgeErrorCode =
+  | "PermissionDenied"
+  | "UserRejected"
+  | "MethodUnavailable"
+  | "InvalidParams";
 
 export class BridgeError extends Error {
   code: BridgeErrorCode;
