@@ -12,8 +12,10 @@ mod errors;
 pub mod math;
 mod upgrade_hardening;
 mod validation;
+mod version;
 
 pub use errors::{ContractError, RentError};
+pub use version::{ContractVersion, STORAGE_LAYOUT_REVISION};
 
 use validation::{
     validate_address_list, validate_amount, validate_content, validate_gov_parameter,
@@ -4201,6 +4203,19 @@ impl LinkoraContract {
             .get::<Symbol, ContractState>(&CONTRACT_STATE)
             .map(|state| state.upgrade_timelock_ledgers)
             .unwrap_or(DEFAULT_UPGRADE_TIMELOCK_LEDGERS)
+    }
+
+    /// Version metadata of the deployed Wasm (Issue #2011).
+    ///
+    /// Returns the crate's semantic version (from `Cargo.toml`) and the
+    /// storage layout revision this build expects. Both are compile-time
+    /// constants: the call reads no storage, needs no auth, and works before
+    /// `initialize`. Clients should compare `layout_revision` with the value
+    /// they were built against and refuse to decode stored data on a
+    /// mismatch. This is distinct from `ContractState.version`, which counts
+    /// upgrades performed on this instance.
+    pub fn get_contract_version(env: Env) -> ContractVersion {
+        ContractVersion::current(&env)
     }
 
     // ── Governance ────────────────────────────────────────────────────────────
