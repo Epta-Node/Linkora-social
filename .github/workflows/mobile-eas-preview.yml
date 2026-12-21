@@ -1,0 +1,131 @@
+# #2074 — every merge to main that touches the mobile app (or its SDK) gets an
+# EAS "preview" build, and the run summary links to the build and its install
+# artifact. Profiles live in apps/mobile/eas.json.
+#
+# One-time setup (repository settings → Secrets and variables → Actions):
+#   secret   EXPO_TOKEN                       an Expo access token (expo.dev → Access tokens)
+#   variable EAS_PROJECT_ID                   the project id `eas init` prints
+#   variable EXPO_OWNER                       the Expo account or organization that owns it
+#   variable EXPO_PUBLIC_INDEXER_URL_PREVIEW  https:// indexer URL baked into preview builds
+#   variable EAS_PREVIEW_PLATFORM             optional: android (default), ios or all
+# Without EXPO_TOKEN the workflow succeeds and says in its summary that it skipped.
+name: Mobile Preview Build (EAS)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - "packages/sdk/**"
+      - "packages/types/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/mobile-eas-preview.yml"
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform to build"
+        type: choice
+        options: [android, ios, all]
+        default: android
+
+concurrency:
+  group: eas-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  preview-build:
+    name: EAS preview build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+      EXPO_PUBLIC_INDEXER_URL: ${{ vars.EXPO_PUBLIC_INDEXER_URL_PREVIEW }}
+      PLATFORM: ${{ inputs.platform || vars.EAS_PREVIEW_PLATFORM || 'android' }}
+
+    steps:
+      - name: Check EAS configuration
+        id: config
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## EAS preview build skipped"
+              echo ""
+              echo "The \`EXPO_TOKEN\` secret is not set, so no build was started."
+              echo "See the setup notes at the top of \`.github/workflows/mobile-eas-preview.yml\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          missing=""
+          for name in EAS_PROJECT_ID EXPO_OWNER EXPO_PUBLIC_INDEXER_URL; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::EXPO_TOKEN is set but these repository variables are missing:$missing"
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.enabled == 'true'
+
+      - uses: pnpm/action-setup@v4
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          node-version-file: ".node-version"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        if: steps.config.outputs.enabled == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up EAS CLI
+        if: steps.config.outputs.enabled == 'true'
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Start preview build
+        id: build
+        if: steps.config.outputs.enabled == 'true'
+        working-directory: apps/mobile
+        # Waits for the build so the summary can link the finished artifact.
+        run: |
+          eas build --profile preview --platform "$PLATFORM" --non-interactive --json \
+            > "$RUNNER_TEMP/eas-builds.json"
+
+      - name: Publish build links to the summary
+        if: always() && steps.config.outputs.enabled == 'true'
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          builds="$RUNNER_TEMP/eas-builds.json"
+          {
+            echo "## EAS preview build"
+            echo ""
+            echo "Commit \`${GITHUB_SHA::7}\` · profile \`preview\` · platform \`$PLATFORM\` · step outcome **$BUILD_OUTCOME**"
+            echo ""
+            if [ -s "$builds" ] && jq -e 'type == "array" and length > 0' "$builds" > /dev/null 2>&1; then
+              echo "| Platform | Status | Version | Build page | Install |"
+              echo "| --- | --- | --- | --- | --- |"
+              jq -r --arg owner "$EXPO_OWNER" '
+                .[] |
+                (.project.ownerAccount.name // $owner) as $acct |
+                (.project.slug // "linkora-mobile") as $slug |
+                "| \(.platform // "?") | \(.status // "?") | \(.appVersion // "—") (\(.appBuildVersion // "—")) | [open](https://expo.dev/accounts/\($acct)/projects/\($slug)/builds/\(.id)) | \(if .artifacts.buildUrl then "[download](\(.artifacts.buildUrl))" else "—" end) |"
+              ' "$builds"
+            else
+              echo "EAS returned no build details. See the **Start preview build** step log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

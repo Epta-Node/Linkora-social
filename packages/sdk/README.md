@@ -2,6 +2,27 @@
 
 Typed TypeScript client for `LinkoraContract` on Stellar.
 
+## API reference
+
+The full API reference is generated from the JSDoc on the public exports with
+[TypeDoc](https://typedoc.org) and `typedoc-plugin-markdown`, and committed as
+markdown under [`docs/sdk/api`](../../docs/sdk/api/README.md).
+
+```bash
+pnpm --filter linkora-sdk docs   # regenerates docs/sdk/api (config: typedoc.json)
+```
+
+`scripts/release.sh` regenerates the reference before it creates the release
+commit and tag, and the `Publish SDK` workflow regenerates it again on publish
+and attaches it to the GitHub Release (`sdk-api-reference.tar.gz`). The
+config sets `skipErrorChecking` so the reference still builds while the
+package has outstanding type errors.
+
+Contract failures surface as stable numeric codes (`Error(Contract, #<code>)`);
+`mapError` maps them to typed errors via `ContractErrorCode` and
+`CONTRACT_ERROR_MESSAGES`. The code table is in
+[`docs/CONTRACT_API.md`](../../docs/CONTRACT_API.md#contract-error-codes).
+
 ## Transaction retries: exponential backoff with jitter
 
 `TransactionQueue` submits transactions through the Soroban RPC with a retry

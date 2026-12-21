@@ -165,7 +165,7 @@ fn test_governance_lifecycle_insufficient_quorum_fails() {
 }
 
 #[test]
-#[should_panic(expected = "already voted")]
+#[should_panic(expected = "Error(Contract, #136)")]
 fn test_governance_lifecycle_double_vote_panics() {
     let env = Env::default();
     env.mock_all_auths();

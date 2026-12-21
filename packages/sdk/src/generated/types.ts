@@ -4,6 +4,7 @@
 
 // ── Enums ───────────────────────────────────────────────────
 
+/** Lifecycle status of a governance proposal. */
 export enum GovStatus {
   Active = "Active",
   Passed = "Passed",
@@ -12,6 +13,7 @@ export enum GovStatus {
   Failed = "Failed",
 }
 
+/** Contract storage key variants used by the Linkora contract. */
 export enum StorageKey {
   Post = "Post",
   Profile = "Profile",
@@ -38,6 +40,7 @@ export enum StorageKey {
   GovProposalCount = "GovProposalCount",
 }
 
+/** Protocol parameter that a governance proposal can change. */
 export enum GovParameter {
   FeeBps = "FeeBps",
   Treasury = "Treasury",
@@ -48,11 +51,13 @@ export enum GovParameter {
   ModerationSlashBps = "ModerationSlashBps",
 }
 
+/** Status of a pool withdrawal proposal. */
 export enum ProposalStatus {
   Pending = "Pending",
   Executed = "Executed",
 }
 
+/** Moderation outcome of a post report. */
 export enum ReportStatus {
   Pending = "Pending",
   Dismissed = "Dismissed",
@@ -61,6 +66,7 @@ export enum ReportStatus {
 
 // ── Structs / Contract Types ───────────────────────────────
 
+/** Multisig token pool: balance held in `token`, spendable with `threshold` admin signatures. */
 export interface Pool {
   admins: string[];
   balance: bigint;
@@ -68,6 +74,7 @@ export interface Pool {
   token: string;
 }
 
+/** A published post with its like count and accumulated tips. */
 export interface Post {
   author: string;
   content: string;
@@ -77,6 +84,7 @@ export interface Post {
   tip_total: bigint;
 }
 
+/** A commit-reveal post whose content hash is committed until `reveal_time`. */
 export interface CommittedPost {
   author: string;
   content_hash: Uint8Array;
@@ -85,12 +93,14 @@ export interface CommittedPost {
   timestamp: bigint;
 }
 
+/** A user profile: address, username and associated creator token. */
 export interface Profile {
   address: string;
   creator_token: string;
   username: string;
 }
 
+/** A pool withdrawal proposal awaiting admin signatures. */
 export interface Proposal {
   amount: bigint;
   id: bigint;
@@ -101,6 +111,7 @@ export interface Proposal {
   status: ProposalStatus;
 }
 
+/** Governance settings: quorum (with decay), time lock and voting window in ledgers. */
 export interface GovConfig {
   quorum: number;
   quorum_decay_rate_bps: number;
@@ -109,6 +120,7 @@ export interface GovConfig {
   vote_window_ledgers: number;
 }
 
+/** A governance proposal to change a protocol {@link GovParameter}, with its vote tallies. */
 export interface GovProposal {
   created_ledger: number;
   id: bigint;
@@ -121,6 +133,7 @@ export interface GovProposal {
   votes_for: number;
 }
 
+/** A staked moderation report filed against a post. */
 export interface Report {
   created_ledger: number;
   post_id: bigint;

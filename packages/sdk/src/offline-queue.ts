@@ -15,6 +15,7 @@ export interface QueuedTransaction {
   lastError?: string;
 }
 
+/** In-memory queue of signed transactions that is flushed automatically when the browser comes back online. */
 export class OfflineBroadcastQueue {
   private queue: QueuedTransaction[] = [];
   private isBroadcasting = false;

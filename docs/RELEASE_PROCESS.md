@@ -407,6 +407,13 @@ If a release contains a critical bug, deprecate before shipping a patch:
 npm deprecate linkora-sdk@"<= X.Y.Z" "Critical bug — upgrade to X.Y.(Z+1)"
 ```
 
+### 7.6 API reference
+
+The markdown API reference in `docs/sdk/api` is regenerated from the SDK's
+JSDoc on every release: `scripts/release.sh` runs `pnpm --filter linkora-sdk docs`
+before committing and tagging, and the `Publish SDK` workflow regenerates it on
+publish and attaches `sdk-api-reference.tar.gz` to the GitHub Release.
+
 ---
 
 ## 8. Hotfix Releases

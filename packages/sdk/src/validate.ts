@@ -46,6 +46,12 @@ export function isStellarAddress(value: string): boolean {
   return isAccountAddress(value) || isContractAddress(value);
 }
 
+/**
+ * Assert that `value` is a string with non-whitespace content.
+ *
+ * @param fieldName Name used in the error message.
+ * @throws {InvalidInputError} If the value is not a non-empty string.
+ */
 export function ensureNonEmptyString(value: string, fieldName: string): void {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new InvalidInputError(`${fieldName} must be a non-empty string.`);

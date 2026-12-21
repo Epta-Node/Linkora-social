@@ -4,6 +4,7 @@ extern crate std;
 
 use super::*;
 use crate::validation::MAX_POOL_ADMINS;
+use alloc::format;
 use alloc::string::String as StdString;
 use ed25519_dalek::{Signer, SigningKey};
 use soroban_sdk::{
@@ -214,7 +215,7 @@ fn test_get_address_by_username_returns_none_for_unregistered() {
 }
 
 #[test]
-#[should_panic(expected = "username taken")]
+#[should_panic(expected = "Error(Contract, #102)")]
 fn test_username_duplicate_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -293,7 +294,7 @@ fn test_get_following_offset_beyond_end() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_following_limit_exceeds_maximum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -309,7 +310,7 @@ fn test_get_following_limit_exceeds_maximum() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_following_zero_limit() {
     let env = Env::default();
     env.mock_all_auths();
@@ -420,7 +421,7 @@ fn test_get_posts_by_author_offset_beyond_end() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_posts_by_author_limit_exceeds_maximum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -584,7 +585,7 @@ fn test_tip_fee_split() {
 }
 
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_tip_blocked_by_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1031,7 +1032,7 @@ fn test_block_prevents_follow() {
 }
 
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_blocked_follow_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1261,7 +1262,7 @@ fn test_create_pool_accepts_maximum_admin_count() {
 }
 
 #[test]
-#[should_panic(expected = "initial_admins must contain at most 10 addresses")]
+#[should_panic(expected = "Error(Contract, #206)")]
 fn test_create_pool_rejects_admin_count_above_maximum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1277,7 +1278,7 @@ fn test_create_pool_rejects_admin_count_above_maximum() {
 }
 
 #[test]
-#[should_panic(expected = "pool exists")]
+#[should_panic(expected = "Error(Contract, #113)")]
 fn test_create_pool_duplicate_id_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1306,7 +1307,7 @@ fn test_create_pool_duplicate_id_panics() {
 }
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_pool_withdraw_insufficient_signers() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1340,7 +1341,7 @@ fn test_pool_withdraw_insufficient_signers() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized signer")]
+#[should_panic(expected = "Error(Contract, #116)")]
 fn test_pool_withdraw_unauthorized_signer() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1375,7 +1376,7 @@ fn test_pool_withdraw_unauthorized_signer() {
 }
 
 #[test]
-#[should_panic(expected = "low balance")]
+#[should_panic(expected = "Error(Contract, #117)")]
 fn test_pool_withdraw_exceeds_balance() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1409,7 +1410,7 @@ fn test_pool_withdraw_exceeds_balance() {
 }
 
 #[test]
-#[should_panic(expected = "wrong token for pool")]
+#[should_panic(expected = "Error(Contract, #118)")]
 fn test_pool_deposit_wrong_token_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1589,7 +1590,7 @@ fn test_sequential_posts() {
 }
 
 #[test]
-#[should_panic(expected = "post does not exist: 999")]
+#[should_panic(expected = "Error(Contract, #110)")]
 fn test_delete_post_non_existent() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1637,7 +1638,7 @@ fn test_initialize_stores_contract_state_version() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at most 32 characters")]
+#[should_panic(expected = "Error(Contract, #104)")]
 fn test_set_profile_rejects_oversized_username() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1650,7 +1651,7 @@ fn test_set_profile_rejects_oversized_username() {
 }
 
 #[test]
-#[should_panic(expected = "user must not be the zero address")]
+#[should_panic(expected = "Error(Contract, #140)")]
 fn test_set_profile_rejects_zero_address() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1666,7 +1667,7 @@ fn test_set_profile_rejects_zero_address() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_create_post_rejects_oversized_content() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1735,7 +1736,7 @@ fn test_commit_post_publishes_event() {
 }
 
 #[test]
-#[should_panic(expected = "reveal time must be in the future")]
+#[should_panic(expected = "Error(Contract, #146)")]
 fn test_commit_post_rejects_reveal_time_in_the_past() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1747,7 +1748,7 @@ fn test_commit_post_rejects_reveal_time_in_the_past() {
 }
 
 #[test]
-#[should_panic(expected = "reveal time not reached")]
+#[should_panic(expected = "Error(Contract, #148)")]
 fn test_reveal_post_before_reveal_time_reverts() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1763,7 +1764,7 @@ fn test_reveal_post_before_reveal_time_reverts() {
 }
 
 #[test]
-#[should_panic(expected = "content hash mismatch")]
+#[should_panic(expected = "Error(Contract, #149)")]
 fn test_reveal_post_rejects_content_not_matching_the_hash() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1780,7 +1781,7 @@ fn test_reveal_post_rejects_content_not_matching_the_hash() {
 }
 
 #[test]
-#[should_panic(expected = "only author can reveal post")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn test_reveal_post_rejects_other_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1846,7 +1847,7 @@ fn test_reveal_post_publishes_event() {
 }
 
 #[test]
-#[should_panic(expected = "post is not committed")]
+#[should_panic(expected = "Error(Contract, #147)")]
 fn test_reveal_post_rejects_post_that_was_never_committed() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1858,7 +1859,7 @@ fn test_reveal_post_rejects_post_that_was_never_committed() {
 }
 
 #[test]
-#[should_panic(expected = "tip amount must be positive")]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn test_tip_rejects_zero_amount() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1873,7 +1874,7 @@ fn test_tip_rejects_zero_amount() {
 }
 
 #[test]
-#[should_panic(expected = "verdict must be upheld or dismissed")]
+#[should_panic(expected = "Error(Contract, #138)")]
 fn test_review_report_rejects_pending_verdict() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2150,7 +2151,7 @@ fn test_expired_report_is_auto_dismissed_and_emits_reason() {
 }
 
 #[test]
-#[should_panic(expected = "already reported")]
+#[should_panic(expected = "Error(Contract, #176)")]
 fn test_report_post_already_reported_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2188,7 +2189,7 @@ fn test_report_post_already_reported_panics() {
 }
 
 #[test]
-#[should_panic(expected = "open reports limit reached")]
+#[should_panic(expected = "Error(Contract, #177)")]
 fn test_report_post_rejects_when_open_reports_limit_is_reached() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2235,7 +2236,7 @@ fn test_report_post_rejects_when_open_reports_limit_is_reached() {
 }
 
 #[test]
-#[should_panic(expected = "cannot report own post")]
+#[should_panic(expected = "Error(Contract, #124)")]
 fn test_report_post_reporter_cannot_report_own_post() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2337,7 +2338,7 @@ fn test_report_post_upheld_without_slashing_when_no_allowance() {
 }
 
 #[test]
-#[should_panic(expected = "already initialized")]
+#[should_panic(expected = "Error(Contract, #100)")]
 fn test_initialize_twice_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2646,7 +2647,7 @@ fn test_initialize_fee_boundary_max_valid() {
 }
 
 #[test]
-#[should_panic(expected = "fee_bps must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #160)")]
 fn test_initialize_fee_boundary_max_invalid() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2795,7 +2796,7 @@ fn test_set_fee_max_boundary_valid() {
 }
 
 #[test]
-#[should_panic(expected = "fee_bps must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #160)")]
 fn test_set_fee_rejects_value_above_max() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2827,7 +2828,7 @@ fn test_set_fee_rejects_value_above_max_leaves_stored_fee_unchanged() {
 // ── Username validation tests (issue #195) ───────────────────────────────────────
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_too_short() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2874,7 +2875,7 @@ fn test_username_max_length_valid() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at most 32 characters")]
+#[should_panic(expected = "Error(Contract, #104)")]
 fn test_username_too_long() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2891,7 +2892,7 @@ fn test_username_too_long() {
 }
 
 #[test]
-#[should_panic(expected = "username can only contain alphanumeric characters and underscores")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_with_space() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2905,7 +2906,7 @@ fn test_username_with_space() {
 }
 
 #[test]
-#[should_panic(expected = "username can only contain alphanumeric characters and underscores")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_with_special_char() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2921,7 +2922,7 @@ fn test_username_with_special_char() {
 // ── Username first-character validation tests (issue #881) ────────────────────────
 
 #[test]
-#[should_panic(expected = "username must start with a letter")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_starting_with_number_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2935,7 +2936,7 @@ fn test_username_starting_with_number_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username must start with a letter")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_starting_with_underscore_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2964,7 +2965,7 @@ fn test_username_with_underscore_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_single_char_digit_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2979,7 +2980,7 @@ fn test_username_single_char_digit_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_empty_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2993,7 +2994,7 @@ fn test_username_empty_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_single_letter_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3007,7 +3008,7 @@ fn test_username_single_letter_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username can only contain alphanumeric characters and underscores")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_with_hyphen_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3117,7 +3118,7 @@ fn test_unfollow_nonexistent_relationship_is_noop_emits_event_counts_stay_zero()
 // ── Post content length validation tests (issue #194) ────────────────────────────
 
 #[test]
-#[should_panic(expected = "content cannot be empty")]
+#[should_panic(expected = "Error(Contract, #106)")]
 fn test_post_content_empty() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3161,7 +3162,7 @@ fn test_post_content_max_length_valid() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_post_content_too_long() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3260,7 +3261,7 @@ fn test_get_following_limit_50_returns_at_most_50() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_following_limit_51_panics() {
     // limit of 51 must panic with "limit must be between 1 and 50"
     let env = Env::default();
@@ -3345,7 +3346,7 @@ fn test_get_followers_limit_50_returns_at_most_50() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_followers_limit_51_panics() {
     // limit of 51 must panic with "limit must be between 1 and 50"
     let env = Env::default();
@@ -3423,7 +3424,7 @@ fn test_create_post_content_280_chars_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "content cannot be empty")]
+#[should_panic(expected = "Error(Contract, #106)")]
 fn test_create_post_empty_content_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3434,7 +3435,7 @@ fn test_create_post_empty_content_panics() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_create_post_content_281_chars_panics() {
     // content of 2001 characters must panic with a descriptive error
     let env = Env::default();
@@ -3506,7 +3507,7 @@ fn test_pool_withdraw_exactly_threshold_2_of_3_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "signers must not contain duplicate addresses")]
+#[should_panic(expected = "Error(Contract, #158)")]
 fn test_pool_withdraw_rejects_duplicate_signers_for_threshold() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3630,7 +3631,7 @@ fn test_pool_withdraw_meeting_min_out_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "slippage exceeded")]
+#[should_panic(expected = "Error(Contract, #159)")]
 fn test_pool_withdraw_below_min_out_reverts() {
     // The received amount (100) is below `min_out_amount` (200): revert.
     let env = Env::default();
@@ -3678,7 +3679,7 @@ fn test_pool_withdraw_slippage_publishes_event() {
 }
 
 #[test]
-#[should_panic(expected = "deadline expired")]
+#[should_panic(expected = "Error(Contract, #157)")]
 fn test_pool_withdraw_after_deadline_reverts() {
     // The ledger timestamp is past the caller-supplied deadline: revert.
     let env = Env::default();
@@ -3730,7 +3731,7 @@ fn test_pool_deposit_event_emitted() {
 }
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_pool_withdraw_m_of_n_fewer_than_threshold_rejected() {
     // With a 3-of-5 threshold, providing only 2 signers must fail.
     let env = Env::default();
@@ -3744,7 +3745,7 @@ fn test_pool_withdraw_m_of_n_fewer_than_threshold_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "unauthorized signer")]
+#[should_panic(expected = "Error(Contract, #116)")]
 fn test_pool_withdraw_m_of_n_non_admin_rejected() {
     // Even if the count meets the threshold, a non-admin signer causes rejection.
     let env = Env::default();
@@ -3759,7 +3760,7 @@ fn test_pool_withdraw_m_of_n_non_admin_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "low balance")]
+#[should_panic(expected = "Error(Contract, #117)")]
 fn test_pool_withdraw_m_of_n_exceeds_balance_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3774,7 +3775,7 @@ fn test_pool_withdraw_m_of_n_exceeds_balance_rejected() {
 // ── Issue #713: pool_withdraw requires minimum threshold signers ──────────────
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_pool_withdraw_requires_minimum_threshold_signers() {
     // Create a pool with 3 admins and threshold 2.
     // Call pool_withdraw with only 1 signer.
@@ -3987,7 +3988,7 @@ fn test_tip_fee_split_matches_fee_bps_config() {
 }
 
 #[test]
-#[should_panic(expected = "username taken")]
+#[should_panic(expected = "Error(Contract, #102)")]
 fn test_username_uniqueness_enforced() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4211,7 +4212,7 @@ fn test_pool_threshold_updated_event() {
 // rule).
 
 #[test]
-#[should_panic(expected = "threshold must be between 1 and 100")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_update_pool_threshold_zero_panics() {
     // Create a 2-of-2 pool, then call update_pool_threshold with
     // threshold = 0. Verify it panics with "threshold must be positive".
@@ -4312,7 +4313,7 @@ fn test_update_pool_threshold_zero_does_not_mutate_pool_threshold() {
 }
 
 #[test]
-#[should_panic(expected = "threshold cannot exceed admin count")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_update_pool_threshold_exceeds_admin_count_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4376,7 +4377,7 @@ fn test_update_pool_threshold_exceeds_admin_count_does_not_mutate_pool_threshold
 }
 
 #[test]
-#[should_panic(expected = "threshold cannot exceed admin count")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_create_pool_exceeds_admin_count_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4417,7 +4418,7 @@ fn test_delete_post_success() {
 }
 
 #[test]
-#[should_panic(expected = "only author can delete post")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn test_delete_post_non_author_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4431,7 +4432,7 @@ fn test_delete_post_non_author_panics() {
 }
 
 #[test]
-#[should_panic(expected = "only author can delete post")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn test_delete_post_only_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4507,7 +4508,7 @@ fn test_delete_post_emits_event() {
 }
 
 #[test]
-#[should_panic(expected = "only author can delete post")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn test_delete_post_unauthorized_no_event() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4562,7 +4563,7 @@ fn test_instance_storage_ttl_extended_after_mutation() {
 // ── Issue #322: Tip cooldown tests ────────────────────────────────────────────
 
 #[test]
-#[should_panic(expected = "tip cooldown not expired")]
+#[should_panic(expected = "Error(Contract, #126)")]
 fn test_tip_cooldown_rejects_within_window() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4635,7 +4636,7 @@ fn test_tip_cooldown_allows_after_window() {
 // ── Issue #715: set_tip_cooldown_window rejects zero ─────────────────────────
 
 #[test]
-#[should_panic(expected = "cooldown_ledgers must be between 1 and")]
+#[should_panic(expected = "Error(Contract, #127)")]
 fn test_set_tip_cooldown_window_zero_panics() {
     // Calling set_tip_cooldown_window(0) must panic with "cooldown must be positive".
     let env = Env::default();
@@ -4691,7 +4692,7 @@ fn test_set_tip_cooldown_window_valid_value_is_stored() {
 // ── Issue #723: tip amount must be positive (rejects 0 and negatives) ─────
 
 #[test]
-#[should_panic(expected = "tip amount must be positive")]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn test_tip_amount_zero_panics() {
     // Calling tip(tipper, post_id, token, 0) must panic with
     // "tip amount must be positive". The 0 amount is rejected by the very
@@ -4719,7 +4720,7 @@ fn test_tip_amount_zero_panics() {
 }
 
 #[test]
-#[should_panic(expected = "tip amount must be positive")]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn test_tip_amount_negative_panics() {
     // Calling tip(tipper, post_id, token, -1) must panic with
     // "tip amount must be positive". A negative amount is meaningless and
@@ -4823,7 +4824,7 @@ fn test_delete_profile_frees_username() {
 }
 
 #[test]
-#[should_panic(expected = "profile does not exist")]
+#[should_panic(expected = "Error(Contract, #111)")]
 fn test_delete_profile_non_existent_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4968,7 +4969,7 @@ fn test_block_event() {
 }
 
 #[test]
-#[should_panic(expected = "block reason must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #153)")]
 fn test_block_reason_length_limit() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5158,7 +5159,7 @@ fn test_gov_quorum_decay_effective_quorum_decreases_over_time() {
 }
 
 #[test]
-#[should_panic(expected = "quorum not met")]
+#[should_panic(expected = "Error(Contract, #135)")]
 fn test_gov_quorum_decay_proposal_fails_below_floor() {
     // Even with maximum quorum decay (floor=30), a proposal with 20% approval fails.
     let env = Env::default();
@@ -5197,7 +5198,7 @@ fn test_gov_quorum_decay_proposal_fails_below_floor() {
 }
 
 #[test]
-#[should_panic(expected = "quorum not met")]
+#[should_panic(expected = "Error(Contract, #135)")]
 fn test_gov_quorum_not_met_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5311,7 +5312,7 @@ fn test_gov_veto_during_timelock() {
 }
 
 #[test]
-#[should_panic(expected = "proposal not active")]
+#[should_panic(expected = "Error(Contract, #166)")]
 fn test_gov_veto_prevents_execution() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5346,7 +5347,7 @@ fn test_gov_veto_prevents_execution() {
 }
 
 #[test]
-#[should_panic(expected = "already voted")]
+#[should_panic(expected = "Error(Contract, #136)")]
 fn test_gov_double_vote_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5506,7 +5507,7 @@ fn test_migrate_follow_graph_chunk_safe() {
 }
 
 #[test]
-#[should_panic(expected = "batch size must not exceed 50 users")]
+#[should_panic(expected = "Error(Contract, #152)")]
 fn test_migrate_follow_graph_rejects_oversized_batch() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5588,7 +5589,7 @@ fn test_follow_unfollow_refollow_consistency() {
 }
 
 #[test]
-#[should_panic(expected = "time-lock not expired")]
+#[should_panic(expected = "Error(Contract, #134)")]
 fn test_gov_execute_before_timelock_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5615,7 +5616,7 @@ fn test_gov_execute_before_timelock_fails() {
 }
 
 #[test]
-#[should_panic(expected = "vote window closed")]
+#[should_panic(expected = "Error(Contract, #133)")]
 fn test_gov_vote_after_window_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5704,7 +5705,7 @@ fn test_gov_proposal_get() {
 }
 
 #[test]
-#[should_panic(expected = "veto only during time-lock window")]
+#[should_panic(expected = "Error(Contract, #168)")]
 fn test_gov_veto_before_vote_window_ends_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5728,7 +5729,7 @@ fn test_gov_veto_before_vote_window_ends_panics() {
 }
 
 #[test]
-#[should_panic(expected = "veto only during time-lock window")]
+#[should_panic(expected = "Error(Contract, #168)")]
 fn test_gov_veto_after_timelock_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5860,7 +5861,7 @@ fn test_gov_treasury_change_via_governance() {
 }
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_gov_veto_insufficient_pool_signers_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6178,7 +6179,7 @@ fn test_create_post_280_chars_boundary_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_create_post_281_chars_boundary_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6196,7 +6197,7 @@ fn test_create_post_281_chars_boundary_panics() {
 // ── Tip cooldown of 100 ledgers: reject immediate re-tip, allow after window ───
 
 #[test]
-#[should_panic(expected = "tip cooldown not expired")]
+#[should_panic(expected = "Error(Contract, #126)")]
 fn test_tip_cooldown_100_ledgers_immediate_retip_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6273,7 +6274,7 @@ fn test_tip_cooldown_100_ledgers_allows_after_advance() {
 // ── pool_withdraw on a zero-balance pool panics with "low balance" ────────────
 
 #[test]
-#[should_panic(expected = "low balance")]
+#[should_panic(expected = "Error(Contract, #117)")]
 fn test_pool_withdraw_zero_balance_panics_low_balance() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6296,7 +6297,7 @@ fn test_pool_withdraw_zero_balance_panics_low_balance() {
 // ── Issue #678: add_pool_admin duplicate rejection ────────────────────────────
 
 #[test]
-#[should_panic(expected = "admin already exists")]
+#[should_panic(expected = "Error(Contract, #131)")]
 fn test_add_pool_admin_duplicate_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6422,7 +6423,7 @@ fn test_batch_like_deduplicates_duplicate_ids() {
 // ── Issue #680: remove_pool_admin threshold unreachable validation ────────────
 
 #[test]
-#[should_panic(expected = "threshold unreachable after removal")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_remove_pool_admin_threshold_unreachable() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6577,7 +6578,7 @@ fn test_get_followers_large_offset_no_panic() {
 // ── Issue #717: verify username of 33 characters is rejected ─────────────────
 
 #[test]
-#[should_panic(expected = "username must be at most 32 characters")]
+#[should_panic(expected = "Error(Contract, #104)")]
 fn test_717_set_profile_username_33_chars_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6613,7 +6614,7 @@ fn test_717_set_profile_username_32_chars_succeeds() {
 
 // (1) like_post panics when author blocked the liker
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_like_post_panics_when_author_blocked_liker() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6632,7 +6633,7 @@ fn test_like_post_panics_when_author_blocked_liker() {
 
 // (2) like_post panics when liker blocked the author (reverse direction)
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_like_post_panics_when_liker_blocked_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6651,7 +6652,7 @@ fn test_like_post_panics_when_liker_blocked_author() {
 
 // (3) follow panics when followee blocked the follower
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_follow_panics_when_followee_blocked_follower() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6669,7 +6670,7 @@ fn test_follow_panics_when_followee_blocked_follower() {
 
 // (4) follow panics when follower blocked the followee (reverse direction)
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_follow_panics_when_follower_blocked_followee() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6687,7 +6688,7 @@ fn test_follow_panics_when_follower_blocked_followee() {
 
 // (5) follow panics when blocker tries to follow the blocked user
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_follow_blocker_cannot_follow_blocked() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6705,7 +6706,7 @@ fn test_follow_blocker_cannot_follow_blocked() {
 
 // (6) tip panics when tipper blocked the author
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_tip_panics_when_tipper_blocked_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6927,7 +6928,7 @@ fn test_block_removes_unidirectional_follow() {
 
 // (13) like_post panics when liker blocked the author (bidirectional check)
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_like_post_bidirectional_block_liker_blocks_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6961,7 +6962,7 @@ fn test_set_credential_authority_by_admin_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn test_set_credential_authority_by_non_admin_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7036,7 +7037,7 @@ fn test_update_credential_root_signature_for_different_root_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "credential authority not set")]
+#[should_panic(expected = "Error(Contract, #197)")]
 fn test_update_credential_root_missing_authority_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7052,7 +7053,7 @@ fn test_update_credential_root_missing_authority_panics() {
 }
 
 #[test]
-#[should_panic(expected = "signature must not be an all-zero or malformed signature")]
+#[should_panic(expected = "Error(Contract, #202)")]
 fn test_update_credential_root_zero_signature_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7070,7 +7071,7 @@ fn test_update_credential_root_zero_signature_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "new_root must not be an all-zero or malformed public key")]
+#[should_panic(expected = "Error(Contract, #199)")]
 fn test_update_credential_root_zero_root_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7255,7 +7256,7 @@ fn test_register_oracle_update_key() {
 }
 
 #[test]
-#[should_panic(expected = "oracle already registered; use rotate_oracle")]
+#[should_panic(expected = "Error(Contract, #169)")]
 fn test_register_oracle_existing_name_panics() {
     // Issue #1245: re-registering an existing name must not silently
     // overwrite the oracle key — rotation is explicit.
@@ -7332,7 +7333,7 @@ fn test_rotate_oracle_replaces_key_and_emits_rotation_event() {
 }
 
 #[test]
-#[should_panic(expected = "oracle not registered")]
+#[should_panic(expected = "Error(Contract, #170)")]
 fn test_rotate_oracle_unregistered_name_panics() {
     // Issue #1245: rotation is explicit — rotating a name that was never
     // registered must revert.
@@ -7380,7 +7381,7 @@ fn test_register_oracle_different_names_still_allowed() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn test_register_oracle_non_admin_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7511,7 +7512,7 @@ fn batch_bump_user_graph_returns_zero_for_unknown_user() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn batch_bump_requires_admin_role() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7715,7 +7716,7 @@ fn test_verify_different_nullifiers_accepted() {
 }
 
 #[test]
-#[should_panic(expected = "window_start must be <= window_end")]
+#[should_panic(expected = "Error(Contract, #171)")]
 fn test_verify_window_start_gt_end_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7746,7 +7747,7 @@ fn test_verify_window_start_gt_end_panics() {
 }
 
 #[test]
-#[should_panic(expected = "oracle not registered")]
+#[should_panic(expected = "Error(Contract, #170)")]
 fn test_verify_unknown_oracle_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7772,7 +7773,7 @@ fn test_verify_unknown_oracle_panics() {
 }
 
 #[test]
-#[should_panic(expected = "creator must not be the zero address")]
+#[should_panic(expected = "Error(Contract, #140)")]
 fn test_verify_zero_creator_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8058,7 +8059,7 @@ fn test_verify_attestation_event_emitted() {
 }
 
 #[test]
-#[should_panic(expected = "profile does not exist")]
+#[should_panic(expected = "Error(Contract, #111)")]
 fn get_rent_expiry_panics_for_unknown_user() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8119,7 +8120,7 @@ fn set_rent_rate_updates_value() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn set_rent_rate_requires_admin() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8206,7 +8207,7 @@ fn pay_rent_extends_actual_expiry() {
 }
 
 #[test]
-#[should_panic(expected = "amount too small for rent rate")]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn pay_rent_rejects_tiny_payment() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8224,7 +8225,7 @@ fn pay_rent_rejects_tiny_payment() {
 }
 
 #[test]
-#[should_panic(expected = "token must match profile creator token")]
+#[should_panic(expected = "Error(Contract, #118)")]
 fn pay_rent_rejects_mismatched_token() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9252,7 +9253,7 @@ fn test_verify_credential_max_depth_proof() {
 }
 
 #[test]
-#[should_panic(expected = "credential proof exceeds the maximum supported depth")]
+#[should_panic(expected = "Error(Contract, #200)")]
 fn test_verify_credential_rejects_proof_deeper_than_maximum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9356,7 +9357,7 @@ fn test_get_credential_root_none_after_cleared() {
 // ── Issue #956: governance parameter bounds ──────────────────────────────────
 
 #[test]
-#[should_panic(expected = "new_value must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_fee_bps_too_high() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9373,7 +9374,7 @@ fn test_gov_propose_fee_bps_too_high() {
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 1 and 100")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_gov_quorum_zero() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9390,7 +9391,7 @@ fn test_gov_propose_gov_quorum_zero() {
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 1 and 100")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_gov_quorum_exceeds_max() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9407,7 +9408,7 @@ fn test_gov_propose_gov_quorum_exceeds_max() {
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 1 and")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_vote_window_zero() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9424,7 +9425,7 @@ fn test_gov_propose_vote_window_zero() {
 }
 
 #[test]
-#[should_panic(expected = "time_lock_ledgers must be between 1 and 120960")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_time_lock_zero() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9458,7 +9459,7 @@ fn test_gov_propose_accepts_seven_day_time_lock_boundary() {
 }
 
 #[test]
-#[should_panic(expected = "time_lock_ledgers must be between 1 and 120960")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_rejects_time_lock_over_seven_days() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9475,7 +9476,7 @@ fn test_gov_propose_rejects_time_lock_over_seven_days() {
 }
 
 #[test]
-#[should_panic(expected = "new_address must not be the zero address")]
+#[should_panic(expected = "Error(Contract, #140)")]
 fn test_gov_propose_treasury_zero_address() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9496,7 +9497,7 @@ fn test_gov_propose_treasury_zero_address() {
 }
 
 #[test]
-#[should_panic(expected = "treasury proposals require new_address")]
+#[should_panic(expected = "Error(Contract, #163)")]
 fn test_gov_propose_treasury_without_address() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9513,7 +9514,7 @@ fn test_gov_propose_treasury_without_address() {
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_moderation_slash_bps_exceeds_max() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9635,7 +9636,7 @@ fn pause_module_flags_are_independent() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_posts_blocks_create_post() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9647,7 +9648,7 @@ fn pause_posts_blocks_create_post() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_posts_blocks_batch_create_post() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9659,7 +9660,7 @@ fn pause_posts_blocks_batch_create_post() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_social_blocks_follow() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9672,7 +9673,7 @@ fn pause_social_blocks_follow() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_tips_blocks_tip() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9684,7 +9685,7 @@ fn pause_tips_blocks_tip() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_pools_blocks_create_pool() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9701,7 +9702,7 @@ fn pause_pools_blocks_create_pool() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_governance_blocks_gov_propose() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9719,7 +9720,7 @@ fn pause_governance_blocks_gov_propose() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_credentials_blocks_authority_update() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9730,7 +9731,7 @@ fn pause_credentials_blocks_authority_update() {
 }
 
 #[test]
-#[should_panic(expected = "Pauser role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn pause_module_requires_pauser_role() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9741,7 +9742,7 @@ fn pause_module_requires_pauser_role() {
 }
 
 #[test]
-#[should_panic(expected = "module already paused")]
+#[should_panic(expected = "Error(Contract, #119)")]
 fn pause_module_twice_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9752,7 +9753,7 @@ fn pause_module_twice_panics() {
 }
 
 #[test]
-#[should_panic(expected = "module not paused")]
+#[should_panic(expected = "Error(Contract, #120)")]
 fn unpause_module_when_running_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9792,7 +9793,7 @@ fn batch_create_post_returns_ids_in_order() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn batch_create_post_rejects_over_limit_content() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9818,7 +9819,7 @@ fn batch_create_post_is_atomic_on_invalid_content() {
 }
 
 #[test]
-#[should_panic(expected = "batch size must be between 1 and 10")]
+#[should_panic(expected = "Error(Contract, #152)")]
 fn batch_create_post_rejects_oversized_batch() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9833,7 +9834,7 @@ fn batch_create_post_rejects_oversized_batch() {
 }
 
 #[test]
-#[should_panic(expected = "batch size must be between 1 and 10")]
+#[should_panic(expected = "Error(Contract, #152)")]
 fn batch_create_post_rejects_empty_batch() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9886,7 +9887,7 @@ fn get_recent_posts_skips_deleted_posts() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn get_recent_posts_rejects_limit_over_max_page() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9896,6 +9897,7 @@ fn get_recent_posts_rejects_limit_over_max_page() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Contract, #144)")]
 fn test_create_post_rate_limited() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9908,7 +9910,7 @@ fn test_create_post_rate_limited() {
     // Advance time by 5 seconds (less than 10 seconds default cooldown)
     env.ledger().set_timestamp(105);
 
-    // Should fail with RateLimitExceeded (or panic)
+    // Rejected with ContractError::RateLimited (144).
     client.create_post(&author, &String::from_str(&env, "hello world 2"));
 }
 

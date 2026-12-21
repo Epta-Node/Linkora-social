@@ -13,3 +13,5 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+# Reads/writes gas-budgets.json and the cost report (tests/gas_budget.rs).
+serde_json = "1"
