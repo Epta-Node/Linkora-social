@@ -181,9 +181,7 @@ export function createDomainProcessor(
       // (errors degrade gracefully to a stale-cache hit, not a broken write).
       if (cache) {
         const decodedTopics = decodeTopics(event.topic);
-        const topic = (
-          typeof decodedTopics[0] === "string" ? decodedTopics[0] : ""
-        ).toLowerCase();
+        const topic = (typeof decodedTopics[0] === "string" ? decodedTopics[0] : "").toLowerCase();
 
         let data = decodeData(event.data);
         if (Object.keys(data).length === 0 && event.data && typeof event.data === "object") {
@@ -218,7 +216,11 @@ export function createDomainProcessor(
           case TOPIC_FOLLOW:
           case TOPIC_UNFOLLOW: {
             const follower = asString(data.follower ?? data.from ?? "");
+            const followee = asString(data.followee ?? data.to ?? "");
             if (follower) await cache.invalidate(CacheKeys.feedPattern(follower));
+            if (follower) await cache.invalidate(CacheKeys.profilePattern(follower));
+            if (followee) await cache.invalidate(CacheKeys.profilePattern(followee));
+            await cache.invalidate(CacheKeys.profileListPattern());
             break;
           }
 
