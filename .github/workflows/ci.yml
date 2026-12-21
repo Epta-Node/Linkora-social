@@ -55,6 +55,50 @@ jobs:
       - name: Build all packages
         run: pnpm build
 
+  analytics-oracle-tests:
+    name: Analytics Oracle — typecheck, build, unit & SQL aggregation tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: linkora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d linkora_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check analytics-oracle
+        run: pnpm --filter @linkora/analytics-oracle typecheck
+
+      - name: Run analytics-oracle test suite
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/linkora_test
+        run: pnpm --filter @linkora/analytics-oracle test
+
+      - name: Build analytics-oracle
+        run: pnpm --filter @linkora/analytics-oracle build
+
   lint:
     name: Lint TypeScript Packages
     runs-on: ubuntu-latest

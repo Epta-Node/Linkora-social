@@ -60,8 +60,8 @@ export interface EarningsDashboard {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function daysAgo(n: number): Date {
-  const d = new Date();
+function daysAgo(n: number, now: Date = new Date()): Date {
+  const d = new Date(now.getTime());
   d.setUTCDate(d.getUTCDate() - n);
   d.setUTCHours(0, 0, 0, 0);
   return d;
@@ -69,14 +69,14 @@ function daysAgo(n: number): Date {
 
 // ── Queries ───────────────────────────────────────────────────────────────────
 
-async function queryTipsSince(db: Pool, creatorAddress: string, since: Date): Promise<string> {
+export async function queryTipsSince(db: Pool, creatorAddress: string, since: Date): Promise<string> {
   const result = await db.query<{ total: string }>(
     `SELECT COALESCE(SUM(t.amount), 0) AS total
      FROM tips t
      JOIN posts p ON p.id = t.post_id
      WHERE p.author = $1
        AND p.deleted_at IS NULL
-       AND t.created_at >= $2`,
+       AND t.created_at >= ($2::timestamptz AT TIME ZONE 'UTC')`,
     [creatorAddress, since]
   );
   return (result.rows[0]?.total ?? "0").toString();
@@ -121,7 +121,7 @@ async function queryGovernanceRewardsSince(
   }
 }
 
-async function queryTopTippers(db: Pool, creatorAddress: string): Promise<TopTipper[]> {
+export async function queryTopTippers(db: Pool, creatorAddress: string): Promise<TopTipper[]> {
   const result = await db.query<{ tipper: string; total_amount: string; tip_count: string }>(
     `SELECT
        t.tipper,
@@ -143,8 +143,12 @@ async function queryTopTippers(db: Pool, creatorAddress: string): Promise<TopTip
   }));
 }
 
-async function queryEarningsByDay(db: Pool, creatorAddress: string): Promise<DailyEarning[]> {
-  const since = daysAgo(30);
+export async function queryEarningsByDay(
+  db: Pool,
+  creatorAddress: string,
+  now: Date = new Date()
+): Promise<DailyEarning[]> {
+  const since = daysAgo(30, now);
   const result = await db.query<{ day: string; amount: string }>(
     `SELECT
        DATE_TRUNC('day', t.created_at)::date::text AS day,
@@ -153,7 +157,7 @@ async function queryEarningsByDay(db: Pool, creatorAddress: string): Promise<Dai
      JOIN posts p ON p.id = t.post_id
      WHERE p.author = $1
        AND p.deleted_at IS NULL
-       AND t.created_at >= $2
+       AND t.created_at >= ($2::timestamptz AT TIME ZONE 'UTC')
      GROUP BY day
      ORDER BY day ASC`,
     [creatorAddress, since]

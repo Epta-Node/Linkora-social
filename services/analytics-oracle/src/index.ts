@@ -4,7 +4,7 @@ import * as ed from "@noble/ed25519";
 import { sha512 } from "@noble/hashes/sha512";
 import { encodeReport } from "./codec.js";
 import { Signer } from "./signer.js";
-import { fetchCreatorStats } from "./db.js";
+import { fetchCreatorStats, fetchDailyCreatorTips } from "./db.js";
 import { submitAttestation } from "./submitter.js";
 import { AnalyticsReport, SignedAttestation } from "./types.js";
 import { logger } from "./logger.js";
@@ -565,42 +565,7 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
     "Running daily creator stats window"
   );
 
-  // Fetch all creators from the posts table
-  const { rows: allCreators } = await db.query<{ author: string }>(
-    `SELECT DISTINCT author FROM posts WHERE deleted_at IS NULL`
-  );
-
-  const creatorAddresses: string[] = allCreators.map((r) => r.author);
-
-  const creatorUpdates: Array<{
-    creatorAddress: string;
-    tipsReceived: string;
-    tipCount: number;
-  }> = [];
-
-  for (const creatorAddress of creatorAddresses) {
-    const { rows } = await db.query<{ total: string; count: string }>(
-      `SELECT
-         COALESCE(SUM(t.amount), 0) AS total,
-         COUNT(t.id) AS count
-       FROM tips t
-       JOIN posts p ON p.id = t.post_id
-       WHERE p.author = $1
-         AND p.deleted_at IS NULL
-         AND t.created_at >= $2
-         AND t.created_at < $3`,
-      [creatorAddress, windowStartDate, windowEndDate]
-    );
-
-    const totalTips = rows[0]?.total ?? "0";
-    const tipCount = Number(rows[0]?.count ?? "0");
-
-    creatorUpdates.push({
-      creatorAddress,
-      tipsReceived: totalTips,
-      tipCount,
-    });
-  }
+  const creatorUpdates = await fetchDailyCreatorTips(db, windowStartDate, windowEndDate);
 
   // Submit daily stats for each creator via Soroban
   const windowStartBig = BigInt(window.windowStartMs);
@@ -613,7 +578,7 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
         creator: Keypair.fromPublicKey(update.creatorAddress).rawPublicKey(),
         windowStart: windowStartBig,
         windowEnd: windowEndBig,
-        totalTips: BigInt(update.tipsReceived),
+        totalTips: update.tipsReceived,
         postCount: BigInt(0),
         followerDelta: BigInt(0),
         uniqueTippers: update.tipCount,
@@ -639,7 +604,7 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
         {
           creatorAddress: update.creatorAddress,
           txHash,
-          tipsReceived: update.tipsReceived,
+          tipsReceived: update.tipsReceived.toString(),
           isCatchUp: window.isCatchUp,
         },
         "Daily creator stats attestation submitted"
