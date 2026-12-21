@@ -1001,6 +1001,7 @@ dependencies = [
 name = "linkora-wasm-tests"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "soroban-sdk",
 ]
 

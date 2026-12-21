@@ -9,8 +9,10 @@
 #   1. Run contract unit tests (cargo test) – fails loudly on any error.
 #   2. Install JS dependencies and type-check the SDK.
 #   3. Build the SDK (tsc).
-#   4. Publish to npm (removes `"private": true` so npm accepts the publish).
-#   5. Extract the matching changelog section and create a GitHub Release.
+#   4. Regenerate the SDK API reference (TypeDoc → markdown in docs/sdk/api).
+#   5. Publish to npm (removes `"private": true` so npm accepts the publish).
+#   6. Extract the matching changelog section and create a GitHub Release
+#      with the refreshed API reference attached.
 
 name: Publish SDK
 
@@ -135,6 +137,15 @@ jobs:
             --esModuleInterop \
             --skipLibCheck
 
+      # ── Refresh the API reference for this release ───────────────────
+      # Regenerates docs/sdk/api from the tagged sources so the reference
+      # attached to the GitHub Release always matches the published package
+      # (scripts/release.sh also regenerates and commits it before tagging).
+      - name: Generate SDK API reference
+        run: |
+          pnpm --filter linkora-sdk docs
+          tar -czf sdk-api-reference.tar.gz -C docs/sdk api
+
       # ── Publish to npm ────────────────────────────────────────────────
       # The workspace package.json has "private": true so we strip it
       # in-place before publishing; the working copy is ephemeral in CI.
@@ -194,5 +205,6 @@ jobs:
           tag_name: ${{ steps.version.outputs.TAG_NAME }}
           name: "SDK v${{ steps.version.outputs.VERSION }}"
           body: ${{ steps.changelog.outputs.NOTES }}
+          files: sdk-api-reference.tar.gz
           draft: false
           prerelease: ${{ contains(steps.version.outputs.VERSION, '-') }}

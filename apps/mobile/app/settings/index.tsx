@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react native";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { useRouter } from "expo-router";
 
@@ -10,8 +10,10 @@ import {
   loadCustomIndexerUrl,
   saveCustomIndexerUrl,
 } from "../../utils/indexerConfig";
+import { useI18n } from "../../i18n";
+import { onboardingRoute } from "../../utils/onboarding";
 
-export default function SettingsScreen(): JSXIElement {
+export default function SettingsScreen(): React.JSX.Element {
   const router = useRouter();
   const {
     network,
@@ -28,6 +30,7 @@ export default function SettingsScreen(): JSXIElement {
   const [draftIndexerUrl, setDraftIndexerUrl] = React.useState("");
   const [message, setMessage] = React.useState<string | null>(null);
   const { theme, preference, setPreference } = useTheme();
+  const { t, locale, locales, setLocale } = useI18n();
 
   React.useEffect(() => {
     setDraftRpcUrl(rpcUrl);
@@ -52,10 +55,10 @@ export default function SettingsScreen(): JSXIElement {
     try {
       const saved = await saveCustomIndexerUrl(draftIndexerUrl);
       setDraftIndexerUrl(saved);
-      setMessage("Custom indexer URL saved.");
+      setMessage(t("settings.indexerSaved"));
     } catch (err) {
-      const text = err instanceof Error ? err.message : "Invalid indexer URL.";
-      Alert.alert("Invalid indexer URL", text);
+      const text = err instanceof Error ? err.message : t("settings.invalidIndexer");
+      Alert.alert(t("settings.invalidIndexer"), text);
     }
   };
 
@@ -64,10 +67,10 @@ export default function SettingsScreen(): JSXIElement {
     try {
       await clearCustomIndexerUrl();
       setDraftIndexerUrl("");
-      setMessage("Indexer URL restored to default.");
+      setMessage(t("settings.indexerReset"));
     } catch (err) {
-      const text = err instanceof Error ? err.message : "Could not reset the indexer URL.";
-      Alert.alert("Reset failed", text);
+      const text = err instanceof Error ? err.message : t("settings.resetIndexerFailed");
+      Alert.alert(t("settings.resetFailed"), text);
     }
   };
 
@@ -75,10 +78,10 @@ export default function SettingsScreen(): JSXIElement {
     setMessage(null);
     try {
       await setRpcUrl(draftRpcUrl);
-      setMessage("RPC endpoint saved.");
+      setMessage(t("settings.rpcSaved"));
     } catch (err) {
-      const text = err instanceof Error ? err.message : "Invalid RPC endpoint.";
-      Alert.alert("Invalid RPC endpoint", text);
+      const text = err instanceof Error ? err.message : t("settings.invalidRpc");
+      Alert.alert(t("settings.invalidRpc"), text);
     }
   };
 
@@ -88,26 +91,26 @@ export default function SettingsScreen(): JSXIElement {
     setMessage(null);
     try {
       await resetRpcUrl();
-      setMessage("RPC endpoint restored to the network default.");
+      setMessage(t("settings.rpcReset"));
     } catch (err) {
-      const text = err instanceof Error ? err.message : "Could not reset the RPC endpoint.";
-      Alert.alert("Reset failed", text);
+      const text = err instanceof Error ? err.message : t("settings.resetRpcFailed");
+      Alert.alert(t("settings.resetFailed"), text);
     }
   };
 
   const handleResetAll = () => {
-    Alert.alert("Reset network settings?", "This will restore the default testnet settings.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(t("settings.resetAllTitle"), t("settings.resetAllMessage"), [
+      { text: t("common.cancel"), style: "cancel" },
       {
-        text: "Reset",
+        text: t("settings.reset"),
         style: "destructive",
         onPress: async () => {
           try {
             await resetSettings();
-            setMessage("Network settings reset.");
+            setMessage(t("settings.resetAllDone"));
           } catch (err) {
-            const text = err instanceof Error ? err.message : "Could not reset network settings.";
-            Alert.alert("Reset failed", text);
+            const text = err instanceof Error ? err.message : t("settings.resetAllFailed");
+            Alert.alert(t("settings.resetFailed"), text);
           }
         },
       },
@@ -116,14 +119,12 @@ export default function SettingsScreen(): JSXIElement {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.eyebrow}>Network settings</Text>
-      <Text style={styles.title}>Choose the active Stellar network</Text>
-      <Text style={styles.subtitle}>
-        The header badge, wallet metadata, and contract IDs all follow the selected network.
-      </Text>
+      <Text style={styles.eyebrow}>{t("settings.eyebrow")}</Text>
+      <Text style={styles.title}>{t("settings.title")}</Text>
+      <Text style={styles.subtitle}>{t("settings.subtitle")}</Text>
 
       <View style={styles.section}>
-        <Text style={styles.sectionLabel}>Appearance</Text>
+        <Text style={styles.sectionLabel}>{t("settings.appearance")}</Text>
         <View style={styles.buttonRow}>
           {(["system", "light", "dark"] as const).map((value) => (
             <Pressable
@@ -131,7 +132,7 @@ export default function SettingsScreen(): JSXIElement {
               style={[styles.networkButton, preference === value && styles.networkButtonActive]}
               onPress={() => setPreference(value)}
               accessibilityRole="button"
-              accessibilityLabel={`Use ${value} theme`}
+              accessibilityLabel={t("settings.useTheme", { theme: t(`settings.theme.${value}`) })}
               accessibilityState={{ selected: preference === value }}
             >
               <Text
@@ -140,52 +141,54 @@ export default function SettingsScreen(): JSXIElement {
                   preference === value && styles.networkButtonTextActive,
                 ]}
               >
-                {value[0].toUpperCase() + value.slice(1)}
+                {t(`settings.theme.${value}`)}
               </Text>
             </Pressable>
           ))}
         </View>
         <Text style={[styles.helperText, { color: theme.colors.text.secondary }]}>
-          Theme preference: {preference}
+          {t("settings.themePreference", { theme: t(`settings.theme.${preference}`) })}
         </Text>
       </View>
 
       {warning ? (
         <View style={styles.warningBox} accessibilityRole="alert">
-          <Text style={styles.warningTitle}>Mainnet warning</Text>
+          <Text style={styles.warningTitle}>{t("settings.mainnetWarning")}</Text>
           <Text style={styles.warningText}>{warning}</Text>
         </View>
       ) : null}
 
       <View style={styles.section}>
-        <Text style={styles.sectionLabel}>Network</Text>
+        <Text style={styles.sectionLabel}>{t("settings.network")}</Text>
         <View style={styles.buttonRow}>
           <Pressable
             style={[styles.networkButton, !isMainnet ? styles.networkButtonActive : null]}
             onPress={() => setSelectedNetwork("TESTNET")}
             accessibilityRole="button"
-            accessibilityLabel="Switch to Testnet"
+            accessibilityLabel={t("settings.switchToTestnet")}
           >
-            <Text style={[Styles.networkButtonText, !isMainnet && styles.networkButtonTextActive]}>
-              Testnet
+            <Text style={[styles.networkButtonText, !isMainnet && styles.networkButtonTextActive]}>
+              {t("settings.testnet")}
             </Text>
           </Pressable>
           <Pressable
-            style={[Styles.networkButton, isMainnet ? styles.networkButtonActive : null]}
+            style={[styles.networkButton, isMainnet ? styles.networkButtonActive : null]}
             onPress={() => setSelectedNetwork("MAINNET")}
             accessibilityRole="button"
-            accessibilityLabel="Switch to Mainnet"
+            accessibilityLabel={t("settings.switchToMainnet")}
           >
             <Text style={[styles.networkButtonText, isMainnet && styles.networkButtonTextActive]}>
-              Mainnet
+              {t("settings.mainnet")}
             </Text>
           </Pressable>
         </View>
-        <Text style={styles.helperText}>Active network: {network.label}</Text>
+        <Text style={styles.helperText}>
+          {t("settings.activeNetwork", { network: network.label })}
+        </Text>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionLabel}>RPC endpoint</Text>
+        <Text style={styles.sectionLabel}>{t("settings.rpcEndpoint")}</Text>
         <TextInput
           value={draftRpcUrl}
           onChangeText={setDraftRpcUrl}
@@ -194,30 +197,30 @@ export default function SettingsScreen(): JSXIElement {
           autoCapitalize="none"
           autoCorrect={false}
           style={styles.input}
-          accessibilityLabel="RPC endpoint"
+          accessibilityLabel={t("settings.rpcEndpoint")}
         />
         <View style={styles.buttonRow}>
           <Pressable
             style={styles.secondaryButton}
             onPress={handleReset}
             accessibilityRole="button"
-            accessibilityLabel="Reset RPC endpoint to default"
+            accessibilityLabel={t("settings.resetRpcLabel")}
           >
-            <Text style={styles.secondaryButtonText}>Reset default</Text>
+            <Text style={styles.secondaryButtonText}>{t("settings.resetDefault")}</Text>
           </Pressable>
           <Pressable
             style={styles.primaryButton}
             onPress={handleSaveRpc}
             accessibilityRole="button"
-            accessibilityLabel="Save RPC endpoint"
+            accessibilityLabel={t("settings.saveRpcLabel")}
           >
-            <Text style={styles.primaryButtonText}>Save RPC</Text>
+            <Text style={styles.primaryButtonText}>{t("settings.saveRpc")}</Text>
           </Pressable>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionLabel}>Indexer URL</Text>
+        <Text style={styles.sectionLabel}>{t("settings.indexerUrl")}</Text>
         <TextInput
           value={draftIndexerUrl}
           onChangeText={setDraftIndexerUrl}
@@ -227,30 +230,30 @@ export default function SettingsScreen(): JSXIElement {
           autoCorrect={false}
           keyboardType="url"
           style={styles.input}
-          accessibilityLabel="Custom indexer URL"
+          accessibilityLabel={t("settings.customIndexerUrl")}
         />
         <View style={styles.buttonRow}>
           <Pressable
             style={styles.secondaryButton}
             onPress={handleResetIndexerUrl}
             accessibilityRole="button"
-            accessibilityLabel="Reset indexer URL to default"
+            accessibilityLabel={t("settings.resetIndexerLabel")}
           >
-            <Text style={styles.secondaryButtonText}>Reset default</Text>
+            <Text style={styles.secondaryButtonText}>{t("settings.resetDefault")}</Text>
           </Pressable>
           <Pressable
             style={styles.primaryButton}
             onPress={handleSaveIndexerUrl}
             accessibilityRole="button"
-            accessibilityLabel="Save indexer URL"
+            accessibilityLabel={t("settings.saveIndexerLabel")}
           >
-            <Text style={styles.primaryButtonText}>Save Indexer</Text>
+            <Text style={styles.primaryButtonText}>{t("settings.saveIndexer")}</Text>
           </Pressable>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionLabel}>Contract ID</Text>
+        <Text style={styles.sectionLabel}>{t("settings.contractId")}</Text>
         <View style={styles.codeBox}>
           <Text style={styles.code}>{contractId}</Text>
         </View>
@@ -261,20 +264,62 @@ export default function SettingsScreen(): JSXIElement {
           style={styles.secondaryButton}
           onPress={() => router.push("/settings/blocked" as Parameters<typeof router.push>[0])}
           accessibilityRole="button"
-          accessibilityLabel="Manage blocked users"
+          accessibilityLabel={t("settings.manageBlocked")}
         >
-          <Text style={styles.secondaryButtonText}>Manage blocked users</Text>
+          <Text style={styles.secondaryButtonText}>{t("settings.manageBlocked")}</Text>
+        </Pressable>
+        {/* #2075 — the first-launch walkthrough can be replayed at any time. */}
+        <Pressable
+          style={[styles.secondaryButton, styles.stackedButton]}
+          onPress={() => router.push(onboardingRoute(true) as Parameters<typeof router.push>[0])}
+          accessibilityRole="button"
+          accessibilityLabel={t("settings.replayWalkthrough")}
+          accessibilityHint={t("settings.replayWalkthroughHint")}
+          testID="settings-replay-onboarding"
+        >
+          <Text style={styles.secondaryButtonText}>{t("settings.replayWalkthrough")}</Text>
         </Pressable>
       </View>
+
+      {/* #2076 — listed from the catalog registry; shown once a second locale ships. */}
+      {locales.length > 1 ? (
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>{t("settings.language")}</Text>
+          <View style={styles.buttonRow}>
+            {locales.map((entry) => (
+              <Pressable
+                key={entry.locale}
+                style={[
+                  styles.networkButton,
+                  locale === entry.locale && styles.networkButtonActive,
+                ]}
+                onPress={() => void setLocale(entry.locale)}
+                accessibilityRole="button"
+                accessibilityLabel={t("settings.useLanguage", { language: entry.name })}
+                accessibilityState={{ selected: locale === entry.locale }}
+              >
+                <Text
+                  style={[
+                    styles.networkButtonText,
+                    locale === entry.locale && styles.networkButtonTextActive,
+                  ]}
+                >
+                  {entry.name}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
 
       <View style={styles.section}>
         <Pressable
           style={styles.dangerButton}
           onPress={handleResetAll}
           accessibilityRole="button"
-          accessibilityLabel="Reset all network settings"
+          accessibilityLabel={t("settings.resetAll")}
         >
-          <Text style={styles.dangerButtonText}>Reset all network settings</Text>
+          <Text style={styles.dangerButtonText}>{t("settings.resetAll")}</Text>
         </Pressable>
       </View>
 
@@ -400,6 +445,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#0f172a",
+  },
+  stackedButton: {
+    flex: 0,
+    marginTop: 10,
   },
   secondaryButtonText: {
     color: "#e2e8f0",
