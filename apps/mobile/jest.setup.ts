@@ -115,6 +115,20 @@ jest.mock(
     )
 );
 
+// Native modules without a Jest build. SQLite gets the in-memory fake.
+jest.mock("react-native-webview", () => ({ WebView: () => null }));
+jest.mock("expo-sqlite", () => ({
+  openDatabaseSync: () => jest.requireActual("./jest.sqlite-fake").createFakeDb(),
+}));
+
+// Expo's ReadableStream polyfill does not work with Node's Request. axios probes
+// the pair on import, and the unhandled rejection can kill the Jest process.
+Object.defineProperty(globalThis, "ReadableStream", {
+  configurable: true,
+  writable: true,
+  value: jest.requireActual("node:stream/web").ReadableStream,
+});
+
 // Global test timeout
 jest.setTimeout(10000);
 

@@ -7,22 +7,22 @@ import {
   validateIndexerUrl,
 } from "../indexerConfig";
 
-const store = new Map<string, string>();
+const mockStore = new Map<string, string>();
 
 jest.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
   ALWAYS_THIS_DEVICE_ONLY: 2,
   setItemAsync: jest.fn(async (key: string, value: string) => {
-    store.set(key, value);
+    mockStore.set(key, value);
   }),
-  getItemAsync: jest.fn(async (key: string) => store.get(key) ?? null),
+  getItemAsync: jest.fn(async (key: string) => mockStore.get(key) ?? null),
   deleteItemAsync: jest.fn(async (key: string) => {
-    store.delete(key);
+    mockStore.delete(key);
   }),
 }));
 
 beforeEach(() => {
-  store.clear();
+  mockStore.clear();
   jest.clearAllMocks();
 });
 

@@ -12,6 +12,10 @@ jest.mock("./useWallet", () => ({
   useWallet: jest.fn(),
 }));
 
+jest.mock("./useSubmitTx", () => ({
+  useSubmitTx: () => jest.fn(() => Promise.resolve("HASH")),
+}));
+
 jest.mock("./useFeed", () => ({
   markFeedPostDeleted: jest.fn(),
 }));

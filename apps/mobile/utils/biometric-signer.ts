@@ -107,8 +107,7 @@ class BiometricSessionManager {
         };
       }
     } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : "Biometric authentication failed";
+      const errorMessage = err instanceof Error ? err.message : "Biometric authentication failed";
       return { success: false, error: errorMessage, fallbackToWalletConnect: true };
     }
   }
@@ -116,13 +115,21 @@ class BiometricSessionManager {
   async signWithBiometric(
     signFn: () => Promise<string>,
     promptMessage = "Authorize transaction with Face ID / Touch ID"
-  ): Promise<{ success: boolean; error?: string; txHash?: string; fallbackToWalletConnect?: boolean }> {
+  ): Promise<{
+    success: boolean;
+    error?: string;
+    txHash?: string;
+    fallbackToWalletConnect?: boolean;
+  }> {
     // Check if biometrics are required for transactions
     if (!this.requireForTransactions) {
       // If not required, just call the sign function directly
       try {
         const txHash = await signFn();
         return { success: true, txHash };
+      } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : "Transaction signing failed";
+        return { success: false, error: errorMessage };
       }
     }
 
@@ -141,8 +148,7 @@ class BiometricSessionManager {
       this.failureCount = 0;
       return { success: true, txHash };
     } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : "Transaction signing failed";
+      const errorMessage = err instanceof Error ? err.message : "Transaction signing failed";
       // On failure, increment failure count and invalidate session
       this.failureCount++;
       if (this.failureCount >= this.maxFailures) {

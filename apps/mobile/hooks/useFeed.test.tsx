@@ -269,6 +269,22 @@ describe("useFeed", () => {
     expect(mockedFetchAndCachePosts).toHaveBeenLastCalledWith(10, 10, true, "cursor-1");
   });
 
+  it("reports a failed first load and recovers on refresh (#2073)", async () => {
+    fakeBackend([new Error("network error"), page(1)]);
+    const { result } = renderHook(() => useFeed());
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(result.current.loading).toBe(false);
+    expect(result.current.posts).toEqual([]);
+
+    await act(async () => {
+      result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+    expect(result.current.error).toBeNull();
+  });
+
   // ── pull-to-refresh failure (#2064) ──────────────────────────────────────
 
   it("sets refreshError (not error) when a pull-to-refresh fails with cached posts on screen", async () => {
