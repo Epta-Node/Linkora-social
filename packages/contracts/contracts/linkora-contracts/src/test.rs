@@ -10034,6 +10034,47 @@ fn get_recent_posts_rejects_limit_over_max_page() {
 }
 
 #[test]
+fn bump_storage_entries_extends_existing_ttl_and_skips_missing_keys() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+    client.create_post(&author, &String::from_str(&env, "rent bump target"));
+
+    let contract_id = client.address.clone();
+    env.ledger().set_sequence_number(LEDGER_BUMP - 50);
+    let ttl_before = env.as_contract(&contract_id, || {
+        env.storage().persistent().get_ttl(&StorageKey::Post(1))
+    });
+    assert!(ttl_before < LEDGER_THRESHOLD);
+
+    let results = client.bump_storage_entries(&vec![
+        &env,
+        StorageKey::Post(1),
+        StorageKey::Post(999),
+    ]);
+    assert_eq!(results, vec![&env, true, false]);
+
+    let ttl_after = env.as_contract(&contract_id, || {
+        env.storage().persistent().get_ttl(&StorageKey::Post(1))
+    });
+    assert!(ttl_after >= LEDGER_THRESHOLD);
+}
+
+#[test]
+#[should_panic(expected = "batch size must not exceed 50")]
+fn bump_storage_entries_rejects_batches_over_limit() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let mut keys = Vec::new(&env);
+    for id in 1..=51 {
+        keys.push_back(StorageKey::Post(id));
+    }
+    client.bump_storage_entries(&keys);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #144)")]
 fn test_create_post_rate_limited() {
     let env = Env::default();

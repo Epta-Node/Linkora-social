@@ -174,6 +174,8 @@ const MAX_BATCH_POST_SIZE: u32 = 10;
 const MAX_BATCH_FOLLOW_SIZE: u32 = 10;
 /// Maximum raw post IDs scanned by `get_recent_posts` in one call.
 const MAX_RECENT_SCAN: u32 = 500;
+/// Maximum number of persistent storage keys accepted by one rent-bump call.
+const MAX_STORAGE_BUMP_BATCH_SIZE: u32 = 50;
 const MAX_CREDENTIAL_PROOF_DEPTH: u32 = 20;
 
 /// Maximum number of graph edges inspected by `get_suggested_follows` in one
@@ -6921,6 +6923,34 @@ impl LinkoraContract {
             (Self::get_pause_mask(env) & pause_bit(module)) == 0,
             ContractError::ContractPaused
         );
+    }
+
+    /// Extend the TTL of a bounded batch of persistent storage entries.
+    ///
+    /// Returns one boolean per input key, in input order: `true` means the
+    /// persistent entry existed and its TTL was extended; `false` means it
+    /// was absent (or is not in persistent storage) and was skipped. This is
+    /// permissionless and charges no application-level fee; callers pay only the
+    /// network's intrinsic transaction costs.
+    ///
+    /// Empty batches are a no-op. Batches larger than 50 keys are rejected.
+    pub fn bump_storage_entries(env: Env, keys: Vec<StorageKey>) -> Vec<bool> {
+        Self::bump_instance(&env);
+        Self::bump_instance(&env);
+        assert!(
+            keys.len() <= MAX_STORAGE_BUMP_BATCH_SIZE,
+            "batch size must not exceed 50"
+        );
+
+        let mut results = Vec::new(&env);
+        for key in keys.iter() {
+            let exists = env.storage().persistent().has(&key);
+            if exists {
+                Self::bump(&env, &key);
+            }
+            results.push_back(exists);
+        }
+        results
     }
 
     /// Extend the TTL of a persistent entry after every write and on every
