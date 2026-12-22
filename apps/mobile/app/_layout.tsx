@@ -2,6 +2,7 @@ import { Stack, useRouter } from "expo-router";
 import { useEffect } from "react";
 import { Linking } from "react-native";
 
+import { isPushEnabled } from "../notifications/featureFlag";
 import { setupNotificationListeners } from "../notifications/notificationHandler";
 import { registerForPushNotificationsAsync } from "../notifications/registerForPushNotifications";
 
@@ -108,7 +109,7 @@ function RootNavigator() {
     };
   }, [router]);
 
-  useEffect(() => setupNotificationListeners(), []);
+  useEffect(() => (isPushEnabled() ? setupNotificationListeners() : undefined), []);
 
   useEffect(() => {
     if (!connected || !address) {
