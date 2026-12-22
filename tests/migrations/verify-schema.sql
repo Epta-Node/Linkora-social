@@ -15,7 +15,7 @@ DECLARE
         'profiles', 'posts', 'follows', 'followers', 'following', 'follow_counts', 'tips', 'likes', 'pools',
         'indexer_cursor', 'indexer_state', 'raw_events', 'device_tokens',
         'sent_notifications', 'governance_proposals', 'governance_votes',
-        'reports', 'blocks', 'dm_keys', 'notification_preferences'
+        'reports', 'blocks', 'dm_keys', 'notification_preferences', 'pool_members'
     ];
     t TEXT;
 BEGIN

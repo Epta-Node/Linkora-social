@@ -17,6 +17,10 @@ function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
+/** Wallets that joined the pool in the enclosing `FROM pools` query. */
+const POOL_MEMBER_COUNT_SQL =
+  "(SELECT COUNT(*) FROM pool_members m WHERE m.pool_id = pools.pool_id)::int AS member_count";
+
 export class PostgresDatabase implements Database {
   private pool: Pool;
 
@@ -718,7 +722,8 @@ export class PostgresDatabase implements Database {
 
     const res = await this.pool.query(
       `
-      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger
+      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger,
+        ${POOL_MEMBER_COUNT_SQL}
       FROM pools
       ${whereExtra}
       ORDER BY created_ledger DESC, pool_id DESC
@@ -738,6 +743,7 @@ export class PostgresDatabase implements Database {
       threshold: Number(row.threshold),
       created_ledger: Number(row.created_ledger),
       updated_ledger: Number(row.updated_ledger),
+      member_count: Number(row.member_count ?? 0),
     }));
 
     let nextCursor: string | null = null;
@@ -918,7 +924,8 @@ export class PostgresDatabase implements Database {
   async getPool(pool_id: string): Promise<PoolModel | null> {
     const res = await this.pool.query(
       `
-      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger
+      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger,
+        ${POOL_MEMBER_COUNT_SQL}
       FROM pools
       WHERE pool_id = $1
       `,
@@ -935,6 +942,7 @@ export class PostgresDatabase implements Database {
       threshold: Number(row.threshold),
       created_ledger: Number(row.created_ledger),
       updated_ledger: Number(row.updated_ledger),
+      member_count: Number(row.member_count ?? 0),
     };
   }
 
@@ -981,7 +989,8 @@ export class PostgresDatabase implements Database {
 
     const res = await this.pool.query(
       `
-      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger
+      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger,
+        ${POOL_MEMBER_COUNT_SQL}
       FROM pools
       WHERE pool_id ILIKE $1 ESCAPE '\\'
         OR token ILIKE $1 ESCAPE '\\'
@@ -1002,6 +1011,7 @@ export class PostgresDatabase implements Database {
       threshold: Number(row.threshold),
       created_ledger: Number(row.created_ledger),
       updated_ledger: Number(row.updated_ledger),
+      member_count: Number(row.member_count ?? 0),
     }));
 
     return { pools, total };

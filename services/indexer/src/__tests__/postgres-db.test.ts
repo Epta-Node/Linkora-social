@@ -109,6 +109,7 @@ describe("PostgresDatabase search", () => {
               threshold: 1,
               created_ledger: 10,
               updated_ledger: 11,
+              member_count: 4,
             },
           ],
         }),
@@ -122,6 +123,7 @@ describe("PostgresDatabase search", () => {
     expect(pool.query.mock.calls[1][1]).toEqual(["%comm\\%%", "comm%", 0, 5]);
     expect(result.total).toBe(1);
     expect(result.pools[0].balance).toBe(BigInt("5000000000"));
+    expect(result.pools[0].member_count).toBe(4);
   });
 });
 

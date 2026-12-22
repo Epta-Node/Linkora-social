@@ -70,6 +70,8 @@ export interface Pool {
   threshold: number;
   created_ledger: number;
   updated_ledger: number;
+  /** Wallets that joined the pool. Derived on read; ignored on writes. */
+  member_count?: number;
 }
 
 export interface PoolAnalytics {

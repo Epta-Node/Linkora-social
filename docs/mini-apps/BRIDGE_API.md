@@ -7,16 +7,21 @@ declared, and signing or posting always requires a fresh user approval.
 The examples below use the public bridge shape returned by
 `apps/mobile/mini-apps/bridge.ts`.
 
+The bridge is versioned. See [`BRIDGE_VERSIONING.md`](./BRIDGE_VERSIONING.md) for
+the version scheme, feature negotiation and the deprecation policy.
+
 ## Methods and permissions
 
-| Method                        | Permission             | Result                                |
-| ----------------------------- | ---------------------- | ------------------------------------- |
-| `wallet.getAddress()`         | none                   | Connected public Stellar address      |
-| `wallet.signTransaction(xdr)` | `wallet.sign`          | Signed XDR, or `UserRejectedError`    |
-| `post.create(content)`        | `post.create`          | New post ID, or `null` when cancelled |
-| `tip.send({ recipient, amount, asset?, postId? })` | `tip.send` | `{ txHash, recipient, amount, asset }`, or `UserRejected` / `UserRejectedError` when cancelled |
-| `social.getFollowers({ address })` | `social.getFollowers` | Array of follower addresses |
-| `social.getFollowing({ address })` | `social.getFollowing` | Array of followed addresses |
+| Method                                             | Permission            | Result                                                                                         |
+| -------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------- |
+| `wallet.getAddress()`                              | none                  | Connected public Stellar address                                                               |
+| `wallet.signTransaction(xdr)`                      | `wallet.sign`         | Signed XDR, or `UserRejectedError`                                                             |
+| `post.create(content)`                             | `post.create`         | New post ID, or `null` when cancelled                                                          |
+| `tip.send({ recipient, amount, asset?, postId? })` | `tip.send`            | `{ txHash, recipient, amount, asset }`, or `UserRejected` / `UserRejectedError` when cancelled |
+| `social.getFollowers({ address })`                 | `social.getFollowers` | Array of follower addresses                                                                    |
+| `social.getFollowing({ address })`                 | `social.getFollowing` | Array of followed addresses                                                                    |
+| `bridge.getVersion()`                              | none                  | `{ version, methods, deprecated }`                                                             |
+| `pools.list({ limit?, cursor? })`                  | `pools.list`          | `{ pools, nextCursor }`                                                                        |
 
 The older message-oriented host adapter exposes the same capabilities as
 `wallet.getAddress`, `wallet.sign`, `profile.get`, `profile.update`,
@@ -95,6 +100,34 @@ console.log(followers, following);
 const followers: string[] = await linkora.call("social.getFollowers", { address });
 const following: string[] = await linkora.call("social.getFollowing", { address });
 ```
+
+## Pool statistics
+
+`pools.list` reads public community pool data from the Linkora indexer, newest
+pool first. It shows no approval prompt.
+
+- Params: `{ limit?: number, cursor?: string }`. `limit` is 1–50 and defaults to 20.
+- Returns: `Promise<{ pools: Pool[], nextCursor: string | null }>`. Pass
+  `nextCursor` back as `cursor` to get the next page; `null` means there is none.
+- No pools: returns `{ pools: [], nextCursor: null }`
+- Invalid params: rejects with `InvalidParams`
+- Network/HTTP failure: rejects with `MethodUnavailable`
+
+| `Pool` field  | Type             | Meaning                                                                  |
+| ------------- | ---------------- | ------------------------------------------------------------------------ |
+| `poolId`      | `string`         | Pool identifier. Chosen by its creator, so treat it as untrusted text    |
+| `asset`       | `string`         | Contract address of the pool's token                                     |
+| `balance`     | `string`         | Current balance in the asset's smallest unit                             |
+| `memberCount` | `number \| null` | Wallets that joined the pool; `null` when the indexer does not report it |
+| `adminCount`  | `number`         | Number of pool admins                                                    |
+| `threshold`   | `number`         | Admin approvals needed for a withdrawal                                  |
+
+```js
+const { pools, nextCursor } = await linkora.call("pools.list", { limit: 20 });
+```
+
+See [`examples/mini-apps/pool-stats`](../../examples/mini-apps/pool-stats/README.md)
+for a complete app.
 
 ## Error handling
 

@@ -34,6 +34,7 @@ import {
   handlePoolWithdraw,
   handlePoolAdminAdded,
   handlePoolAdminRemoved,
+  handlePoolJoined,
 } from "./handlers/pool";
 import { Database } from "./db";
 import { dispatchNotificationForBusEvent } from "./notifications/events";
@@ -57,6 +58,10 @@ const TOPIC_PROFILE_SET = "profile_set";
 const TOPIC_POST_CREATED = "post_created";
 const TOPIC_POST_DELETED = "post_deleted";
 const TOPIC_PROFILE_DELETED = "profile_deleted";
+const TOPIC_POOL_JOINED = "pool_joined";
+// Soroban derives the topic from the struct name, so this is what the deployed
+// contract actually emits for `PoolJoinedEvent`.
+const TOPIC_POOL_JOINED_EVENT = "pool_joined_event";
 
 export const DOMAIN_EVENT_TOPICS = {
   profiles: {
@@ -229,6 +234,8 @@ export function createDomainProcessor(
           case "pool_withdraw":
           case "pool_admin_added":
           case "pool_admin_removed":
+          case TOPIC_POOL_JOINED:
+          case TOPIC_POOL_JOINED_EVENT:
             await cache.invalidate(CacheKeys.poolListPattern());
             break;
 
@@ -657,6 +664,22 @@ export function createDomainProcessor(
           removed_admin,
           ledger: event.ledgerSequence,
         });
+        break;
+      }
+
+      case TOPIC_POOL_JOINED:
+      case TOPIC_POOL_JOINED_EVENT: {
+        // Every field is a topic: [name, version, pool_id, member].
+        const pool_id = asString(data.pool_id ?? decodedTopics[2]);
+        const member = asString(data.member ?? decodedTopics[3]);
+        if (!pool_id || !member) {
+          throw new MalformedEventValueError("PoolJoined event is missing pool_id or member", {
+            pool_id,
+            member,
+          });
+        }
+
+        await handlePoolJoined(client, { pool_id, member, ledger: event.ledgerSequence });
         break;
       }
 

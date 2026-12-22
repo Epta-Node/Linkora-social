@@ -7,12 +7,14 @@
  *  - PoolWithdrawEvent  → decreases pool balance
  *  - PoolAdminAddedEvent   → appends an admin to the pool's admin list
  *  - PoolAdminRemovedEvent → removes an admin from the pool's admin list
+ *  - PoolJoinedEvent    → records a wallet as a member of the pool
  *
  * All handlers are idempotent when the caller enforces a ledger watermark
  * to prevent event replay.
  */
 
 import { Database } from "../db";
+import { PgClientLike } from "../pipeline";
 
 export interface PoolCreatedEvent {
   pool_id: string;
@@ -46,6 +48,12 @@ export interface PoolAdminAddedEvent {
 export interface PoolAdminRemovedEvent {
   pool_id: string;
   removed_admin: string;
+  ledger: number;
+}
+
+export interface PoolJoinedEvent {
+  pool_id: string;
+  member: string;
   ledger: number;
 }
 
@@ -156,4 +164,22 @@ export async function handlePoolAdminRemoved(
   }
 
   await db.removePoolAdmin(event.pool_id, event.removed_admin, event.ledger);
+}
+
+/**
+ * Handle a PoolJoined event.
+ *
+ * Writes through the pipeline's transaction client so the membership commits
+ * with the rest of the batch. Replaying the event is a no-op.
+ */
+export async function handlePoolJoined(
+  client: Pick<PgClientLike, "query">,
+  event: PoolJoinedEvent
+): Promise<void> {
+  await client.query(
+    `INSERT INTO pool_members (pool_id, member, joined_ledger)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (pool_id, member) DO NOTHING`,
+    [event.pool_id, event.member, event.ledger]
+  );
 }

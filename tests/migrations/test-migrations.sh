@@ -386,6 +386,7 @@ SENTINEL_TABLES=(
     "blocks"
     "dm_keys"
     "notification_preferences"
+    "pool_members"
 )
 
 GUARD_OK=1

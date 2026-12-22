@@ -52,12 +52,12 @@ The manifest must validate against
 [`manifest.schema.json`](./manifest.schema.json). It must be a JSON object with
 these required fields:
 
-| Field | Requirement |
-| --- | --- |
-| `name` | 1–50 characters. |
-| `version` | `MAJOR.MINOR.PATCH` numeric semantic version, for example `1.2.0`. The current schema does not accept prerelease or build metadata suffixes. |
-| `entryPoint` | String identifying the app page to load. Use a stable HTTPS URL for hosted apps; reviewers verify where it resolves and that it remains on the reviewed origin. |
-| `permissions` | Array of unique permission identifiers from the list below. An app should request only what it uses. |
+| Field         | Requirement                                                                                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | 1–50 characters.                                                                                                                                                |
+| `version`     | `MAJOR.MINOR.PATCH` numeric semantic version, for example `1.2.0`. The current schema does not accept prerelease or build metadata suffixes.                    |
+| `entryPoint`  | String identifying the app page to load. Use a stable HTTPS URL for hosted apps; reviewers verify where it resolves and that it remains on the reviewed origin. |
+| `permissions` | Array of unique permission identifiers from the list below. An app should request only what it uses.                                                            |
 
 Optional fields are `description` (up to 200 characters) and `icon` (a URL to
 the app icon). Additional properties are rejected. Keep metadata accurate and
@@ -80,12 +80,15 @@ closed.
 
 The manifest schema currently allows these permissions:
 
-| Permission | Intended capability | Review and user-consent expectation |
-| --- | --- | --- |
-| `wallet.read` | Read the connected wallet's public address or other explicitly exposed, non-secret wallet information. | Must not expose a seed phrase, private key, signing secret, authentication token, or unrelated wallet data. Ask only for the public data the feature needs. |
-| `wallet.sign` | Request a wallet signature for a specific transaction or payload. | Signing must require a clear, fresh user confirmation for the action and show enough detail for the user to understand what they are approving. Rejection must cancel the operation. |
-| `profile.read` | Read the minimum public profile information needed by the app. | Must not expose bearer credentials, session tokens, private profile data, or data belonging to another user. |
-| `post.create` | Submit content as a Linkora post on the user's behalf. | Show the proposed content and require confirmation before submission. The user must be able to review or cancel it. |
+| Permission                                   | Intended capability                                                                                    | Review and user-consent expectation                                                                                                                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `wallet.read`                                | Read the connected wallet's public address or other explicitly exposed, non-secret wallet information. | Must not expose a seed phrase, private key, signing secret, authentication token, or unrelated wallet data. Ask only for the public data the feature needs.                          |
+| `wallet.sign`                                | Request a wallet signature for a specific transaction or payload.                                      | Signing must require a clear, fresh user confirmation for the action and show enough detail for the user to understand what they are approving. Rejection must cancel the operation. |
+| `profile.read`                               | Read the minimum public profile information needed by the app.                                         | Must not expose bearer credentials, session tokens, private profile data, or data belonging to another user.                                                                         |
+| `post.create`                                | Submit content as a Linkora post on the user's behalf.                                                 | Show the proposed content and require confirmation before submission. The user must be able to review or cancel it.                                                                  |
+| `tip.send`                                   | Request a tip to a Stellar address.                                                                    | The host confirms the recipient and amount for every tip. Cancelling must not submit anything.                                                                                       |
+| `social.getFollowers`, `social.getFollowing` | Read the public follow graph of an address.                                                            | Read-only public data. Use it only for the feature described in the submission.                                                                                                      |
+| `pools.list`                                 | Read public community pool statistics.                                                                 | Read-only public data. No confirmation is shown.                                                                                                                                     |
 
 Permission rules:
 
@@ -120,7 +123,13 @@ privileged data or actions.
 
 Maintainers review the submitted version, including its manifest, source or
 build, entry point, and requested permissions. Review may include static
-inspection and running the app in a supported host. Reviewers assess:
+inspection and running the app in a supported host.
+
+Reviewers record the result with the [review checklist](./REVIEW_CHECKLIST.md),
+which turns the criteria below into a copyable Markdown template. Going through
+it before you submit is the quickest way to avoid a round of changes.
+
+Reviewers assess:
 
 - **Identity and purpose:** the publisher and app purpose are clear, and the
   app does what its listing says.
