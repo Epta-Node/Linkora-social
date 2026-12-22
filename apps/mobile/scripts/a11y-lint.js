@@ -5,7 +5,8 @@
  * Walks every .tsx file in the app source folders and reports interactive
  * React Native elements (Pressable / Touchable* / Button-like components)
  * that are missing an `accessibilityLabel` (or `aria-label`) or an
- * `accessibilityRole` (or `role`).
+ * `accessibilityRole` (or `role`). Text inputs and switches carry their own
+ * role, so only their label is required.
  *
  * Uses the TypeScript compiler API, so it understands real JSX rather than
  * matching text. Elements that spread props (`{...rest}`) are skipped because
@@ -31,6 +32,9 @@ const INTERACTIVE_TAGS = new Set([
   "TouchableWithoutFeedback",
   "TouchableNativeFeedback",
 ]);
+
+/** Inputs that must expose a label; React Native supplies their role. */
+const INPUT_TAGS = new Set(["TextInput", "SheetTextInput", "BottomSheetTextInput", "Switch"]);
 
 const LABEL_PROPS = new Set([
   "accessibilityLabel",
@@ -70,7 +74,8 @@ function auditFile(file) {
   function visit(node) {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const name = tagName(node);
-      if (name && INTERACTIVE_TAGS.has(name)) {
+      const isInput = INPUT_TAGS.has(name);
+      if (name && (isInput || INTERACTIVE_TAGS.has(name))) {
         let hasLabel = false;
         let hasRole = false;
         let hasSpread = false;
@@ -97,7 +102,7 @@ function auditFile(file) {
         if (!hasSpread && !hidden) {
           const missing = [];
           if (!hasLabel) missing.push("accessibilityLabel");
-          if (!hasRole) missing.push("accessibilityRole");
+          if (!hasRole && !isInput) missing.push("accessibilityRole");
           if (missing.length > 0) {
             const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
             violations.push({
@@ -142,4 +147,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { auditFile, collectFiles, INTERACTIVE_TAGS };
+module.exports = { auditFile, collectFiles, INTERACTIVE_TAGS, INPUT_TAGS };

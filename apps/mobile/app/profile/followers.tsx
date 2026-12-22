@@ -28,7 +28,11 @@ export default function FollowersScreen() {
   if (loading && users.length === 0) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color={theme.colors.brand.primary} />
+        <ActivityIndicator
+          size="large"
+          color={theme.colors.brand.primary}
+          accessibilityLabel="Loading followers"
+        />
       </View>
     );
   }

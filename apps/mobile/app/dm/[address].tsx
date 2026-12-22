@@ -317,6 +317,7 @@ export default function DirectMessageScreen() {
           value={newMessage}
           onChangeText={handleTextChange}
           placeholder="Type a message..."
+          accessibilityLabel="Message"
           multiline
           maxLength={500}
           editable={!loading && !!dmService}

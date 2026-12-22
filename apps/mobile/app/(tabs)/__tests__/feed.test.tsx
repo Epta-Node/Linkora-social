@@ -214,4 +214,21 @@ describe("Feed screen (#1851)", () => {
     render(<FeedScreen />);
     expect(screen.queryByTestId("feed-refresh-error-banner")).toBeNull();
   });
+
+  it("reads the banners before the feed and labels every action (#2072)", () => {
+    mockNetwork = { isOffline: true };
+    mockFeed = {
+      posts,
+      refreshError: "Couldn't refresh. Showing cached content.",
+      loadMoreError: "Could not load more posts.",
+    };
+    render(<FeedScreen />);
+
+    expect(screen.UNSAFE_root).toHaveNoA11yViolations();
+    expect(screen.UNSAFE_root).toHaveFocusOrder([
+      "Refresh the feed",
+      "Dismiss refresh error",
+      "Retry loading more posts",
+    ]);
+  });
 });

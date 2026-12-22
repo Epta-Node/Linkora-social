@@ -154,6 +154,7 @@ export default function PostDetailScreen() {
           <ActivityIndicator
             size="large"
             color={theme.colors.brand.primary}
+            accessibilityLabel="Loading post"
             testID="post-detail-loading"
           />
         </View>

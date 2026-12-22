@@ -34,7 +34,11 @@ export function ErrorState({
     >
       {inline ? null : (
         <>
-          <View style={styles.iconContainer}>
+          <View
+            style={styles.iconContainer}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
             <Text style={styles.iconText}>!</Text>
           </View>
           <Text style={styles.title}>{title}</Text>

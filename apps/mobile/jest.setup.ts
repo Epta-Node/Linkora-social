@@ -1,5 +1,6 @@
 // Jest setup for React Native testing
 import "react-native-gesture-handler/jestSetup";
+import { findInaccessibleTouchables, getFocusOrder, type A11yNode } from "./utils/a11y";
 
 // react-native-reanimated v4's own mock.js pulls in react-native-worklets' real
 // native-module bootstrap, which throws outside a device/simulator. Stub both
@@ -164,3 +165,24 @@ jest.mock(
   }),
   { virtual: true }
 );
+
+// Accessibility assertions, available in every suite (types/jest-a11y.d.ts).
+expect.extend({
+  toHaveNoA11yViolations(root: A11yNode) {
+    const violations = findInaccessibleTouchables(root);
+    return {
+      pass: violations.length === 0,
+      message: () =>
+        violations.length === 0
+          ? "Expected unlabelled interactive elements, but found none"
+          : `Found interactive elements without a label or role:\n${this.utils.printReceived(violations)}`,
+    };
+  },
+  toHaveFocusOrder(root: A11yNode, expected: string[]) {
+    const order = getFocusOrder(root);
+    return {
+      pass: this.equals(order, expected),
+      message: () => this.utils.printDiffOrStringify(expected, order, "Expected", "Received", true),
+    };
+  },
+});

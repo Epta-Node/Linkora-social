@@ -60,7 +60,11 @@ export default function ProfileDetailScreen() {
   if (loading) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color={theme.colors.brand.primary} />
+        <ActivityIndicator
+          size="large"
+          color={theme.colors.brand.primary}
+          accessibilityLabel="Loading profile"
+        />
       </View>
     );
   }

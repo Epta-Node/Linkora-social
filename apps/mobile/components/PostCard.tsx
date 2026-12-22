@@ -204,6 +204,9 @@ export function PostCard(props: PostCardProps) {
       >
         <Animated.View
           style={[styles.card, tipPanelOpen && { transform: [{ translateX: -TIP_PANEL_WIDTH }] }]}
+          // The open tip panel covers the card, so keep focus out of it.
+          accessibilityElementsHidden={tipPanelOpen}
+          importantForAccessibility={tipPanelOpen ? "no-hide-descendants" : "auto"}
         >
           <View style={styles.header}>
             <Pressable
@@ -281,7 +284,15 @@ export function PostCard(props: PostCardProps) {
                 </View>
               </View>
             </Pressable>
-            <Text style={styles.stat}>💰 {post.tip_total.toFixed(2)}</Text>
+            {/* The swipe gesture is not available to screen readers; this is. */}
+            <Pressable
+              onPress={() => setTipPanelOpen(true)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`Tip post, ${post.tip_total.toFixed(2)} XLM received`}
+            >
+              <Text style={styles.stat}>💰 {post.tip_total.toFixed(2)}</Text>
+            </Pressable>
           </View>
           {isOffline && <Text style={styles.offlineHint}>Unavailable while offline</Text>}
         </Animated.View>
@@ -290,18 +301,30 @@ export function PostCard(props: PostCardProps) {
       {tipPanelOpen && (
         <View style={styles.tipPanel} testID="tip-panel">
           <View style={styles.tipPanelHeader}>
-            <Text style={styles.tipPanelTitle}>Tip this post</Text>
-            <Pressable onPress={closeTipPanel} disabled={tipPending}>
+            <Text style={styles.tipPanelTitle} accessibilityRole="header">
+              Tip this post
+            </Text>
+            <Pressable
+              onPress={closeTipPanel}
+              disabled={tipPending}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close tip options"
+              accessibilityState={{ disabled: tipPending }}
+            >
               <Text style={styles.tipPanelClose}>✕</Text>
             </Pressable>
           </View>
-          <View style={styles.tipPanelOptions}>
+          <View style={styles.tipPanelOptions} accessibilityRole="radiogroup">
             {QUICK_TIPS.map((amount) => (
               <Pressable
                 key={amount}
                 style={[styles.tipOption, amount === tipAmount && styles.tipOptionSelected]}
                 onPress={() => selectTipAmount(amount)}
                 disabled={tipPending}
+                accessibilityRole="radio"
+                accessibilityLabel={`Tip ${amount} XLM`}
+                accessibilityState={{ checked: amount === tipAmount, disabled: tipPending }}
               >
                 <Text style={styles.tipOptionText}>{amount} XLM</Text>
               </Pressable>
@@ -313,6 +336,9 @@ export function PostCard(props: PostCardProps) {
                 setCustomTipOpen(true);
               }}
               disabled={tipPending}
+              accessibilityRole="button"
+              accessibilityLabel="Enter a custom tip amount"
+              accessibilityState={{ disabled: tipPending }}
             >
               <Text style={styles.tipOptionText}>Custom</Text>
             </Pressable>
@@ -330,6 +356,10 @@ export function PostCard(props: PostCardProps) {
             style={[styles.tipPanelConfirm, !canTip && styles.tipPanelConfirmDisabled]}
             onPress={() => void handleConfirmTip()}
             disabled={!canTip}
+            accessibilityRole="button"
+            accessibilityLabel={tipAmount === null ? "Send tip" : `Send ${tipAmount} XLM tip`}
+            accessibilityHint={tipAmount === null ? "Choose an amount first" : undefined}
+            accessibilityState={{ disabled: !canTip, busy: tipPending }}
           >
             <Text style={styles.tipPanelConfirmText}>{tipPending ? "Confirming..." : "Tip"}</Text>
           </Pressable>

@@ -36,7 +36,11 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
 
   return (
     <View style={styles.container} testID={testID}>
-      <View style={styles.iconContainer}>
+      <View
+        style={styles.iconContainer}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
         <Text style={styles.icon}>📭</Text>
       </View>
       <Text style={styles.title}>{title}</Text>
