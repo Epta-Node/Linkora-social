@@ -18,10 +18,6 @@ import { useDraft } from "@/hooks/useDraft";
 import { toast } from "@/lib/toast";
 import { getErrorMessage } from "@/lib/errorClassifier";
 
-const MAX_CONTENT_LENGTH = 280;
-const AMBER_THRESHOLD = 50;
-const RED_THRESHOLD = 10;
-
 const RPC_URL = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org";
 const NETWORK_PASSPHRASE =
   process.env.NEXT_PUBLIC_NETWORK_PASSPHRASE ?? "Test SDF Network ; September 2015";
@@ -76,21 +72,24 @@ export function PostComposeModal({ isOpen, onClose, publicKey }: PostComposeModa
     return () => window.removeEventListener("keydown", handleEscape);
   }, [isOpen, onClose, publishState.status]);
 
-  const handleDraftChange = useCallback((content: string, linkUrl?: string) => {
-    saveDraft(content, linkUrl);
-    setAutoSaveStatus("saving");
+  const handleDraftChange = useCallback(
+    (content: string, linkUrl?: string) => {
+      saveDraft(content, linkUrl);
+      setAutoSaveStatus("saving");
 
-    if (autoSaveTimeoutRef.current) {
-      clearTimeout(autoSaveTimeoutRef.current);
-    }
+      if (autoSaveTimeoutRef.current) {
+        clearTimeout(autoSaveTimeoutRef.current);
+      }
 
-    autoSaveTimeoutRef.current = setTimeout(() => {
-      setAutoSaveStatus("saved");
       autoSaveTimeoutRef.current = setTimeout(() => {
-        setAutoSaveStatus("idle");
-      }, 2000);
-    }, 500);
-  }, [saveDraft]);
+        setAutoSaveStatus("saved");
+        autoSaveTimeoutRef.current = setTimeout(() => {
+          setAutoSaveStatus("idle");
+        }, 2000);
+      }, 500);
+    },
+    [saveDraft]
+  );
 
   useEffect(() => {
     return () => {
@@ -207,7 +206,12 @@ export function PostComposeModal({ isOpen, onClose, publicKey }: PostComposeModa
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-label="Compose post">
+    <div
+      className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Compose post"
+    >
       <div className="bg-[var(--muted)] border border-[var(--border)] rounded-2xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <header className="flex items-center justify-between px-4 md:px-6 py-3 md:py-4 border-b border-[var(--border)]">
@@ -228,7 +232,9 @@ export function PostComposeModal({ isOpen, onClose, publicKey }: PostComposeModa
               <div className="text-xs text-[var(--text-muted)] mt-1 flex items-center gap-1">
                 {autoSaveStatus === "saving" && (
                   <>
-                    <span className="animate-pulse" aria-hidden="true">⏳</span>
+                    <span className="animate-pulse" aria-hidden="true">
+                      ⏳
+                    </span>
                     <span>Saving draft...</span>
                   </>
                 )}
@@ -269,21 +275,34 @@ export function PostComposeModal({ isOpen, onClose, publicKey }: PostComposeModa
 
           {/* Status Messages */}
           {publishState.status === "awaiting_signature" && (
-            <div className="bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 rounded-xl p-3 text-sm flex items-center gap-2" role="status">
-              <span className="animate-pulse" aria-hidden="true">⏳</span>
+            <div
+              className="bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 rounded-xl p-3 text-sm flex items-center gap-2"
+              role="status"
+            >
+              <span className="animate-pulse" aria-hidden="true">
+                ⏳
+              </span>
               <span>Waiting for Freighter wallet signing...</span>
             </div>
           )}
 
           {publishState.status === "submitting" && (
-            <div className="bg-blue-500/10 border border-blue-500/20 text-blue-500 rounded-xl p-3 text-sm flex items-center gap-2" role="status">
-              <span className="animate-spin" aria-hidden="true">🔄</span>
+            <div
+              className="bg-blue-500/10 border border-blue-500/20 text-blue-500 rounded-xl p-3 text-sm flex items-center gap-2"
+              role="status"
+            >
+              <span className="animate-spin" aria-hidden="true">
+                🔄
+              </span>
               <span>Submitting transaction to Stellar blockchain...</span>
             </div>
           )}
 
           {publishState.status === "success" && (
-            <div className="bg-green-500/10 border border-green-500/20 text-green-500 rounded-xl p-3 text-sm flex flex-col gap-2" role="status">
+            <div
+              className="bg-green-500/10 border border-green-500/20 text-green-500 rounded-xl p-3 text-sm flex flex-col gap-2"
+              role="status"
+            >
               <div className="flex items-center gap-2">
                 <span aria-hidden="true">✅</span>
                 <span>Post published successfully! Redirecting...</span>
@@ -302,7 +321,10 @@ export function PostComposeModal({ isOpen, onClose, publicKey }: PostComposeModa
           )}
 
           {publishState.status === "error" && (
-            <div className="bg-red-500/10 border border-red-500/20 text-red-500 rounded-xl p-3 text-sm flex flex-col gap-2" role="alert">
+            <div
+              className="bg-red-500/10 border border-red-500/20 text-red-500 rounded-xl p-3 text-sm flex flex-col gap-2"
+              role="alert"
+            >
               <div className="flex items-center gap-2">
                 <span aria-hidden="true">⚠️</span>
                 <span className="break-all">{publishState.errorMsg}</span>

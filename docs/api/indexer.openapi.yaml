@@ -619,7 +619,6 @@ paths:
         "400":
           $ref: "#/components/responses/ValidationError"
 
-
   # ── Webhooks ────────────────────────────────────────────────────────────────
   /api/webhooks:
     post:
@@ -1469,7 +1468,7 @@ components:
   schemas:
     Profile:
       type: object
-      required: [address, username, creator_token, updated_ledger]
+      required: [address, username, creator_token, updated_ledger, follower_count, following_count]
       properties:
         address:
           type: string
@@ -1481,7 +1480,10 @@ components:
           type: integer
         follower_count:
           type: integer
-          description: Follower count included by profile search results.
+          description: Denormalized number of accounts following this profile.
+        following_count:
+          type: integer
+          description: Denormalized number of accounts this profile follows.
 
     ProfileList:
       type: object
@@ -1609,6 +1611,10 @@ components:
           type: integer
         updated_ledger:
           type: integer
+        member_count:
+          type: integer
+          minimum: 0
+          description: Number of wallets that joined the pool.
 
     ChainEvent:
       type: object

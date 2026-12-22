@@ -31,7 +31,16 @@
       "type": "array",
       "items": {
         "type": "string",
-        "enum": ["wallet.read", "wallet.sign", "profile.read", "post.create"]
+        "enum": [
+          "wallet.read",
+          "wallet.sign",
+          "profile.read",
+          "post.create",
+          "tip.send",
+          "social.getFollowers",
+          "social.getFollowing",
+          "pools.list"
+        ]
       },
       "uniqueItems": true,
       "description": "List of permission scopes requested by the mini app"

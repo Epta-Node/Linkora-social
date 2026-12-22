@@ -1,0 +1,7 @@
+{
+  "name": "Pool Stats",
+  "version": "1.0.0",
+  "description": "Browse Linkora community pools with their member counts and balances.",
+  "entryPoint": "index.html",
+  "permissions": ["pools.list"]
+}

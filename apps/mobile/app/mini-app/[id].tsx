@@ -3,9 +3,26 @@ import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } fr
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { WebView } from "react-native-webview";
 
-import { createMiniAppBridge, registerPendingRequest } from "../../mini-apps/bridge";
-import { BridgePermission } from "../../mini-apps/permissions";
+import {
+  createMiniAppBridge,
+  registerPendingRequest,
+  type NormalizedTipSendParams,
+} from "../../mini-apps/bridge";
+import { BridgeError, BridgePermission } from "../../mini-apps/permissions";
+import { TipConfirmSheet } from "../../mini-apps/TipConfirmSheet";
 import { useInstalledApps } from "../../mini-apps/store";
+import { useWallet } from "../../hooks/useWallet";
+import { useSubmitTx } from "../../hooks/useSubmitTx";
+
+const DEFAULT_XLM_TOKEN_ADDRESS = "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGZXG5CHCGZXG5CHCGZXG5";
+
+/** Convert a positive decimal display amount (<= 7 decimal places) into integer stroops. */
+function amountToStroops(amount: string): string {
+  const [wholePart = "0", fracPart = ""] = amount.split(".");
+  const paddedFrac = fracPart.padEnd(7, "0").slice(0, 7);
+  const stroops = BigInt(wholePart) * 10_000_000n + BigInt(paddedFrac);
+  return stroops.toString();
+}
 
 const BRIDGE_INJECTION = `
 (function() {
@@ -21,15 +38,33 @@ const BRIDGE_INJECTION = `
         window.ReactNativeWebView.postMessage(JSON.stringify({id: id, method: method, payload: payload}));
       });
     },
+    getVersion: function() {
+      return this.call("bridge.getVersion");
+    },
+    tip: {
+      send: function(params) {
+        return window.LinkoraBridge.call("tip.send", params);
+      }
+    },
     _handleResponse: function(id, error, result) {
       var self = this;
       var cb = self._callbacks[id];
       if (!cb) return;
       delete self._callbacks[id];
-      if (error) cb.reject(new Error(error));
-      else cb.resolve(result);
+      if (error) {
+        var err = new Error(typeof error === "string" ? error : (error.message || "Bridge call failed"));
+        if (error && typeof error === "object" && error.code) {
+          err.code = error.code;
+        }
+        cb.reject(err);
+      } else {
+        cb.resolve(result);
+      }
     }
   };
+  if (!window.LinkoraSDK) {
+    window.LinkoraSDK = window.LinkoraBridge;
+  }
 })();
 true;
 `;
@@ -63,16 +98,46 @@ export default function MiniAppHostScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const { apps } = useInstalledApps();
+  const { address: walletAddress } = useWallet();
+  const submitTx = useSubmitTx();
   const app = useMemo(() => apps.find((a) => a.id === id), [apps, id]);
   const allowedOrigin = useMemo(() => (app ? originOf(app.entry) : null), [app]);
 
-  // #1552 — native confirmation sheet for every wallet.* and post.create
-  // call, shown fresh at each call site (never cached from install time).
-  // Dismissing/denying resolves false, which the bridge turns into a
-  // rejected promise back to the mini app.
+  const [pendingTipConfirm, setPendingTipConfirm] = useState<{
+    params: NormalizedTipSendParams;
+    resolve: (approved: boolean) => void;
+  } | null>(null);
+
+  const handleTipConfirm = useCallback(() => {
+    setPendingTipConfirm((current) => {
+      current?.resolve(true);
+      return null;
+    });
+  }, []);
+
+  const handleTipCancel = useCallback(() => {
+    setPendingTipConfirm((current) => {
+      current?.resolve(false);
+      return null;
+    });
+  }, []);
+
+  // #1552 / #2095 — native confirmation UI for every wallet.*, post.create,
+  // and tip.send call, shown fresh at each call site (never cached from
+  // install time). Dismissing/cancelling resolves false, which the bridge
+  // turns into a rejected promise (UserRejected) back to the mini app.
   const requestUserApproval = useCallback(
-    (method: BridgePermission, payload?: unknown): Promise<boolean> =>
-      new Promise((resolve) => {
+    (method: BridgePermission, payload?: unknown): Promise<boolean> => {
+      if (method === "tip.send" && payload && typeof payload === "object") {
+        return new Promise((resolve) => {
+          setPendingTipConfirm({
+            params: payload as NormalizedTipSendParams,
+            resolve,
+          });
+        });
+      }
+
+      return new Promise((resolve) => {
         Alert.alert(
           "Approve action?",
           `${app?.name ?? "This mini app"} wants to call:\n${method}\n\n` +
@@ -84,7 +149,8 @@ export default function MiniAppHostScreen() {
           ],
           { cancelable: true, onDismiss: () => resolve(false) }
         );
-      }),
+      });
+    },
     [app]
   );
 
@@ -94,15 +160,58 @@ export default function MiniAppHostScreen() {
       permissions: app.permissions,
       requestUserApproval,
       handlers: {
+        "wallet.getAddress": async () => walletAddress ?? null,
         "post.create": async (_payload) => {
           const requestId = Date.now().toString(36) + Math.random().toString(36).slice(2);
           const promise = registerPendingRequest(requestId);
           router.push(`/mini-app/create-post?requestId=${requestId}`);
           return promise;
         },
+        "tip.send": async (payload) => {
+          if (!walletAddress) {
+            throw new BridgeError("MethodUnavailable", "Connect your wallet before sending a tip");
+          }
+          const tip = payload as NormalizedTipSendParams;
+          const stroops = amountToStroops(tip.amount);
+          let targetPostId = tip.postId;
+
+          if (targetPostId === undefined) {
+            const indexerUrl =
+              process.env.EXPO_PUBLIC_INDEXER_URL ??
+              process.env.NEXT_PUBLIC_INDEXER_URL ??
+              "http://localhost:3001";
+            const res = await fetch(
+              `${indexerUrl}/api/posts?author=${encodeURIComponent(tip.recipient)}&limit=1`
+            );
+            if (!res.ok) {
+              throw new BridgeError(
+                "MethodUnavailable",
+                `Failed to resolve recipient post (HTTP ${res.status})`
+              );
+            }
+            const data = (await res.json()) as { posts?: Array<{ id?: number | string }> };
+            targetPostId = data.posts?.[0]?.id;
+            if (targetPostId === undefined) {
+              throw new BridgeError(
+                "MethodUnavailable",
+                "Recipient has no tippable post; provide a postId"
+              );
+            }
+          }
+
+          const txHash = await submitTx(
+            `tip:${walletAddress}:${targetPostId}:${DEFAULT_XLM_TOKEN_ADDRESS}:${stroops}`
+          );
+          return {
+            txHash,
+            recipient: tip.recipient,
+            amount: tip.amount,
+            asset: tip.asset,
+          };
+        },
       },
     });
-  }, [app, router, requestUserApproval]);
+  }, [app, router, requestUserApproval, submitTx, walletAddress]);
 
   const handleMessage = useCallback(
     async (event: { nativeEvent: { data: string } }) => {
@@ -116,9 +225,12 @@ export default function MiniAppHostScreen() {
         );
       } catch (err) {
         const msgId = parsed?.id ?? 0;
-        const message = err instanceof Error ? err.message : "Bridge call failed";
+        const payload =
+          err instanceof BridgeError
+            ? { code: err.code, message: err.message }
+            : { message: err instanceof Error ? err.message : "Bridge call failed" };
         webviewRef.current?.injectJavaScript(
-          `window.LinkoraBridge._handleResponse(${msgId}, ${JSON.stringify(message)}, null);true;`
+          `window.LinkoraBridge._handleResponse(${msgId}, ${JSON.stringify(payload)}, null);true;`
         );
       }
     },
@@ -189,6 +301,18 @@ export default function MiniAppHostScreen() {
           <ActivityIndicator color="#6366f1" size="large" />
           <Text style={styles.muted}>Loading {app.name}...</Text>
         </View>
+      )}
+      {pendingTipConfirm && (
+        <TipConfirmSheet
+          visible
+          appName={app.name}
+          recipient={pendingTipConfirm.params.recipient}
+          amount={pendingTipConfirm.params.amount}
+          asset={pendingTipConfirm.params.asset}
+          postId={pendingTipConfirm.params.postId}
+          onConfirm={handleTipConfirm}
+          onCancel={handleTipCancel}
+        />
       )}
     </View>
   );

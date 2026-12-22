@@ -29,7 +29,7 @@ All paths below are relative to the service root. JSON responses use snake_case 
 | GET    | `/health/live`    | —                | `{ status: "alive", uptime }`                                                            |
 | GET    | `/health/ready`   | —                | `{ status, degraded, checks }`; 503 when dependencies are not ready                      |
 | GET    | `/health/startup` | —                | `{ status: "started", startedAt }`; 503 while starting                                   |
-| GET    | `/metrics`        | —                | Prometheus text exposition (`text/plain`)                                                |
+| GET    | `/metrics`        | —                | Prometheus text exposition (`text/plain`); see [OBSERVABILITY.md](./OBSERVABILITY.md)    |
 
 ### Profiles
 
@@ -93,6 +93,8 @@ Addresses are validated as Stellar account addresses. The DM-key route returns 4
 | GET    | `/api/governance/proposals` | `limit`, `cursor`               | `{ proposals, limit, cursor, next_cursor, has_more }`          |
 
 Large integer amounts and balances are serialized as decimal strings to avoid JavaScript number precision loss.
+
+Pool objects from the list, search and detail routes include `member_count`, the number of wallets that joined the pool on-chain. It counts `PoolJoined` events the indexer has processed, so a deployment that indexed joins before migration `030_pool_members.sql` must replay those ledgers to count earlier members.
 
 ### Events and state roots
 

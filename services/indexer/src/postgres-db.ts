@@ -17,6 +17,10 @@ function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
+/** Wallets that joined the pool in the enclosing `FROM pools` query. */
+const POOL_MEMBER_COUNT_SQL =
+  "(SELECT COUNT(*) FROM pool_members m WHERE m.pool_id = pools.pool_id)::int AS member_count";
+
 export class PostgresDatabase implements Database {
   private pool: Pool;
 
@@ -29,8 +33,12 @@ export class PostgresDatabase implements Database {
   async upsertProfile(profile: Profile): Promise<void> {
     await this.pool.query(
       `
-      INSERT INTO profiles (address, username, creator_token, updated_ledger)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO profiles (address, username, creator_token, updated_ledger, follower_count, following_count)
+      VALUES (
+        $1, $2, $3, $4,
+        COALESCE((SELECT followers_count FROM follow_counts WHERE user_address = $1), 0),
+        COALESCE((SELECT following_count FROM follow_counts WHERE user_address = $1), 0)
+      )
       ON CONFLICT (address)
       DO UPDATE SET
         username = EXCLUDED.username,
@@ -47,35 +55,21 @@ export class PostgresDatabase implements Database {
   async getProfile(address: string): Promise<Profile | null> {
     const res = await this.pool.query(
       `
-      SELECT
-        p.address,
-        p.username,
-        p.creator_token,
-        p.updated_ledger,
-        COALESCE(fc.followers_count, 0)::int AS follower_count,
-        COALESCE(pc.post_count, 0)::int AS post_count
-      FROM profiles p
-      LEFT JOIN follow_counts fc ON fc.user_address = p.address
-      LEFT JOIN (
-        SELECT author, COUNT(*)::int AS post_count
-        FROM posts
-        WHERE deleted_at IS NULL
-        GROUP BY author
-      ) pc ON pc.author = p.address
-      WHERE p.address = $1
+      SELECT address, username, creator_token, updated_ledger, follower_count, following_count
+      FROM profiles
+      WHERE address = $1
       `,
       [address]
     );
     const row = res.rows[0];
-    if (!row) return null;
-    return {
-      address: row.address,
-      username: row.username,
-      creator_token: row.creator_token,
-      updated_ledger: Number(row.updated_ledger),
-      follower_count: Number(row.follower_count ?? 0),
-      post_count: Number(row.post_count ?? 0),
-    };
+    return row
+      ? {
+          ...row,
+          updated_ledger: Number(row.updated_ledger),
+          follower_count: Number(row.follower_count ?? 0),
+          following_count: Number(row.following_count ?? 0),
+        }
+      : null;
   }
 
   async searchProfiles(filters: {
@@ -108,22 +102,15 @@ export class PostgresDatabase implements Database {
         p.username,
         p.creator_token,
         p.updated_ledger,
-        COALESCE(fc.followers_count, 0)::int AS follower_count,
-        COALESCE(pc.post_count, 0)::int AS post_count
+        p.follower_count,
+        p.following_count
       FROM profiles p
-      LEFT JOIN follow_counts fc ON fc.user_address = p.address
-      LEFT JOIN (
-        SELECT author, COUNT(*)::int AS post_count
-        FROM posts
-        WHERE deleted_at IS NULL
-        GROUP BY author
-      ) pc ON pc.author = p.address
       WHERE p.username ILIKE $1 ESCAPE '\\'
         OR p.address ILIKE $1 ESCAPE '\\'
       ORDER BY
         (LOWER(p.username) = LOWER($2)) DESC,
         (LOWER(p.username) LIKE LOWER($3) ESCAPE '\\') DESC,
-        COALESCE(fc.followers_count, 0) DESC,
+        p.follower_count DESC,
         p.username ASC
       OFFSET $4 LIMIT $5
       `,
@@ -136,7 +123,7 @@ export class PostgresDatabase implements Database {
       creator_token: row.creator_token,
       updated_ledger: Number(row.updated_ledger),
       follower_count: Number(row.follower_count ?? 0),
-      post_count: Number(row.post_count ?? 0),
+      following_count: Number(row.following_count ?? 0),
     }));
 
     return { profiles, total };
@@ -148,7 +135,7 @@ export class PostgresDatabase implements Database {
     await this.pool.query(
       `
       INSERT INTO follows (follower, followee, created_at)
-      VALUES ($1, $2, to_timestamp($3))
+      VALUES ($1, $2, $3)
       ON CONFLICT (follower, followee) DO NOTHING
       `,
       [follow.follower, follow.followee, follow.ledger]
@@ -191,6 +178,12 @@ export class PostgresDatabase implements Database {
         ON CONFLICT (user_address) DO UPDATE SET
           followers_count = EXCLUDED.followers_count,
           following_count = EXCLUDED.following_count
+      ), profile_sync AS (
+        UPDATE profiles p
+        SET follower_count = e.followers_count,
+            following_count = e.following_count
+        FROM expected e
+        WHERE p.address = e.user_address
       )
       SELECT COUNT(*)::int AS drifted FROM drift
     `);
@@ -205,7 +198,7 @@ export class PostgresDatabase implements Database {
     offset: number
   ): Promise<{ followers: string[]; total: number }> {
     const totalRes = await this.pool.query(
-      `SELECT COUNT(*)::int AS total FROM follows WHERE followee = $1`,
+      `SELECT COUNT(*)::int AS total FROM followers WHERE followee = $1`,
       [address]
     );
     const total = totalRes.rows[0]?.total ?? 0;
@@ -213,9 +206,9 @@ export class PostgresDatabase implements Database {
     const res = await this.pool.query(
       `
       SELECT follower
-      FROM follows
+      FROM followers
       WHERE followee = $1
-      ORDER BY created_at DESC
+      ORDER BY created_at DESC, follower ASC
       OFFSET $2 LIMIT $3
       `,
       [address, offset, limit]
@@ -230,7 +223,7 @@ export class PostgresDatabase implements Database {
     offset: number
   ): Promise<{ following: string[]; total: number }> {
     const totalRes = await this.pool.query(
-      `SELECT COUNT(*)::int AS total FROM follows WHERE follower = $1`,
+      `SELECT COUNT(*)::int AS total FROM following WHERE follower = $1`,
       [address]
     );
     const total = totalRes.rows[0]?.total ?? 0;
@@ -238,9 +231,9 @@ export class PostgresDatabase implements Database {
     const res = await this.pool.query(
       `
       SELECT followee
-      FROM follows
+      FROM following
       WHERE follower = $1
-      ORDER BY created_at DESC
+      ORDER BY created_at DESC, followee ASC
       OFFSET $2 LIMIT $3
       `,
       [address, offset, limit]
@@ -729,7 +722,8 @@ export class PostgresDatabase implements Database {
 
     const res = await this.pool.query(
       `
-      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger
+      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger,
+        ${POOL_MEMBER_COUNT_SQL}
       FROM pools
       ${whereExtra}
       ORDER BY created_ledger DESC, pool_id DESC
@@ -749,6 +743,7 @@ export class PostgresDatabase implements Database {
       threshold: Number(row.threshold),
       created_ledger: Number(row.created_ledger),
       updated_ledger: Number(row.updated_ledger),
+      member_count: Number(row.member_count ?? 0),
     }));
 
     let nextCursor: string | null = null;
@@ -799,7 +794,7 @@ export class PostgresDatabase implements Database {
 
     const res = await this.pool.query(
       `
-      SELECT address, username, creator_token, updated_ledger
+      SELECT address, username, creator_token, updated_ledger, follower_count, following_count
       FROM profiles
       ${whereExtra}
       ORDER BY updated_ledger DESC, address DESC
@@ -816,6 +811,8 @@ export class PostgresDatabase implements Database {
       username: row.username,
       creator_token: row.creator_token,
       updated_ledger: Number(row.updated_ledger),
+      follower_count: Number(row.follower_count ?? 0),
+      following_count: Number(row.following_count ?? 0),
     }));
 
     let nextCursor: string | null = null;
@@ -1005,7 +1002,8 @@ export class PostgresDatabase implements Database {
   async getPool(pool_id: string): Promise<PoolModel | null> {
     const res = await this.pool.query(
       `
-      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger
+      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger,
+        ${POOL_MEMBER_COUNT_SQL}
       FROM pools
       WHERE pool_id = $1
       `,
@@ -1022,6 +1020,7 @@ export class PostgresDatabase implements Database {
       threshold: Number(row.threshold),
       created_ledger: Number(row.created_ledger),
       updated_ledger: Number(row.updated_ledger),
+      member_count: Number(row.member_count ?? 0),
     };
   }
 
@@ -1068,7 +1067,8 @@ export class PostgresDatabase implements Database {
 
     const res = await this.pool.query(
       `
-      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger
+      SELECT pool_id, token, balance, admins, threshold, created_ledger, updated_ledger,
+        ${POOL_MEMBER_COUNT_SQL}
       FROM pools
       WHERE pool_id ILIKE $1 ESCAPE '\\'
         OR token ILIKE $1 ESCAPE '\\'
@@ -1089,6 +1089,7 @@ export class PostgresDatabase implements Database {
       threshold: Number(row.threshold),
       created_ledger: Number(row.created_ledger),
       updated_ledger: Number(row.updated_ledger),
+      member_count: Number(row.member_count ?? 0),
     }));
 
     return { pools, total };

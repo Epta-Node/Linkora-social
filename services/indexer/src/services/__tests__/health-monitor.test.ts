@@ -50,6 +50,7 @@ describe("HealthMonitor: Stellar RPC health check (issue #1881)", () => {
     "indexer_state",
     "device_tokens",
     "notification_preferences",
+    "pool_members",
     "blocks",
     "dm_keys",
     "posts",

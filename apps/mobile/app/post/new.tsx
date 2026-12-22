@@ -23,10 +23,17 @@ import { addOptimisticPost } from "../../utils/db";
 import { getSyncPendingPostsOptions, syncPendingPosts } from "../../utils/sync";
 import { notifyFeedUpdate } from "../../hooks/useFeed";
 import { impact } from "../../utils/haptics";
+import {
+  POST_CONTENT_FALLBACK_MAX_BYTES,
+  postContentTooLongMessage,
+  utf8ByteLength,
+} from "@linkora/types";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const MAX_CHARS = 280;
+// The post-body limit comes from the shared composer schema in @linkora/types
+// (issue #2059): the contract enforces UTF-8 bytes, so the composer counts
+// bytes — not JS string length — and renders the schema's own error messages.
 
 // ── Screen ───────────────────────────────────────────────────────────────────
 
@@ -42,7 +49,9 @@ export default function CreatePostScreen() {
   const [content, setContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const remaining = MAX_CHARS - content.length;
+  // Byte-aware budget: the on-chain limit is UTF-8 bytes, not UTF-16 units.
+  const contentBytes = utf8ByteLength(content);
+  const remaining = POST_CONTENT_FALLBACK_MAX_BYTES - contentBytes;
   const overLimit = remaining < 0;
   const isEmpty = content.trim().length === 0;
   const submitDisabled = isEmpty || overLimit || submitting || !connected || isOffline;
@@ -87,7 +96,6 @@ export default function CreatePostScreen() {
     }
   }, [
     submitDisabled,
-    isOffline,
     address,
     content,
     router,
@@ -96,6 +104,9 @@ export default function CreatePostScreen() {
     showError,
     dismissToast,
     profile,
+    contractId,
+    rpcUrl,
+    network.id,
   ]);
 
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -142,11 +153,11 @@ export default function CreatePostScreen() {
             placeholder="What's on your mind?"
             placeholderTextColor={theme.colors.text.secondary}
             multiline
-            maxLength={MAX_CHARS + 20} // soft cap; hard limit via counter
+            maxLength={POST_CONTENT_FALLBACK_MAX_BYTES + 20} // soft cap; hard byte validation below
             editable={!submitting}
             autoFocus
             accessibilityLabel="Post content"
-            accessibilityHint={`Maximum ${MAX_CHARS} characters`}
+            accessibilityHint={`Maximum ${POST_CONTENT_FALLBACK_MAX_BYTES} bytes`}
           />
 
           {/* Footer: counter + submit */}
@@ -154,7 +165,7 @@ export default function CreatePostScreen() {
             {/* Character counter */}
             <Text
               style={[styles.counter, { color: counterColor }]}
-              accessibilityLabel={`${remaining} characters remaining`}
+              accessibilityLabel={`${remaining} bytes remaining`}
               accessibilityLiveRegion="polite"
             >
               {remaining}
@@ -177,14 +188,12 @@ export default function CreatePostScreen() {
               )}
             </TouchableOpacity>
           </View>
-          {isOffline && (
-            <Text style={styles.offlineHint}>Unavailable while offline</Text>
-          )}
+          {isOffline && <Text style={styles.offlineHint}>Unavailable while offline</Text>}
 
           {/* Over-limit error */}
           {overLimit && (
             <Text style={styles.errorMsg} accessibilityRole="alert">
-              {`Post is ${Math.abs(remaining)} character${Math.abs(remaining) === 1 ? "" : "s"} over the limit.`}
+              {postContentTooLongMessage(POST_CONTENT_FALLBACK_MAX_BYTES, contentBytes)}
             </Text>
           )}
         </View>

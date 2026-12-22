@@ -9,6 +9,19 @@ export interface CreatorStats {
   uniqueTippers: number;
 }
 
+export interface CreatorReactionStats {
+  creatorAddress: string;
+  reactionCount: bigint;
+  uniqueReactors: number;
+  reactedPosts: bigint;
+}
+
+export interface DailyCreatorTipStats {
+  creatorAddress: string;
+  tipsReceived: bigint;
+  tipCount: number;
+}
+
 export class CreatorStatsValidationError extends Error {
   constructor(
     message: string,
@@ -148,4 +161,92 @@ export async function fetchCreatorStats(
     }
   }
   return statsList;
+}
+
+/**
+ * Aggregates post reactions (`likes`) per creator within the inclusive ledger
+ * window `[windowStart, windowEnd]`. Soft-deleted posts are excluded.
+ *
+ * `likes.created_at` is matched against the equivalent `to_timestamp()` range
+ * of the ledger window, matching the convention used for `posts.created_at`.
+ */
+export async function fetchCreatorReactions(
+  db: Pool,
+  windowStart: bigint,
+  windowEnd: bigint
+): Promise<CreatorReactionStats[]> {
+  const result = await db.query<{
+    creator: string;
+    reaction_count: string;
+    unique_reactors: string;
+    reacted_posts: string;
+  }>(
+    `
+    SELECT
+      p.author                      AS creator,
+      COUNT(l.id)                   AS reaction_count,
+      COUNT(DISTINCT l.user_address) AS unique_reactors,
+      COUNT(DISTINCT l.post_id)     AS reacted_posts
+    FROM likes l
+    JOIN posts p
+      ON p.id = l.post_id
+    WHERE p.deleted_at IS NULL
+      AND l.created_at >= to_timestamp(($1::bigint)::double precision)
+      AND l.created_at <= to_timestamp(($2::bigint)::double precision)
+    GROUP BY p.author
+    ORDER BY p.author ASC
+    `,
+    [windowStart.toString(), windowEnd.toString()]
+  );
+
+  return result.rows.map((row) => {
+    const uniqueReactors = BigInt(row.unique_reactors);
+    return {
+      creatorAddress: row.creator,
+      reactionCount: BigInt(row.reaction_count),
+      uniqueReactors: Number(uniqueReactors > BigInt(U32_MAX) ? BigInt(U32_MAX) : uniqueReactors),
+      reactedPosts: BigInt(row.reacted_posts),
+    };
+  });
+}
+
+/**
+ * Aggregates tips per active creator over a half-open wall-clock window
+ * `[windowStart, windowEnd)`. Soft-deleted posts are excluded.
+ *
+ * Using half-open `[start, end)` bounds ensures consecutive scheduled/catch-up
+ * windows partition tips cleanly without double-counting or gaps.
+ */
+export async function fetchDailyCreatorTips(
+  db: Pool,
+  windowStart: Date,
+  windowEnd: Date
+): Promise<DailyCreatorTipStats[]> {
+  const result = await db.query<{
+    creator: string;
+    total: string;
+    count: string;
+  }>(
+    `
+    SELECT
+      p.author                   AS creator,
+      COALESCE(SUM(t.amount), 0) AS total,
+      COUNT(t.id)                AS count
+    FROM posts p
+    LEFT JOIN tips t
+      ON t.post_id = p.id
+      AND t.created_at >= ($1::timestamptz AT TIME ZONE 'UTC')
+      AND t.created_at < ($2::timestamptz AT TIME ZONE 'UTC')
+    WHERE p.deleted_at IS NULL
+    GROUP BY p.author
+    ORDER BY p.author ASC
+    `,
+    [windowStart, windowEnd]
+  );
+
+  return result.rows.map((row) => ({
+    creatorAddress: row.creator,
+    tipsReceived: BigInt(row.total),
+    tipCount: Number(row.count),
+  }));
 }

@@ -164,6 +164,14 @@ log "discovered ${#MIGRATIONS[@]} migration files"
 
 step "Step 1/9: Applying migrations forward on a fresh database"
 for m in "${MIGRATIONS[@]}"; do
+    if [[ "$(basename "$m")" == "029_materialized_follow_graph.sql" ]]; then
+        if psql_file "$TEST_DIR/seed-follow-backfill.sql" >/dev/null 2>err.log; then
+            log "seeded legacy follow edges before migration 029"
+        else
+            fail "seed-follow-backfill.sql failed before migration 029:"
+            sed 's/^/        /' err.log
+        fi
+    fi
     if psql_file "$m" >/dev/null 2>err.log; then
         log "applied $(basename "$m")"
     else
@@ -200,6 +208,12 @@ if psql_file "$TEST_DIR/seed-data.sql" >/dev/null 2>err.log; then
     PROFILES_BEFORE="$(psql_value 'SELECT count(*) FROM profiles;')"
     POSTS_BEFORE="$(psql_value 'SELECT count(*) FROM posts;')"
     log "seeded: profiles=$PROFILES_BEFORE posts=$POSTS_BEFORE"
+    if psql_file "$TEST_DIR/verify-follow-graph.sql" >/dev/null 2>err.log; then
+        log "follow graph inserts, deletes, pagination indexes, and profile counters hold"
+    else
+        fail "follow graph verification failed:"
+        sed 's/^/        /' err.log
+    fi
 else
     fail "seed-data.sql failed to apply:"
     sed 's/^/        /' err.log
@@ -238,6 +252,9 @@ fi
 # Re-verify invariants still hold with data present.
 if ! psql_file "$TEST_DIR/verify-schema.sql" >/dev/null 2>&1; then
     fail "verify-schema.sql failed after the idempotent re-apply"
+fi
+if ! psql_file "$TEST_DIR/verify-follow-graph.sql" >/dev/null 2>&1; then
+    fail "follow graph verification failed after the idempotent re-apply"
 fi
 
 step "Step 7/9: Partial failure — a later error must not undo earlier migrations"
@@ -369,6 +386,7 @@ SENTINEL_TABLES=(
     "blocks"
     "dm_keys"
     "notification_preferences"
+    "pool_members"
 )
 
 GUARD_OK=1

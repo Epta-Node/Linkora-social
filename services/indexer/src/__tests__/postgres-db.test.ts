@@ -71,6 +71,7 @@ describe("PostgresDatabase search", () => {
               creator_token: "GTOKEN",
               updated_ledger: 42,
               follower_count: 7,
+              following_count: 3,
             },
           ],
         }),
@@ -89,6 +90,7 @@ describe("PostgresDatabase search", () => {
       creator_token: "GTOKEN",
       updated_ledger: 42,
       follower_count: 7,
+      following_count: 3,
     });
   });
 
@@ -107,6 +109,7 @@ describe("PostgresDatabase search", () => {
               threshold: 1,
               created_ledger: 10,
               updated_ledger: 11,
+              member_count: 4,
             },
           ],
         }),
@@ -120,5 +123,53 @@ describe("PostgresDatabase search", () => {
     expect(pool.query.mock.calls[1][1]).toEqual(["%comm\\%%", "comm%", 0, 5]);
     expect(result.total).toBe(1);
     expect(result.pools[0].balance).toBe(BigInt("5000000000"));
+    expect(result.pools[0].member_count).toBe(4);
+  });
+});
+
+describe("PostgresDatabase follow graph", () => {
+  it("stores the event ledger without timestamp conversion", async () => {
+    const pool = { query: jest.fn().mockResolvedValue({ rows: [] }) } as any;
+    const db = new PostgresDatabase(pool);
+
+    await db.insertFollow({ follower: "GFOLLOWER", followee: "GFOLLOWEE", ledger: 12345 });
+
+    expect(pool.query.mock.calls[0][0]).toContain("INSERT INTO follows");
+    expect(pool.query.mock.calls[0][0]).not.toContain("to_timestamp");
+    expect(pool.query.mock.calls[0][1]).toEqual(["GFOLLOWER", "GFOLLOWEE", 12345]);
+  });
+
+  it("pages followers from the followers relation with a stable tie-breaker", async () => {
+    const pool = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ total: 3 }] })
+        .mockResolvedValueOnce({ rows: [{ follower: "GFOLLOWER" }] }),
+    } as any;
+    const db = new PostgresDatabase(pool);
+
+    const result = await db.getFollowers("GFOLLOWEE", 1, 1);
+
+    expect(result).toEqual({ followers: ["GFOLLOWER"], total: 3 });
+    expect(pool.query.mock.calls[0][0]).toContain("FROM followers");
+    expect(pool.query.mock.calls[1][0]).toContain("ORDER BY created_at DESC, follower ASC");
+    expect(pool.query.mock.calls[1][1]).toEqual(["GFOLLOWEE", 1, 1]);
+  });
+
+  it("pages following from the following relation with a stable tie-breaker", async () => {
+    const pool = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ total: 2 }] })
+        .mockResolvedValueOnce({ rows: [{ followee: "GFOLLOWEE" }] }),
+    } as any;
+    const db = new PostgresDatabase(pool);
+
+    const result = await db.getFollowing("GFOLLOWER", 1, 0);
+
+    expect(result).toEqual({ following: ["GFOLLOWEE"], total: 2 });
+    expect(pool.query.mock.calls[0][0]).toContain("FROM following");
+    expect(pool.query.mock.calls[1][0]).toContain("ORDER BY created_at DESC, followee ASC");
+    expect(pool.query.mock.calls[1][1]).toEqual(["GFOLLOWER", 0, 1]);
   });
 });

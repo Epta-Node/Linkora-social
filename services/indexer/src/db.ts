@@ -11,9 +11,9 @@ export interface Profile {
   username: string;
   creator_token: string;
   updated_ledger: number;
-  /** Derived counters (populated by profile reads/search). */
+  /** Denormalized follow graph counts returned with profile records. */
   follower_count?: number;
-  post_count?: number;
+  following_count?: number;
 }
 
 export interface Follow {
@@ -70,6 +70,8 @@ export interface Pool {
   threshold: number;
   created_ledger: number;
   updated_ledger: number;
+  /** Wallets that joined the pool. Derived on read; ignored on writes. */
+  member_count?: number;
 }
 
 export interface PoolAnalytics {

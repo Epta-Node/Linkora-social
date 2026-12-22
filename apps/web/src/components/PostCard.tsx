@@ -5,6 +5,7 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { VerificationBadge, type VerificationLevel } from "@/components/VerificationBadge";
 import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 import { Share2, Copy, Check } from "lucide-react";
+import { copyLinkWithToast, getBaseUrl, getPostUrl } from "@/lib/share";
 
 export interface Post {
   id: string | number;
@@ -108,50 +109,8 @@ export function getPostExcerpt(content: string, maxLength = 100): string {
   return trimmed.slice(0, maxLength).trimEnd() + "...";
 }
 
-export function getBaseUrl(customBaseUrl?: string): string {
-  if (customBaseUrl) return customBaseUrl.replace(/\/+$/, "");
-  if (typeof window !== "undefined" && window.location?.origin) {
-    return window.location.origin;
-  }
-  return (process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/+$/, "");
-}
-
-export function getPostUrl(postId: string | number, baseUrl?: string): string {
-  const base = getBaseUrl(baseUrl);
-  return `${base}/post/${postId}`;
-}
-
-async function copyToClipboard(text: string): Promise<boolean> {
-  if (
-    typeof navigator !== "undefined" &&
-    navigator.clipboard &&
-    typeof navigator.clipboard.writeText === "function"
-  ) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below
-    }
-  }
-
-  try {
-    if (typeof document !== "undefined") {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      const success = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      return !!success;
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
+// Share-link helpers live in @/lib/share (#2057); re-exported for existing callers.
+export { getBaseUrl, getPostUrl };
 
 export function PostCard({
   post,
@@ -223,7 +182,7 @@ export function PostCard({
   }, [post.author, excerpt, postUrl]);
 
   const handleCopyLink = useCallback(async () => {
-    const success = await copyToClipboard(postUrl);
+    const success = await copyLinkWithToast(postUrl);
     if (success) {
       setIsCopied(true);
       if (copyTimeoutRef.current) {

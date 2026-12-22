@@ -67,17 +67,18 @@ describe("Issue 2: Negative follower deltas and creator error scoping", () => {
 
     const stats = await fetchCreatorStats(mockDb, 100n, 200n);
     expect(stats).toHaveLength(1);
-    expect(stats[0].followerDelta).toBe(-15n);
+    const first = stats[0]!;
+    expect(first.followerDelta).toBe(-15n);
 
     const report: AnalyticsReport = {
       version: 1,
-      creator: Keypair.fromPublicKey(stats[0].creatorAddress).rawPublicKey(),
+      creator: Keypair.fromPublicKey(first.creatorAddress).rawPublicKey(),
       windowStart: 100n,
       windowEnd: 200n,
-      totalTips: stats[0].totalTips,
-      postCount: stats[0].postCount,
-      followerDelta: stats[0].followerDelta,
-      uniqueTippers: stats[0].uniqueTippers,
+      totalTips: first.totalTips,
+      postCount: first.postCount,
+      followerDelta: first.followerDelta,
+      uniqueTippers: first.uniqueTippers,
     };
 
     expect(() => encodeReport(report)).not.toThrow();
@@ -111,7 +112,7 @@ describe("Issue 2: Negative follower deltas and creator error scoping", () => {
     consoleSpy.mockRestore();
 
     expect(stats).toHaveLength(1);
-    expect(stats[0].creatorAddress).toBe(
+    expect(stats[0]!.creatorAddress).toBe(
       "GBZAZSCCXRMPB4XZLT5K6VYA2PFUIAMH3HLJTXUHPOIFAXDEQECAVXZF"
     );
   });

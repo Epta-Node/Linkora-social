@@ -9,14 +9,11 @@ import { Database, Post, Profile } from "../db";
 import { PgClientLike } from "../pipeline";
 import { NotificationService } from "../notifications/service";
 import { logger } from "../logger";
+import { eventParseFailuresTotal, metricsText } from "../metrics";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function makeIngestEvent(
-  topic: string,
-  data: Record<string, unknown>,
-  ledgerSequence = 100
-) {
+function makeIngestEvent(topic: string, data: Record<string, unknown>, ledgerSequence = 100) {
   return {
     ledgerSequence,
     eventIndex: 0,
@@ -85,7 +82,9 @@ function makeNotificationService(): jest.Mocked<NotificationService> {
 }
 
 function makePgClient(): PgClientLike {
-  return { query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }) } as unknown as PgClientLike;
+  return {
+    query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+  } as unknown as PgClientLike;
 }
 
 // ── profile_set ───────────────────────────────────────────────────────────────
@@ -181,10 +180,7 @@ describe("domain-processor: post_deleted", () => {
     const processor = createDomainProcessor(pool, ns, db);
     const client = makePgClient();
 
-    await processor(
-      client,
-      makeIngestEvent("post_deleted", { post_id: 77n }, 200)
-    );
+    await processor(client, makeIngestEvent("post_deleted", { post_id: 77n }, 200));
 
     expect(db.markPostDeleted).toHaveBeenCalledWith(77n, 200);
   });
@@ -286,10 +282,7 @@ describe("domain-processor: malformed numeric fields", () => {
     const warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => logger as never);
 
     await expect(
-      processor(
-        client,
-        makeIngestEvent("post_created", { id: "not-a-number", author: "GABC" })
-      )
+      processor(client, makeIngestEvent("post_created", { id: "not-a-number", author: "GABC" }))
     ).resolves.toBeUndefined();
 
     expect(db.insertPost).not.toHaveBeenCalled();
@@ -299,6 +292,37 @@ describe("domain-processor: malformed numeric fields", () => {
     );
 
     warnSpy.mockRestore();
+  });
+
+  it("increments indexer_event_parse_failures_total for a malformed event fixture (#2042)", async () => {
+    eventParseFailuresTotal.reset();
+    const db = makeDb();
+    const processor = createDomainProcessor(makePool(), makeNotificationService(), db);
+    const client = makePgClient();
+    const warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => logger as never);
+
+    // A well-formed event does not count as a failure.
+    await processor(client, makeIngestEvent("post_created", { id: 7, author: "GABC" }));
+    expect(eventParseFailuresTotal.getValue()).toBe(0);
+
+    // Malformed fixture: non-numeric id.
+    await processor(client, makeIngestEvent("post_created", { id: "not-a-number", author: "GABC" }));
+    expect(eventParseFailuresTotal.getValue()).toBe(1);
+
+    // Still counted when the dead-letter insert itself fails.
+    const failingClient = {
+      query: jest.fn().mockRejectedValue(new Error("dlq down")),
+    } as unknown as PgClientLike;
+    const errorSpy = jest.spyOn(logger, "error").mockImplementation(() => logger as never);
+    await processor(
+      failingClient,
+      makeIngestEvent("post_created", { id: "NaN-again", author: "GABC" })
+    );
+    expect(eventParseFailuresTotal.getValue()).toBe(2);
+    expect(metricsText()).toContain("indexer_event_parse_failures_total 2");
+
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
   });
 
   it("still propagates errors unrelated to malformed values", async () => {
@@ -432,7 +456,11 @@ describe("domain-processor: gov_proposal_executed", () => {
 
     await processor(
       makePgClient(),
-      makeIngestEvent("gov_proposal_executed", { proposal_id: 7n, parameter: "FeeBps", new_value: 500n })
+      makeIngestEvent("gov_proposal_executed", {
+        proposal_id: 7n,
+        parameter: "FeeBps",
+        new_value: 500n,
+      })
     );
 
     expect(db.updateGovernanceProposalStatus).toHaveBeenCalledWith(7n, "Executed", 100);
@@ -451,10 +479,7 @@ describe("domain-processor: gov_proposal_vetoed", () => {
     const db = makeDb();
     const processor = createDomainProcessor(makePool(), makeNotificationService(), db);
 
-    await processor(
-      makePgClient(),
-      makeIngestEvent("gov_proposal_vetoed", { proposal_id: 9n })
-    );
+    await processor(makePgClient(), makeIngestEvent("gov_proposal_vetoed", { proposal_id: 9n }));
 
     expect(db.updateGovernanceProposalStatus).toHaveBeenCalledWith(9n, "Vetoed", 100);
   });
@@ -630,10 +655,7 @@ describe("domain-processor: cache invalidation", () => {
     const cache = makeCache();
     const processor = createDomainProcessor(makePool(), makeNotificationService(), db, cache);
 
-    await processor(
-      makePgClient(),
-      makeIngestEvent("profile_deleted", { user: "GDEL" })
-    );
+    await processor(makePgClient(), makeIngestEvent("profile_deleted", { user: "GDEL" }));
 
     expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("GDEL"));
     expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("profiles:"));
@@ -661,10 +683,7 @@ describe("domain-processor: cache invalidation", () => {
     const cache = makeCache();
     const processor = createDomainProcessor(makePool(), makeNotificationService(), db, cache);
 
-    await processor(
-      makePgClient(),
-      makeIngestEvent("post_deleted", { post_id: 5n })
-    );
+    await processor(makePgClient(), makeIngestEvent("post_deleted", { post_id: 5n }));
 
     const patterns = (cache.invalidate as jest.Mock).mock.calls.map(
       (c: unknown[]) => c[0] as string
@@ -683,6 +702,8 @@ describe("domain-processor: cache invalidation", () => {
     );
 
     expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("GFOLLOWER"));
+    expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("GFOLLOWEE"));
+    expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("profiles:*"));
   });
 
   it("invalidates follower feed cache on unfollow", async () => {
@@ -696,6 +717,8 @@ describe("domain-processor: cache invalidation", () => {
     );
 
     expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("GFOLLOWER"));
+    expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("GFOLLOWEE"));
+    expect(cache.invalidate).toHaveBeenCalledWith(expect.stringContaining("profiles:*"));
   });
 
   it("invalidates pool list cache on pool_created", async () => {
@@ -735,10 +758,66 @@ describe("domain-processor: cache invalidation", () => {
     const processor = createDomainProcessor(makePool(), makeNotificationService(), db);
 
     await expect(
-      processor(
-        makePgClient(),
-        makeIngestEvent("profile_set", { user: "GABC", username: "alice" })
-      )
+      processor(makePgClient(), makeIngestEvent("profile_set", { user: "GABC", username: "alice" }))
     ).resolves.toBeUndefined();
+  });
+});
+
+// ── pool_joined ───────────────────────────────────────────────────────────────
+
+describe("domain-processor: pool_joined", () => {
+  const MEMBER = "GBZAZSCCXRMPB4XZLT5K6VYA2PFUIAMH3HLJTXUHPOIFAXDEQECAVXZF";
+
+  function makeProcessor() {
+    return createDomainProcessor(makePool(), makeNotificationService(), makeDb());
+  }
+
+  function memberInserts(client: PgClientLike): unknown[][] {
+    return (client.query as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes("INSERT INTO pool_members")
+    );
+  }
+
+  it("records the member through the batch's transaction client", async () => {
+    const client = makePgClient();
+
+    await makeProcessor()(
+      client,
+      makeIngestEvent("pool_joined", { pool_id: "community", member: MEMBER })
+    );
+
+    expect(memberInserts(client)).toEqual([
+      [expect.stringContaining("ON CONFLICT"), ["community", MEMBER, 100]],
+    ]);
+  });
+
+  it("decodes the XDR topics the contract emits", async () => {
+    const client = makePgClient();
+    const topic = [
+      nativeToScVal("pool_joined_event", { type: "symbol" }),
+      nativeToScVal(1, { type: "u32" }),
+      nativeToScVal("community", { type: "symbol" }),
+      nativeToScVal(MEMBER, { type: "address" }),
+    ].map((value) => value.toXDR("base64"));
+
+    await makeProcessor()(client, {
+      ...makeIngestEvent("pool_joined_event", {}),
+      topic,
+      data: nativeToScVal({}).toXDR("base64"),
+    });
+
+    expect(memberInserts(client)[0]?.[1]).toEqual(["community", MEMBER, 100]);
+  });
+
+  it("dead-letters an event without a member instead of failing the batch", async () => {
+    const client = makePgClient();
+
+    await makeProcessor()(client, makeIngestEvent("pool_joined", { pool_id: "community" }));
+
+    expect(memberInserts(client)).toEqual([]);
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining("dead_letter_events"),
+      expect.any(Array)
+    );
   });
 });

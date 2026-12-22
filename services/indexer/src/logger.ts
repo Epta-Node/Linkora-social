@@ -1,49 +1,37 @@
-import pino from "pino";
-import { v4 as uuidv4 } from "uuid";
 import { Request, Response, NextFunction } from "express";
+import {
+  logger as coreLogger,
+  newRequestId,
+  runWithLogContext,
+  sanitizeRequestId,
+} from "./log";
+
+export {
+  componentLogger,
+  createLogger,
+  currentLogContext,
+  DEFAULT_REDACT_KEYS,
+  newRequestId,
+  redactDeep,
+  resolveRedactKeys,
+  runWithLogContext,
+  sanitizeRequestId,
+  setLogSinkForTests,
+} from "./log";
+export type { ComponentLogger, LogContext } from "./log";
 
 // ── Logger setup ──────────────────────────────────────────────────────────────
 
-const isDev = process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test";
-
 /**
- * Singleton Pino logger for the indexer service (Issue #1757).
+ * Singleton Pino logger for the indexer service (Issues #1757, #2041).
  *
- * - Structured JSON output with ISO timestamps in production/test.
- * - pino-pretty transport in development for human-readable output.
- * - Sensitive fields (Authorization headers, passwords, wallet private keys)
- *   are redacted at all log levels via Pino's built-in redact option.
- * - Every request is tagged with a `correlationId` (UUID v4) propagated
- *   from the X-Correlation-ID request header (or generated if absent).
+ * The logger itself lives in ./log (no Express dependency, so the ingest loop
+ * can use it). Every line is JSON with `level` (label), `time` (ISO),
+ * `service`, `component` and — while an API request or ingest batch is being
+ * handled — `requestId`. Sensitive keys are redacted at any depth; see
+ * `DEFAULT_REDACT_KEYS` and the `LOG_REDACT_KEYS` env var.
  */
-const pinoLogger = pino({
-  level: process.env.LOG_LEVEL || "info",
-  base: { service: "indexer" },
-  timestamp: pino.stdTimeFunctions.isoTime,
-  // Redact sensitive fields at all log levels so they never appear in logs.
-  redact: {
-    paths: [
-      "req.headers.authorization",
-      "req.headers.Authorization",
-      "*.password",
-      "*.privateKey",
-      "*.private_key",
-      "*.secret",
-      "*.walletKey",
-      "*.wallet_key",
-      "*.seed",
-    ],
-    censor: "[REDACTED]",
-  },
-  ...(isDev && {
-    transport: {
-      target: "pino-pretty",
-      options: { colorize: true, ignore: "pid,hostname", translateTime: "SYS:standard" },
-    },
-  }),
-});
-
-export const logger = pinoLogger;
+export const logger = coreLogger;
 
 // ── Request context with correlation ID ──────────────────────────────────────
 //
@@ -130,6 +118,7 @@ export function recordAbuseAttempt(ipAddress: string): void {
 }
 
 import { getClientIP } from "./middleware/rateLimit";
+import { streamHealth } from "./metrics";
 
 // ── Request logging middleware ────────────────────────────────────────────────
 //
@@ -143,56 +132,71 @@ import { getClientIP } from "./middleware/rateLimit";
 //     (method, path, status, latency, correlationId).
 
 export function requestLoggingMiddleware(req: Request, res: Response, next: NextFunction): void {
-  // Honour a correlation ID sent by an upstream proxy/gateway, or mint a new one.
-  const incomingCorrelationId = req.headers["x-correlation-id"];
+  // Honour an id sent by an upstream proxy/gateway (X-Request-ID or the older
+  // X-Correlation-ID), but only if it is short and log-safe; otherwise mint one.
   const correlationId =
-    typeof incomingCorrelationId === "string" && incomingCorrelationId.trim().length > 0
-      ? incomingCorrelationId.trim()
-      : uuidv4();
+    sanitizeRequestId(req.headers["x-request-id"]) ??
+    sanitizeRequestId(req.headers["x-correlation-id"]) ??
+    newRequestId();
 
   const startTime = Date.now();
   const ipAddress = getClientIP(req);
 
   req.context = { requestId: correlationId, correlationId, startTime, ipAddress };
 
-  // Echo the correlation ID so callers can match their own request.
+  // Echo the id so callers can match their own request.
+  res.setHeader("X-Request-ID", correlationId);
   res.setHeader("X-Correlation-ID", correlationId);
 
-  logger.info(
-    { correlationId, method: req.method, path: req.path, ipAddress },
-    "Incoming request"
-  );
+  // Everything below — this middleware's own lines, every later middleware,
+  // route handler, DB helper and awaited continuation — runs inside this
+  // context, so each log line for the request carries `requestId` and
+  // `component: "api"` without callers passing them explicitly (#2041).
+  runWithLogContext({ requestId: correlationId, component: "api" }, () => {
+    logger.info(
+      { correlationId, method: req.method, path: req.path, ipAddress },
+      "Incoming request"
+    );
 
-  // Capture the response end to log completion with latency.
-  const originalSend = res.send;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  res.send = function (data: any) {
-    const duration = Date.now() - startTime;
-    const userId = req.context?.stellarAddress ?? req.context?.userId;
-    const logData = {
-      correlationId,
-      method: req.method,
-      path: req.path,
-      statusCode: res.statusCode,
-      duration,
-      ipAddress,
-      ...(userId && { userId }),
+    // Capture the response end to log completion with latency.
+    const originalSend = res.send;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    res.send = function (data: any) {
+      const duration = Date.now() - startTime;
+      const userId = req.context?.stellarAddress ?? req.context?.userId;
+      const logData = {
+        correlationId,
+        method: req.method,
+        path: req.path,
+        statusCode: res.statusCode,
+        duration,
+        ipAddress,
+        // The ledger the indexer had committed when this response was built,
+        // so an API answer can be joined with the ingest batch that produced
+        // its data (ingest lines carry ledgerFrom/ledgerTo).
+        indexedLedger: streamHealth.lastIngestedLedger,
+        ...(userId && { userId }),
+      };
+
+      // `send` can be invoked from a callback outside the request's async
+      // chain; re-enter the context so the completion line still carries it.
+      runWithLogContext({ requestId: correlationId, component: "api" }, () => {
+        if (duration > 500) {
+          logger.warn(logData, "Slow request");
+        } else {
+          logger.info(logData, "Request completed");
+        }
+      });
+
+      if (res.statusCode === 429) {
+        recordAbuseAttempt(ipAddress);
+      }
+
+      return originalSend.call(this, data);
     };
 
-    if (duration > 500) {
-      logger.warn(logData, "Slow request");
-    } else {
-      logger.info(logData, "Request completed");
-    }
-
-    if (res.statusCode === 429) {
-      recordAbuseAttempt(ipAddress);
-    }
-
-    return originalSend.call(this, data);
-  };
-
-  next();
+    next();
+  });
 }
 
 // ── Query duration logging helper ─────────────────────────────────────────────

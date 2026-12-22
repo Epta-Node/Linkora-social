@@ -10,6 +10,7 @@
 
 1. [Stellar HTTP Authentication (v1)](#1-stellar-http-authentication-v1)
 2. [Soroban Storage Layout](#2-soroban-storage-layout)
+   - [Contract Version Metadata](#22-contract-version-metadata)
    - [Contract Error Codes](#contract-error-codes)
 3. [The Signed Message](#3-the-signed-message)
 4. [Canonical Path](#4-canonical-path)
@@ -103,6 +104,34 @@ storage is reserved for counters, configuration, roles, pause flags, and contrac
 
 Persistent keys are bumped to `LEDGER_THRESHOLD`/`LEDGER_BUMP` on writes and reads.
 Temporary tip-cooldown keys use the same lifecycle helpers in temporary storage.
+
+### 2.2 Contract version metadata
+
+`get_contract_version() -> ContractVersion` reports which build of `linkora-contracts` is
+deployed and which storage layout it expects. It takes no arguments, needs no authorization,
+reads no storage, and can be called before `initialize`.
+
+| Field             | Type     | Meaning                                                                                    |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `semver`          | `String` | Semantic version of the crate, generated from `version` in `linkora-contracts/Cargo.toml`. |
+| `major`           | `u32`    | Major component of `semver` (from `CARGO_PKG_VERSION_MAJOR`).                              |
+| `minor`           | `u32`    | Minor component of `semver` (from `CARGO_PKG_VERSION_MINOR`).                              |
+| `patch`           | `u32`    | Patch component of `semver` (from `CARGO_PKG_VERSION_PATCH`).                              |
+| `layout_revision` | `u32`    | Storage layout revision (`STORAGE_LAYOUT_REVISION` in `src/version.rs`). Starts at `1`.    |
+
+- **`semver`** describes the code and its public API, following the bump rules in
+  [`RELEASE_PROCESS.md`](./RELEASE_PROCESS.md#bump-rules). Two builds with the same `semver`
+  expose the same entry points.
+- **`layout_revision`** describes how persisted data is encoded and keyed. It changes only when
+  a build can no longer read storage written by the previous revision the same way (for example
+  a new field in a stored `#[contracttype]` or a renamed `StorageKey` variant). Clients and the
+  indexer should record the revision they were built against and stop decoding stored values
+  when the deployed contract reports a different one.
+- Neither field is the upgrade counter `ContractState.version` stored under `CT_STATE`, which
+  starts at `1` on `initialize` and increments on every `upgrade` of that instance.
+
+The rules for bumping `layout_revision` are in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md#contract-version-and-storage-layout-revision).
 
 ### Contract Error Codes
 
@@ -232,6 +261,7 @@ from the enum.
 | 209  | `InvalidTimeLock`           | time-lock out of range                                                             | Configure a governance or upgrade time-lock of `0` or above its maximum.                                                                  |
 | 210  | `InvalidVoteWindow`         | vote window must be positive                                                       | Configure a governance vote window of `0` ledgers.                                                                                        |
 | 211  | `IndexCorrupted`            | storage index entry missing                                                        | Internal invariant: a follow-graph index entry is missing during removal.                                                                 |
+| 212  | `BatchTotalMismatch`        | batch amounts must sum to the deposit                                              | Call `batch_tip` with payout amounts whose sum differs from `deposit`.                                                                    |
 
 `RentError::Expired` (code `1`) is reserved for the storage-rent guard path when an entry's
 TTL lapsed before it could be bumped.

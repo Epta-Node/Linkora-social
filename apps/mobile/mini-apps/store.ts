@@ -11,7 +11,7 @@ const DEFAULT_APPS: MiniApp[] = [
     description: "Tip any Linkora post with XLM using your connected wallet.",
     icon: "",
     entry: "https://linkora-social.github.io/mini-apps/tip-jar/index.html",
-    permissions: ["wallet.getAddress", "wallet.signTransaction"],
+    permissions: ["wallet.getAddress", "wallet.signTransaction", "tip.send"],
   },
   {
     id: "poll-maker",

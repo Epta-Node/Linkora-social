@@ -28,7 +28,11 @@ import {
   DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
   DEFAULT_CIRCUIT_BREAKER_PROBE_INTERVAL_MS,
 } from "./stream-circuit";
-import { streamHealth, streamCircuitTripsTotal } from "./metrics";
+import { streamHealth, streamCircuitTripsTotal, recordLedgerProgress } from "./metrics";
+import { componentLogger } from "./log";
+
+/** Structured JSON logs for the ingest loop (issue #2041). */
+const log = componentLogger("ingest");
 import type { DomainCursorStore, IndexerDomain } from "./state";
 
 export interface RawEvent {
@@ -229,13 +233,20 @@ async function fetchEventsResilient(
 
       const backoff = Math.min(cfg.backoffMaxMs, cfg.backoffBaseMs * 2 ** (attempt - 1));
       if (status === 429) {
-        console.warn(
-          `[stream] 429 rate-limited (attempt ${attempt}/${cfg.maxRetries}), backing off ${backoff}ms`
+        log.warn(
+          { status, attempt, maxRetries: cfg.maxRetries, backoffMs: backoff },
+          "RPC rate-limited (429), backing off"
         );
       } else {
-        console.warn(
-          `[stream] RPC error (attempt ${attempt}/${cfg.maxRetries}), backing off ${backoff}ms:`,
-          err instanceof Error ? err.message : err
+        log.warn(
+          {
+            status,
+            attempt,
+            maxRetries: cfg.maxRetries,
+            backoffMs: backoff,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          "RPC error, backing off"
         );
       }
       await deps.sleep(backoff);
@@ -455,8 +466,10 @@ export async function streamEvents(
     },
   });
 
-  console.log(
-    `[stream] Starting from ledger ${startLedger} (cursor ${cursor}), contract=${config.contractId}`
+  if (cursor > 0) recordLedgerProgress({ cursor });
+  log.info(
+    { startLedger, cursor, contractId: config.contractId },
+    "Event stream starting"
   );
 
   while (!signal.aborted) {
@@ -470,6 +483,8 @@ export async function streamEvents(
         pagingCursor,
         signal
       );
+      // Every RPC page reports the network tip; feed the lag gauge (#2042).
+      recordLedgerProgress({ tip: latestLedger });
 
       breaker.recordSuccess();
       streamHealth.batches += 1;
@@ -544,6 +559,9 @@ export async function streamEvents(
         cursor = await commitCursor(await processBatch(events));
       }
 
+      // Cursor may have advanced via the batch or a gap backfill above.
+      recordLedgerProgress({ cursor });
+
       if (events.length === MAX_EVENTS_PER_PAGE) {
         // Full page: page through the rest of the window immediately (no wait),
         // recording the speed-up.
@@ -582,7 +600,7 @@ export async function streamEvents(
       const opened = breaker.recordPersistentFailure(err);
       streamHealth.batchErrors += 1;
       streamHealth.lastBatchErrorAt = Date.now();
-      console.error("[stream] Error processing batch:", err);
+      log.error({ err, cursor, startLedger }, "Error processing batch");
 
       if (opened) {
         // Open: wait out the probe interval, then go half-open so the next
@@ -597,7 +615,7 @@ export async function streamEvents(
     }
   }
 
-  console.log("[stream] Stopped.");
+  log.info({ cursor }, "Event stream stopped");
   streamHealth.open = false;
   streamHealth.circuitOpen = false;
 }

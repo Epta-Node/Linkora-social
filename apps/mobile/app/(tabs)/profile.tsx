@@ -10,12 +10,14 @@ import { useNetwork } from "../../hooks/useNetwork";
 import { useToast } from "../../context/ToastContext";
 import { useWallet } from "../../hooks/useWallet";
 import { useProfile } from "../../hooks/useProfile";
+import { useI18n } from "../../i18n";
 
 export default function ProfileScreen() {
   const router = useRouter();
   const { address, connected, connect, disconnect, error, refresh } = useWallet();
   const { networkLabel, contractId, rpcUrl } = useNetwork();
   const { showToast } = useToast();
+  const { t } = useI18n();
 
   const {
     profile,
@@ -40,14 +42,14 @@ export default function ProfileScreen() {
       await Clipboard.setStringAsync(address);
       showToast({
         kind: "success",
-        title: "Copied!",
-        message: "Wallet address copied to clipboard.",
+        title: t("profile.copiedTitle"),
+        message: t("profile.copiedMessage"),
       });
     } catch {
       showToast({
         kind: "error",
-        title: "Couldn't copy",
-        message: "Copying the address failed. Please try again.",
+        title: t("profile.copyFailedTitle"),
+        message: t("profile.copyFailedMessage"),
       });
     }
   };
@@ -60,8 +62,8 @@ export default function ProfileScreen() {
     } catch {
       showToast({
         kind: "error",
-        title: "Disconnect failed",
-        message: "We couldn't clear your wallet session. Please try again.",
+        title: t("profile.disconnectFailedTitle"),
+        message: t("profile.disconnectFailedMessage"),
       });
     }
   };
@@ -114,26 +116,26 @@ export default function ProfileScreen() {
           />
 
           <View style={styles.panel}>
-            <Text style={styles.eyebrow}>Wallet</Text>
+            <Text style={styles.eyebrow}>{t("profile.wallet")}</Text>
             <TouchableOpacity
               onPress={copyAddress}
               activeOpacity={0.6}
               accessibilityRole="button"
-              accessibilityLabel="Copy wallet address"
-              accessibilityHint="Copies your full wallet address to the clipboard"
+              accessibilityLabel={t("profile.copyAddress")}
+              accessibilityHint={t("profile.copyAddressHint")}
             >
               <Text style={styles.address}>
                 {address.slice(0, 8)}…{address.slice(-6)}
               </Text>
             </TouchableOpacity>
-            <Text style={styles.meta}>{networkLabel} active</Text>
+            <Text style={styles.meta}>{t("profile.networkActive", { network: networkLabel })}</Text>
 
             <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Contract ID</Text>
+              <Text style={styles.detailLabel}>{t("profile.contractId")}</Text>
               <Text style={styles.detailValue}>{contractId}</Text>
             </View>
             <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>RPC URL</Text>
+              <Text style={styles.detailLabel}>{t("profile.rpcUrl")}</Text>
               <Text style={styles.detailValue}>{rpcUrl}</Text>
             </View>
 
@@ -141,27 +143,27 @@ export default function ProfileScreen() {
               style={styles.button}
               onPress={() => router.push("/settings" as Parameters<typeof router.push>[0])}
               accessibilityRole="button"
-              accessibilityLabel="Open settings"
+              accessibilityLabel={t("profile.openSettings")}
             >
-              <Text style={styles.buttonText}>Open settings</Text>
+              <Text style={styles.buttonText}>{t("profile.openSettings")}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.secondaryButton}
               onPress={handleDisconnect}
               accessibilityRole="button"
-              accessibilityLabel="Disconnect wallet"
-              accessibilityHint="Clears your wallet session from this device"
+              accessibilityLabel={t("profile.disconnectLabel")}
+              accessibilityHint={t("profile.disconnectHint")}
             >
-              <Text style={styles.secondaryButtonText}>Disconnect</Text>
+              <Text style={styles.secondaryButtonText}>{t("profile.disconnect")}</Text>
             </TouchableOpacity>
           </View>
         </>
       ) : (
         <EmptyState
           icon="👤"
-          title="Wallet disconnected"
-          subtitle="Connect a wallet to view your profile and manage pool actions."
-          actionLabel="Connect wallet"
+          title={t("profile.disconnectedTitle")}
+          subtitle={t("profile.disconnectedSubtitle")}
+          actionLabel={t("profile.connectWallet")}
           onAction={() => connect()}
         />
       )}

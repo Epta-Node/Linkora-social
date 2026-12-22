@@ -12,10 +12,10 @@
 DO $$
 DECLARE
     expected_tables TEXT[] := ARRAY[
-        'profiles', 'posts', 'follows', 'tips', 'likes', 'pools',
+        'profiles', 'posts', 'follows', 'followers', 'following', 'follow_counts', 'tips', 'likes', 'pools',
         'indexer_cursor', 'indexer_state', 'raw_events', 'device_tokens',
         'sent_notifications', 'governance_proposals', 'governance_votes',
-        'reports', 'blocks', 'dm_keys', 'notification_preferences'
+        'reports', 'blocks', 'dm_keys', 'notification_preferences', 'pool_members'
     ];
     t TEXT;
 BEGIN
@@ -119,6 +119,30 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_reports_status') THEN
         RAISE EXCEPTION 'idx_reports_status index is missing';
+    END IF;
+
+    -- 10. The materialized follow lists and profile counters are queryable.
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_followers_page') THEN
+        RAISE EXCEPTION 'idx_followers_page index is missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_following_page') THEN
+        RAISE EXCEPTION 'idx_following_page index is missing';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'profiles' AND column_name = 'follower_count'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'profiles' AND column_name = 'following_count'
+    ) THEN
+        RAISE EXCEPTION 'profiles is missing denormalized follow counters';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'follows'::regclass
+          AND tgname = 'maintain_materialized_follow_graph_trigger'
+    ) THEN
+        RAISE EXCEPTION 'materialized follow graph trigger is missing';
     END IF;
 
     RAISE NOTICE 'schema verification passed: % base tables, post_scores view, all constraints present',

@@ -6,10 +6,12 @@ import { PoolCardSkeleton } from "../../components/skeletons/PoolCardSkeleton";
 import { usePools } from "../../hooks/usePools";
 import { EmptyState } from "../../components/states/EmptyState";
 import { poolDetailRoute } from "../../utils/poolCatalog";
+import { useI18n } from "../../i18n";
 
 export default function PoolsScreen() {
   const router = useRouter();
   const { pools, loading, error, refresh } = usePools();
+  const { t } = useI18n();
 
   // #1592 — the one pool detail route is `/pools/[id]`. This used to push
   // `/pool/[id]`, a second screen backed by ids (`pool-1/2/3`) that no pool in
@@ -22,8 +24,8 @@ export default function PoolsScreen() {
     return (
       <View style={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.title}>Pools</Text>
-          <Text style={styles.subtitle}>Community funding pools</Text>
+          <Text style={styles.title}>{t("pools.title")}</Text>
+          <Text style={styles.subtitle}>{t("pools.subtitle")}</Text>
         </View>
         <View style={styles.listContainer}>
           <PoolCardSkeleton />
@@ -38,8 +40,8 @@ export default function PoolsScreen() {
     return (
       <View style={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.title}>Pools</Text>
-          <Text style={styles.subtitle}>Community funding pools</Text>
+          <Text style={styles.title}>{t("pools.title")}</Text>
+          <Text style={styles.subtitle}>{t("pools.subtitle")}</Text>
         </View>
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{error}</Text>
@@ -47,9 +49,9 @@ export default function PoolsScreen() {
             style={styles.retryButton}
             onPress={refresh}
             accessibilityRole="button"
-            accessibilityLabel="Retry loading pools"
+            accessibilityLabel={t("pools.retryLoading")}
           >
-            <Text style={styles.retryButtonText}>Retry</Text>
+            <Text style={styles.retryButtonText}>{t("common.retry")}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -60,14 +62,10 @@ export default function PoolsScreen() {
     return (
       <View style={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.title}>Pools</Text>
-          <Text style={styles.subtitle}>Community funding pools</Text>
+          <Text style={styles.title}>{t("pools.title")}</Text>
+          <Text style={styles.subtitle}>{t("pools.subtitle")}</Text>
         </View>
-        <EmptyState
-          icon="◎"
-          title="No community pools yet"
-          subtitle="Pools are community treasuries managed by admins to coordinate deposits for creators and collectives."
-        />
+        <EmptyState icon="◎" title={t("pools.emptyTitle")} subtitle={t("pools.emptySubtitle")} />
       </View>
     );
   }
@@ -75,8 +73,8 @@ export default function PoolsScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
       <View style={styles.header}>
-        <Text style={styles.title}>Pools</Text>
-        <Text style={styles.subtitle}>Community funding pools</Text>
+        <Text style={styles.title}>{t("pools.title")}</Text>
+        <Text style={styles.subtitle}>{t("pools.subtitle")}</Text>
       </View>
 
       {error ? (
@@ -87,9 +85,9 @@ export default function PoolsScreen() {
           <TouchableOpacity
             onPress={refresh}
             accessibilityRole="button"
-            accessibilityLabel="Retry loading pools"
+            accessibilityLabel={t("pools.retryLoading")}
           >
-            <Text style={styles.noticeAction}>Retry</Text>
+            <Text style={styles.noticeAction}>{t("common.retry")}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -104,8 +102,8 @@ export default function PoolsScreen() {
             onPress={() => handlePoolPress(pool.id)}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel={`${pool.name}, balance ${pool.balance}`}
-            accessibilityHint="Opens the pool details"
+            accessibilityLabel={t("pools.cardLabel", { name: pool.name, balance: pool.balance })}
+            accessibilityHint={t("pools.cardHint")}
           >
             <PoolCard
               id={pool.id}

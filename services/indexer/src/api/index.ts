@@ -22,6 +22,7 @@ import { createUsersRouter } from "./routes/users";
 import { createFeedRouter } from "./routes/feed";
 import { createSearchRouter } from "./routes/search";
 import { createWebhooksRouter } from "./routes/webhooks";
+import { createDeadLetterRouter } from "./routes/deadletter";
 import { createEventsReplayRouter, createEventsRouter } from "./routes/events";
 import { createTipsRouter } from "./routes/tips";
 import { MediaUploadConfig } from "../config";
@@ -242,6 +243,7 @@ export function createApp(
   // `src/api/__tests__/openapi.test.ts` walks this router stack and fails CI
   // when a mounted route is undocumented or a documented route is stale, so a
   // new endpoint cannot ship without a contract.
+  app.use("/api/deadletter", createDeadLetterRouter(db as any));
   app.use("/api/profiles", createProfilesRouter(db, cache));
   app.use("/api/posts", createPostsRouter(db, mediaUpload));
   app.use("/api/search", createSearchRouter(db));
