@@ -208,7 +208,11 @@ export async function fetchAndCachePosts(
   const indexerPosts = normalizeIndexerPosts(data.posts);
   const nextCursor =
     typeof data.next_cursor === "string" && data.next_cursor.length > 0 ? data.next_cursor : null;
-  const hasMore = typeof data.has_more === "boolean" ? data.has_more : nextCursor !== null;
+  // A cursor-paginated response ends at a null `next_cursor`, whatever
+  // `has_more` says: with no cursor the next request would start over (#2065).
+  const isTerminalCursor = "next_cursor" in data && nextCursor === null;
+  const hasMore =
+    !isTerminalCursor && (typeof data.has_more === "boolean" ? data.has_more : nextCursor !== null);
 
   // 2. Map to the cached-post shape. Remote content wins; local values are
   //    used only for fields the indexer did not supply.

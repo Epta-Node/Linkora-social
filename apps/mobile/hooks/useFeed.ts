@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Post } from "../components/PostCard";
-import { initDatabase, getCachedPosts, getFeedLastSyncedAt } from "../utils/db";
+import {
+  initDatabase,
+  getCachedPosts,
+  getCachedPostsByIds,
+  getFeedLastSyncedAt,
+} from "../utils/db";
 import {
   fetchAndCachePosts,
   fetchPostById,
@@ -23,14 +28,37 @@ export function dedupePosts(posts: Post[]): Post[] {
   });
 }
 
-// Global event system for notifying feed updates (optimistic post creation/confirmations)
-const feedUpdateListeners = new Set<() => void>();
-
-export function notifyFeedUpdate(): void {
-  feedUpdateListeners.forEach((listener) => listener());
+/**
+ * Puts the posts the cache no longer holds back under a window read from it.
+ *
+ * SQLite keeps a bounded, recent slice of the feed: it drops posts by age and
+ * beyond FEED_CACHE_LIMIT rows. The list on screen can reach further back than
+ * that, so re-reading it from the cache alone made older pages disappear as
+ * soon as they were fetched (#2065). Only posts older than the window's last
+ * row are restored: a newer one that is missing was deleted or replaced.
+ */
+export function withOlderPosts(cached: Post[], loaded: Post[]): Post[] {
+  if (cached.length === 0) return cached;
+  const oldestCached = Math.min(...cached.map((post) => post.timestamp));
+  const older = loaded.filter(
+    (post) =>
+      post.timestamp <= oldestCached &&
+      post.sync_status !== "pending" &&
+      post.sync_status !== "failed"
+  );
+  return dedupePosts([...cached, ...older]);
 }
 
-export function subscribeToFeedUpdates(listener: () => void): () => void {
+// Global event system for notifying feed updates (optimistic post creation/confirmations)
+type FeedUpdateListener = (deletedPostId?: string) => void;
+const feedUpdateListeners = new Set<FeedUpdateListener>();
+
+/** `deletedPostId` names a post to drop even when it is no longer cached. */
+export function notifyFeedUpdate(deletedPostId?: string): void {
+  feedUpdateListeners.forEach((listener) => listener(deletedPostId));
+}
+
+export function subscribeToFeedUpdates(listener: FeedUpdateListener): () => void {
   feedUpdateListeners.add(listener);
   return () => {
     feedUpdateListeners.delete(listener);
@@ -62,7 +90,7 @@ export function markFeedPostDeleted(postId: string | number): void {
   // Mark post deleted in local cache
   import("../utils/db").then(async (db) => {
     await db.deleteCachedPost(String(postId));
-    notifyFeedUpdate();
+    notifyFeedUpdate(String(postId));
   });
 }
 
@@ -84,7 +112,7 @@ export interface UseFeedReturn {
    * successful refresh or when the user dismisses it.
    */
   refreshError: string | null;
-  /** False once the indexer returned a short page — the end of the feed. */
+  /** False once the indexer returned its last page — the end of the feed. */
   hasMore: boolean;
   /** Epoch ms of the last successful feed sync, for the staleness banner. */
   lastUpdatedAt: number | null;
@@ -116,9 +144,11 @@ export function useFeed(): UseFeedReturn {
   const offsetRef = useRef(0);
   const cursorRef = useRef<string | null>(null);
   const loadingRef = useRef(false);
+  const postsRef = useRef<Post[]>([]);
   const loadedPostsRef = useRef(0);
-  const postsLengthRef = useRef(0);
   const hasMoreRef = useRef(true);
+  // False until a page has come from the indexer: the list is cache only.
+  const syncedRef = useRef(false);
   // Always holds the *current* network id, independent of which network a
   // given syncWithNetwork call started under — read after the network
   // round-trip below to detect a switch that happened mid-flight.
@@ -130,8 +160,8 @@ export function useFeed(): UseFeedReturn {
   const applyPosts = useCallback((next: Post[]) => {
     const unique = dedupePosts(next);
     setPosts(unique);
+    postsRef.current = unique;
     loadedPostsRef.current = unique.length;
-    postsLengthRef.current = unique.length;
     offsetRef.current = unique.length;
   }, []);
 
@@ -157,8 +187,8 @@ export function useFeed(): UseFeedReturn {
     }
   }, [applyPosts]);
 
-  // Fetch a page from the indexer, reconcile it into SQLite, then re-read the
-  // visible window from the cache.
+  // Fetch a page from the indexer and reconcile it into SQLite. The first page
+  // replaces the list; later pages are appended to what is already loaded.
   const syncWithNetwork = useCallback(
     async (mode: SyncMode) => {
       if (loadingRef.current) return;
@@ -192,18 +222,36 @@ export function useFeed(): UseFeedReturn {
         // The indexer uses cursor pagination; a legacy response without cursor
         // metadata is treated as "short page means end of feed" (#1851).
         const nextCursor = page.nextCursor ?? null;
-        const hasMore = typeof page.hasMore === "boolean" ? page.hasMore : page.length >= PAGE_SIZE;
+        // A cursor that does not advance would return this same page forever.
+        const cursorStuck = cursor !== null && nextCursor === cursor;
+        const hasMore =
+          !cursorStuck &&
+          (typeof page.hasMore === "boolean" ? page.hasMore : page.length >= PAGE_SIZE);
 
-        const windowSize = replace
-          ? Math.max(PAGE_SIZE, page.length)
-          : loadedPostsRef.current + page.length;
-        const cached = await getCachedPosts(windowSize, 0);
+        let next: Post[];
+        if (replace) {
+          const cached = await getCachedPosts(Math.max(PAGE_SIZE, page.length), 0);
+          next = withOlderPosts(cached, page);
+        } else if (!syncedRef.current) {
+          // The app started offline, so there was no cursor and the indexer
+          // answered from the top of the feed: merge by date, do not append.
+          const cached = await getCachedPosts(loadedPostsRef.current + page.length, 0);
+          next = withOlderPosts(cached, postsRef.current);
+        } else {
+          // Prefer the cached row: it carries likes that are still confirming.
+          const cachedById = await getCachedPostsByIds(page.map((post) => String(post.id)));
+          next = [
+            ...postsRef.current,
+            ...page.map((post) => cachedById.get(String(post.id)) ?? post),
+          ];
+        }
 
         if (networkIdRef.current !== startNetworkId) return;
 
-        applyPosts(cached);
+        applyPosts(next);
         applyHasMore(hasMore);
         cursorRef.current = nextCursor;
+        syncedRef.current = true;
         setLastUpdatedAt(await getFeedLastSyncedAt());
         setServedFromCache(false);
 
@@ -264,10 +312,11 @@ export function useFeed(): UseFeedReturn {
 
   // Subscribe to feed updates (e.g. from optimistic creation or sync confirmation)
   useEffect(() => {
-    return subscribeToFeedUpdates(async () => {
-      const limit = Math.max(PAGE_SIZE, postsLengthRef.current);
+    return subscribeToFeedUpdates(async (deletedPostId) => {
+      const limit = Math.max(PAGE_SIZE, loadedPostsRef.current);
       const cached = await getCachedPosts(limit, 0);
-      applyPosts(cached);
+      const loaded = postsRef.current.filter((post) => String(post.id) !== deletedPostId);
+      applyPosts(withOlderPosts(cached, loaded));
     });
   }, [applyPosts]);
 
