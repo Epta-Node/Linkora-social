@@ -2,6 +2,7 @@ import * as SecureStore from "expo-secure-store";
 
 import { createBridge, createMiniAppBridge, UserRejectedError } from "../bridge";
 import { BridgeError } from "../permissions";
+import { BRIDGE_VERSION, DEPRECATED_BRIDGE_METHODS } from "../version";
 
 // A tiny in-memory stand-in for the keychain so the "token is really there"
 // case can be exercised without a device.
@@ -344,9 +345,7 @@ describe("mini app tip.send bridge method (#2095)", () => {
       },
     });
 
-    await expect(
-      bridge.call("tip.send", { recipient: RECIPIENT, amount: "3" })
-    ).resolves.toEqual({
+    await expect(bridge.call("tip.send", { recipient: RECIPIENT, amount: "3" })).resolves.toEqual({
       txHash: "tx-clean",
       recipient: RECIPIENT,
       amount: "3",
@@ -399,5 +398,182 @@ describe("mini app tip.send bridge method (#2095)", () => {
       cancelledSdk.tip.send({ recipient: RECIPIENT, amount: "2" })
     ).rejects.toBeInstanceOf(UserRejectedError);
     expect(cancelledSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe("bridge version reporting (#2098)", () => {
+  const versionOf = (bridge: ReturnType<typeof createMiniAppBridge>) =>
+    bridge.call("bridge.getVersion") as Promise<{ version: string; methods: string[] }>;
+
+  it("reports the version without a permission or an approval prompt", async () => {
+    const requestUserApproval = jest.fn(async () => true);
+    const bridge = createMiniAppBridge({ permissions: [], requestUserApproval });
+
+    await expect(versionOf(bridge)).resolves.toMatchObject({
+      version: BRIDGE_VERSION,
+      deprecated: [],
+    });
+    expect(BRIDGE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(requestUserApproval).not.toHaveBeenCalled();
+  });
+
+  it("lists only the methods this host can serve", async () => {
+    const requestUserApproval = async () => true;
+    const without = await versionOf(createMiniAppBridge({ permissions: [], requestUserApproval }));
+    expect(without.methods).toEqual(expect.arrayContaining(["bridge.getVersion", "pools.list"]));
+    expect(without.methods).not.toContain("tip.send");
+
+    const withTip = await versionOf(
+      createMiniAppBridge({
+        permissions: [],
+        requestUserApproval,
+        handlers: { "tip.send": async () => ({}) },
+      })
+    );
+    expect(withTip.methods).toContain("tip.send");
+  });
+
+  it("schedules every deprecated method for removal in a later major version", () => {
+    for (const { since, removeIn } of DEPRECATED_BRIDGE_METHODS) {
+      expect(Number(removeIn.split(".")[0])).toBeGreaterThan(Number(since.split(".")[0]));
+    }
+  });
+
+  it("is available on the namespaced bridge", () => {
+    const unused = jest.fn();
+    const bridge = createBridge({
+      manifest: { permissions: [] },
+      onPostCreate: unused,
+      submitPost: unused,
+      getAddress: unused,
+      onSignTransaction: unused,
+      signTransaction: unused,
+    });
+
+    const { version, methods } = bridge.bridge.getVersion();
+    expect(version).toBe(BRIDGE_VERSION);
+    expect(methods).toContain("post.create");
+    expect(methods).not.toContain("tip.send");
+  });
+});
+
+describe("mini app pools.list bridge method (#2096)", () => {
+  const originalFetch = global.fetch;
+  const fetchMock = jest.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterAll(() => {
+    global.fetch = originalFetch;
+  });
+
+  function makeBridge(permissions: "pools.list"[] = ["pools.list"]) {
+    const requestUserApproval = jest.fn(async () => true);
+    return {
+      bridge: createMiniAppBridge({ permissions, requestUserApproval }),
+      requestUserApproval,
+    };
+  }
+
+  const respond = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+
+  it("returns pool statistics, keeping the asset past secret redaction", async () => {
+    fetchMock.mockResolvedValue(
+      respond({
+        pools: [
+          {
+            pool_id: "community",
+            token: "CTOKEN",
+            balance: "5000000000",
+            admins: ["GA", "GB"],
+            threshold: 2,
+            member_count: 12,
+          },
+          { pool_id: "old", token: "CTOKEN", balance: "0", admins: [], threshold: 1 },
+        ],
+        next_cursor: "abc=",
+      })
+    );
+    const { bridge, requestUserApproval } = makeBridge();
+
+    await expect(bridge.call("pools.list", { limit: 2, cursor: "a+b=" })).resolves.toEqual({
+      pools: [
+        {
+          poolId: "community",
+          asset: "CTOKEN",
+          balance: "5000000000",
+          memberCount: 12,
+          adminCount: 2,
+          threshold: 2,
+        },
+        // An indexer without member counts must not look like an empty pool.
+        {
+          poolId: "old",
+          asset: "CTOKEN",
+          balance: "0",
+          memberCount: null,
+          adminCount: 0,
+          threshold: 1,
+        },
+      ],
+      nextCursor: "abc=",
+    });
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/pools\?limit=2&cursor=a%2Bb%3D$/);
+    // Public, read-only data: no prompt.
+    expect(requestUserApproval).not.toHaveBeenCalled();
+  });
+
+  it("returns an empty list when there are no pools", async () => {
+    fetchMock.mockResolvedValue(respond({ pools: [], next_cursor: null }));
+    await expect(makeBridge().bridge.call("pools.list")).resolves.toEqual({
+      pools: [],
+      nextCursor: null,
+    });
+  });
+
+  it("requires the pools.list permission", async () => {
+    await expect(makeBridge([]).bridge.call("pools.list")).rejects.toMatchObject({
+      code: "PermissionDenied",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid params before calling the indexer", async () => {
+    for (const payload of [{ limit: 0 }, { limit: 51 }, { limit: 1.5 }, { cursor: 7 }]) {
+      await expect(makeBridge().bridge.call("pools.list", payload)).rejects.toMatchObject({
+        code: "InvalidParams",
+      });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports indexer failures as MethodUnavailable", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 503 });
+    await expect(makeBridge().bridge.call("pools.list")).rejects.toMatchObject({
+      code: "MethodUnavailable",
+      message: expect.stringContaining("503"),
+    });
+  });
+});
+
+describe("pool-stats example app (#2096)", () => {
+  const manifest = jest.requireActual<{ permissions: string[] }>(
+    "../../../../examples/mini-apps/pool-stats/linkora-manifest.json"
+  );
+  const schema = jest.requireActual<{
+    required: string[];
+    properties: { permissions: { items: { enum: string[] } } } & Record<string, unknown>;
+  }>("../../../../docs/mini-apps/manifest.schema.json");
+
+  it("declares only the permission it needs, in the current manifest shape", () => {
+    expect(manifest.permissions).toEqual(["pools.list"]);
+    expect(schema.properties.permissions.items.enum).toContain("pools.list");
+    expect(Object.keys(manifest)).toEqual(expect.arrayContaining(schema.required));
+    for (const field of Object.keys(manifest)) {
+      expect(schema.properties).toHaveProperty(field);
+    }
   });
 });

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pool Stats — Linkora Mini App</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 0;
+        background: #0f172a;
+        color: #e2e8f0;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 20px 16px 32px;
+      }
+      h1 {
+        font-size: 22px;
+        margin: 0;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      button {
+        background: #4f46e5;
+        color: #fff;
+        border: 0;
+        min-height: 44px;
+        padding: 0 16px;
+        border-radius: 8px;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid #c7d2fe;
+        outline-offset: 2px;
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      li {
+        background: #1e293b;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 12px;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin: 12px 0 0;
+      }
+      dt {
+        color: #94a3b8;
+        font-size: 12px;
+      }
+      dd {
+        margin: 2px 0 0;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      .muted {
+        color: #94a3b8;
+        font-size: 14px;
+      }
+      .asset {
+        margin: 4px 0 0;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+      }
+      .empty {
+        text-align: center;
+        padding: 48px 16px;
+      }
+      .error {
+        color: #fca5a5;
+      }
+      #more {
+        width: 100%;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Pool Stats</h1>
+        <button id="refresh" type="button">Refresh</button>
+      </header>
+      <p id="status" class="muted" role="status">Loading pools…</p>
+      <div id="empty" class="empty" hidden>
+        <h2>No pools yet</h2>
+        <p class="muted">Community pools appear here once someone creates one.</p>
+      </div>
+      <ul id="pools" aria-label="Community pools"></ul>
+      <button id="more" type="button" hidden>Load more</button>
+    </main>
+    <script src="./preview-bridge.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

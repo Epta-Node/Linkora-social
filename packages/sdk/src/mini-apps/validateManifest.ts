@@ -32,7 +32,7 @@ const manifestSchema = {
       type: "array",
       items: {
         type: "string",
-        enum: ["wallet.read", "wallet.sign", "profile.read", "post.create"],
+        enum: ["wallet.read", "wallet.sign", "profile.read", "post.create", "pools.list"],
       },
       uniqueItems: true,
     },
@@ -51,7 +51,7 @@ export interface MiniAppManifest {
   description?: string;
   entryPoint: string;
   icon?: string;
-  permissions: ("wallet.read" | "wallet.sign" | "profile.read" | "post.create")[];
+  permissions: ("wallet.read" | "wallet.sign" | "profile.read" | "post.create" | "pools.list")[];
 }
 
 /**

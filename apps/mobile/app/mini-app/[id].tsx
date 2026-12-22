@@ -38,6 +38,9 @@ const BRIDGE_INJECTION = `
         window.ReactNativeWebView.postMessage(JSON.stringify({id: id, method: method, payload: payload}));
       });
     },
+    getVersion: function() {
+      return this.call("bridge.getVersion");
+    },
     tip: {
       send: function(params) {
         return window.LinkoraBridge.call("tip.send", params);

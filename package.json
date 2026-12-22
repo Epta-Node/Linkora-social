@@ -14,7 +14,8 @@
     "codegen:check": "pnpm build:contracts && pnpm --filter @linkora/codegen check",
     "typecheck": "turbo run typecheck",
     "format": "turbo run format",
-    "prepare": "husky"
+    "prepare": "husky",
+    "release:sdk": "bash scripts/release.sh sdk"
   },
   "devDependencies": {
     "@playwright/test": "^1.45.0",

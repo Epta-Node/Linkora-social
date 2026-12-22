@@ -1,3 +1,4 @@
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 CREATE FUNCTION public.add_pool_admin(p_pool_id text, p_admin text, p_ledger integer) RETURNS void
     LANGUAGE sql
     AS $$
@@ -18,11 +19,9 @@ BEGIN
         INSERT INTO followers (followee, follower, created_at)
         VALUES (NEW.followee, NEW.follower, NEW.created_at)
         ON CONFLICT (followee, follower) DO UPDATE SET created_at = EXCLUDED.created_at;
-
         INSERT INTO following (follower, followee, created_at)
         VALUES (NEW.follower, NEW.followee, NEW.created_at)
         ON CONFLICT (follower, followee) DO UPDATE SET created_at = EXCLUDED.created_at;
-
         UPDATE profiles SET following_count = following_count + 1
         WHERE address = NEW.follower;
         UPDATE profiles SET follower_count = follower_count + 1
@@ -33,7 +32,6 @@ BEGIN
         WHERE followee = OLD.followee AND follower = OLD.follower;
         DELETE FROM following
         WHERE follower = OLD.follower AND followee = OLD.followee;
-
         UPDATE profiles SET following_count = GREATEST(following_count - 1, 0)
         WHERE address = OLD.follower;
         UPDATE profiles SET follower_count = GREATEST(follower_count - 1, 0)
@@ -107,6 +105,43 @@ BEGIN
         RETURN OLD;
     END IF;
     RETURN NULL;
+END;
+$$;
+CREATE FUNCTION public.sync_post_reaction_stats() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF (TG_OP = 'INSERT') THEN
+    INSERT INTO post_stats (post_id, reaction_count, updated_at)
+    VALUES (NEW.post_id, 1, NOW())
+    ON CONFLICT (post_id) DO UPDATE SET
+      reaction_count = post_stats.reaction_count + 1,
+      updated_at = NOW();
+    RETURN NEW;
+  ELSIF (TG_OP = 'DELETE') THEN
+    UPDATE post_stats
+    SET reaction_count = GREATEST(0, post_stats.reaction_count - 1),
+        updated_at = NOW()
+    WHERE post_id = OLD.post_id;
+    RETURN OLD;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE FUNCTION public.sync_post_tip_stats() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF (TG_OP = 'INSERT') THEN
+    INSERT INTO post_stats (post_id, tip_count, tip_total, updated_at)
+    VALUES (NEW.post_id, 1, NEW.amount, NOW())
+    ON CONFLICT (post_id) DO UPDATE SET
+      tip_count = post_stats.tip_count + 1,
+      tip_total = post_stats.tip_total + NEW.amount,
+      updated_at = NOW();
+    RETURN NEW;
+  END IF;
+  RETURN NULL;
 END;
 $$;
 CREATE FUNCTION public.update_reports_updated_at() RETURNS trigger
@@ -238,6 +273,11 @@ CREATE TABLE public.notification_read_state (
     read_through timestamp with time zone NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+CREATE TABLE public.pool_members (
+    pool_id text NOT NULL,
+    member text NOT NULL,
+    joined_ledger integer NOT NULL
+);
 CREATE TABLE public.pools (
     pool_id text NOT NULL,
     token text NOT NULL,
@@ -274,11 +314,21 @@ CREATE MATERIALIZED VIEW public.post_scores AS
    FROM public.posts p
   WHERE (deleted_at IS NULL)
   WITH NO DATA;
+CREATE TABLE public.post_stats (
+    post_id bigint NOT NULL,
+    tip_count integer DEFAULT 0 NOT NULL,
+    tip_total bigint DEFAULT 0 NOT NULL,
+    reaction_count integer DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
 CREATE TABLE public.profiles (
     address text NOT NULL,
     username text NOT NULL,
     creator_token text DEFAULT ''::text NOT NULL,
     updated_ledger integer DEFAULT 0 NOT NULL,
+    bio text DEFAULT ''::text,
+    handle text,
+    profile_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english'::regconfig, ((((COALESCE(handle, ''::text) || ' '::text) || COALESCE(username, ''::text)) || ' '::text) || COALESCE(bio, ''::text)))) STORED,
     follower_count integer DEFAULT 0 NOT NULL,
     following_count integer DEFAULT 0 NOT NULL
 );
@@ -477,6 +527,36 @@ CREATE SEQUENCE public.tips_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.tips_id_seq OWNED BY public.tips.id;
+CREATE TABLE public.trending_posts (
+    post_id character varying(64) NOT NULL,
+    score numeric DEFAULT 0 NOT NULL,
+    computed_at timestamp with time zone DEFAULT now(),
+    tips_last_1h numeric DEFAULT 0 NOT NULL,
+    reactions_last_1h numeric DEFAULT 0 NOT NULL,
+    hours_since_post numeric DEFAULT 0 NOT NULL
+);
+CREATE TABLE public.webhook_deliveries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    webhook_id uuid NOT NULL,
+    event_type text NOT NULL,
+    payload jsonb NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    attempt_count integer DEFAULT 0 NOT NULL,
+    response_code integer,
+    response_body text,
+    next_retry_at timestamp with time zone,
+    last_attempt_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE public.webhooks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    url text NOT NULL,
+    secret text NOT NULL,
+    event_types text[] DEFAULT '{}'::text[] NOT NULL,
+    active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
 ALTER TABLE ONLY public.raw_events ATTACH PARTITION public.raw_events_default DEFAULT;
 ALTER TABLE ONLY public.raw_events ATTACH PARTITION public.raw_events_p0_1000000 FOR VALUES FROM ('0') TO ('1000000');
 ALTER TABLE ONLY public.raw_events ATTACH PARTITION public.raw_events_p1000000_2000000 FOR VALUES FROM ('1000000') TO ('2000000');
@@ -534,8 +614,12 @@ ALTER TABLE ONLY public.notification_preferences
     ADD CONSTRAINT notification_preferences_pkey PRIMARY KEY (address);
 ALTER TABLE ONLY public.notification_read_state
     ADD CONSTRAINT notification_read_state_pkey PRIMARY KEY (address);
+ALTER TABLE ONLY public.pool_members
+    ADD CONSTRAINT pool_members_pkey PRIMARY KEY (pool_id, member);
 ALTER TABLE ONLY public.pools
     ADD CONSTRAINT pools_pkey PRIMARY KEY (pool_id);
+ALTER TABLE ONLY public.post_stats
+    ADD CONSTRAINT post_stats_pkey PRIMARY KEY (post_id);
 ALTER TABLE ONLY public.posts
     ADD CONSTRAINT posts_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.profiles
@@ -580,6 +664,12 @@ ALTER TABLE ONLY public.tips
     ADD CONSTRAINT tips_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.tips
     ADD CONSTRAINT tips_tx_hash_key UNIQUE (tx_hash);
+ALTER TABLE ONLY public.trending_posts
+    ADD CONSTRAINT trending_posts_pkey PRIMARY KEY (post_id);
+ALTER TABLE ONLY public.webhook_deliveries
+    ADD CONSTRAINT webhook_deliveries_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.webhooks
+    ADD CONSTRAINT webhooks_pkey PRIMARY KEY (id);
 CREATE INDEX idx_blocks_blocked ON public.blocks USING btree (blocked);
 CREATE INDEX idx_blocks_blocker ON public.blocks USING btree (blocker);
 CREATE INDEX idx_dead_letter_failed_at ON public.dead_letter_events USING btree (failed_at DESC);
@@ -600,15 +690,20 @@ CREATE INDEX idx_post_scores_author ON public.post_scores USING btree (author, c
 CREATE UNIQUE INDEX idx_post_scores_id ON public.post_scores USING btree (id);
 CREATE INDEX idx_post_scores_score ON public.post_scores USING btree (score DESC);
 CREATE INDEX idx_post_scores_tags ON public.post_scores USING gin (tags);
+CREATE INDEX idx_post_stats_reaction_count ON public.post_stats USING btree (reaction_count DESC);
+CREATE INDEX idx_post_stats_tip_count ON public.post_stats USING btree (tip_count DESC);
 CREATE INDEX idx_posts_active ON public.posts USING btree (created_at DESC) WHERE (deleted_at IS NULL);
 CREATE INDEX idx_posts_author ON public.posts USING btree (author);
 CREATE INDEX idx_posts_content_fts ON public.posts USING gin (content_tsv);
-CREATE INDEX idx_posts_search_vector ON public.posts USING gin (search_vector);
 CREATE INDEX idx_posts_content_trgm ON public.posts USING gin (content public.gin_trgm_ops);
 CREATE INDEX idx_posts_created_at ON public.posts USING btree (created_at DESC);
 CREATE INDEX idx_posts_deleted_at ON public.posts USING btree (deleted_at);
+CREATE INDEX idx_posts_search_vector ON public.posts USING gin (search_vector);
 CREATE INDEX idx_posts_tags ON public.posts USING gin (tags);
+CREATE INDEX idx_profiles_handle_trgm ON public.profiles USING gin (handle public.gin_trgm_ops);
+CREATE INDEX idx_profiles_profile_fts ON public.profiles USING gin (profile_tsv);
 CREATE INDEX idx_profiles_username ON public.profiles USING btree (username);
+CREATE INDEX idx_profiles_username_trgm ON public.profiles USING gin (username public.gin_trgm_ops);
 CREATE INDEX idx_raw_events_contract_id ON public.raw_events_legacy USING btree (contract_id);
 CREATE INDEX idx_raw_events_contract_id1 ON ONLY public.raw_events USING btree (contract_id);
 CREATE UNIQUE INDEX idx_raw_events_id ON public.raw_events_legacy USING btree (id);
@@ -625,6 +720,11 @@ CREATE INDEX idx_state_root_row_hashes_table ON public.state_root_row_hashes USI
 CREATE INDEX idx_tips_created_at ON public.tips USING btree (created_at DESC);
 CREATE INDEX idx_tips_post_id ON public.tips USING btree (post_id);
 CREATE INDEX idx_tips_tipper ON public.tips USING btree (tipper);
+CREATE INDEX idx_trending_posts_computed ON public.trending_posts USING btree (computed_at DESC);
+CREATE INDEX idx_trending_posts_score ON public.trending_posts USING btree (score DESC);
+CREATE INDEX idx_webhook_deliveries_status_next_retry ON public.webhook_deliveries USING btree (status, next_retry_at) WHERE ((status = 'pending'::text) OR (status = 'failed'::text));
+CREATE INDEX idx_webhook_deliveries_webhook_id ON public.webhook_deliveries USING btree (webhook_id);
+CREATE INDEX idx_webhooks_active ON public.webhooks USING btree (active) WHERE (active = true);
 CREATE INDEX raw_events_default_contract_id_idx ON public.raw_events_default USING btree (contract_id);
 CREATE UNIQUE INDEX raw_events_default_id_ledger_sequence_idx ON public.raw_events_default USING btree (id, ledger_sequence);
 CREATE INDEX raw_events_default_ledger_sequence_event_index_idx ON public.raw_events_default USING btree (ledger_sequence, event_index) WHERE (processed_at IS NULL);
@@ -727,11 +827,17 @@ ALTER INDEX public.raw_events_pkey1 ATTACH PARTITION public.raw_events_p9000000_
 CREATE TRIGGER maintain_materialized_follow_graph_trigger AFTER INSERT OR DELETE ON public.follows FOR EACH ROW EXECUTE FUNCTION public.maintain_materialized_follow_graph();
 CREATE TRIGGER reports_updated_at_trigger BEFORE UPDATE ON public.reports FOR EACH ROW EXECUTE FUNCTION public.update_reports_updated_at();
 CREATE TRIGGER update_follow_counts_trigger AFTER INSERT OR DELETE ON public.follows FOR EACH ROW EXECUTE FUNCTION public.sync_follow_counts();
+CREATE TRIGGER update_post_reaction_stats_trigger AFTER INSERT OR DELETE ON public.likes FOR EACH ROW EXECUTE FUNCTION public.sync_post_reaction_stats();
+CREATE TRIGGER update_post_tip_stats_trigger AFTER INSERT ON public.tips FOR EACH ROW EXECUTE FUNCTION public.sync_post_tip_stats();
 ALTER TABLE ONLY public.likes
     ADD CONSTRAINT likes_post_id_fkey FOREIGN KEY (post_id) REFERENCES public.posts(id);
+ALTER TABLE ONLY public.post_stats
+    ADD CONSTRAINT post_stats_post_id_fkey FOREIGN KEY (post_id) REFERENCES public.posts(id);
 ALTER TABLE ONLY public.reports
     ADD CONSTRAINT reports_post_id_fkey FOREIGN KEY (post_id) REFERENCES public.posts(id);
 ALTER TABLE ONLY public.sent_notifications
     ADD CONSTRAINT sent_notifications_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.raw_events_legacy(id) ON DELETE CASCADE;
 ALTER TABLE ONLY public.tips
     ADD CONSTRAINT tips_post_id_fkey FOREIGN KEY (post_id) REFERENCES public.posts(id);
+ALTER TABLE ONLY public.webhook_deliveries
+    ADD CONSTRAINT webhook_deliveries_webhook_id_fkey FOREIGN KEY (webhook_id) REFERENCES public.webhooks(id) ON DELETE CASCADE;

@@ -13,7 +13,12 @@ export const stellarAddressSchema = z
  * page. `null` or absent `next_cursor` in a response means no further pages.
  */
 export const cursorPaginationSchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(20),
+  // Clamped to [1, 100] so oversized requests do not fail but cannot exceed max page size.
+  limit: z.coerce
+    .number()
+    .int()
+    .default(20)
+    .transform((v) => Math.min(100, Math.max(1, v))),
   cursor: z
     .string()
     .regex(/^[A-Za-z0-9+/]*={0,2}$/, "cursor must be a valid base64 token")

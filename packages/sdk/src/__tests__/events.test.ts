@@ -529,6 +529,73 @@ function rpcResponses(pages: SorobanEvent[][]): jest.Mock {
 // ---------------------------------------------------------------------------
 
 describe("LinkoraEventSubscriber", () => {
+  it("falls back to polling when WebSocket upgrade/connect fails", async () => {
+    const store = new MemoryCursorStore();
+    const handlers: any = { post_created: jest.fn() };
+
+    // Fake fetch returning one event then empty.
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          result: {
+            events: [
+              rawEvent({
+                id: "1",
+                pagingToken: "p1",
+                ledger: 100,
+                topics: [enc("post_created")],
+                data: enc({ id: 7, author: "GAUTHOR" }),
+              }),
+            ],
+            latestLedger: 100,
+          },
+        }),
+      })
+      .mockResolvedValue({
+        ok: true,
+        json: async () => ({ result: { events: [], latestLedger: 100 } }),
+      });
+    // @ts-ignore
+    global.fetch = fetchMock;
+
+    class FailingWS {
+      onopen: any = null;
+      onmessage: any = null;
+      onclose: any = null;
+      onerror: any = null;
+      constructor(_url: string) {
+        setTimeout(() => {
+          this.onerror?.();
+          this.onclose?.();
+        }, 0);
+      }
+      send() {}
+      close() { this.onclose?.(); }
+    }
+
+    const sub = new LinkoraEventSubscriber({
+      rpcUrl: "http://rpc.local",
+      contractId: "CONTRACT_ADDR",
+      cursorStore: store,
+      webSocketUrl: "ws://bad",
+      webSocketFactory: () => new FailingWS("ws://bad") as any,
+      minPollIntervalMs: 1,
+      maxPollIntervalMs: 2,
+    });
+
+    sub.subscribe(handlers);
+    await sub.start();
+    await new Promise((r) => setTimeout(r, 20));
+    await sub.stop();
+
+    expect(handlers.post_created).toHaveBeenCalled();
+    const evt = handlers.post_created.mock.calls[0][0];
+    expect(evt.type).toBe("post_created");
+    expect(evt.id).toBe("7");
+    expect(evt.author).toBe("GAUTHOR");
+  });
+
   let savedFetch: typeof globalThis.fetch;
   beforeEach(() => {
     savedFetch = globalThis.fetch;

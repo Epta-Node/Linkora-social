@@ -256,6 +256,25 @@ export class LinkoraEventSubscriber {
       try {
         await this.connectWebSocket();
         this.pollIntervalMs = this.config.minPollIntervalMs ?? DEFAULT_MIN_POLL_INTERVAL_MS;
+        if (this.stopRequested) return;
+        // Connected then closed: fall back to polling to keep delivery transparent.
+        await this.pollingFallbackLoop();
+        return;
+      } catch (_err) {
+        // WebSocket upgrade/connect failed; fall back to polling transport transparently.
+        await this.pollingFallbackLoop();
+        return;
+      }
+    }
+  }
+
+  private async pollingFallbackLoop(): Promise<void> {
+    // Use the same cursor + event parsing semantics as the normal polling loop.
+    while (!this.stopRequested) {
+      try {
+        const result = await this.fetchEvents();
+        await this.processBatch(result.events);
+        this.updatePollInterval(result.events.length);
       } catch (_err) {
         this.backoff();
       }

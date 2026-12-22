@@ -78,10 +78,7 @@ export function validateTipSendParams(payload: unknown): NormalizedTipSendParams
   }
 
   if (!POSITIVE_DECIMAL_PATTERN.test(normalizedAmount)) {
-    throw new BridgeError(
-      "InvalidParams",
-      "tip.send amount must have at most 7 decimal places"
-    );
+    throw new BridgeError("InvalidParams", "tip.send amount must have at most 7 decimal places");
   }
 
   const normalizedAsset =
@@ -164,6 +161,15 @@ export function createBridge(options: BridgeOptions) {
   } = options;
 
   return {
+    bridge: {
+      /** Reports the bridge version and supported methods. Requires no permission. */
+      getVersion(): BridgeVersionInfo {
+        const methods = ["post.create", "wallet.getAddress", "wallet.signTransaction"];
+        if (onTipSend && submitTip) methods.push("tip.send");
+        return describeBridge(methods);
+      },
+    },
+
     post: {
       /**
        * Opens a native confirmation sheet pre-filled with `content`.
@@ -238,6 +244,7 @@ export function createBridge(options: BridgeOptions) {
 export type LinkoraSDK = ReturnType<typeof createBridge>;
 import { assertPermission, BridgeError, BridgePermission } from "./permissions";
 import { getWalletAddress } from "../utils/secureStorage";
+import { describeBridge, GET_VERSION_METHOD, type BridgeVersionInfo } from "./version";
 
 type BridgeHandler = (payload?: unknown) => Promise<unknown> | unknown;
 
@@ -255,7 +262,10 @@ const INDEXER_URL =
   process.env.NEXT_PUBLIC_INDEXER_URL ??
   "http://localhost:3001";
 
-async function fetchFollowList(kind: "followers" | "following", address: string): Promise<string[]> {
+async function fetchFollowList(
+  kind: "followers" | "following",
+  address: string
+): Promise<string[]> {
   try {
     const response = await fetch(`${INDEXER_URL}/api/follows/${address}/${kind}?limit=200`);
     if (!response.ok) {
@@ -267,6 +277,73 @@ async function fetchFollowList(kind: "followers" | "following", address: string)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new BridgeError("MethodUnavailable", `Failed to fetch ${kind}: ${message}`);
+  }
+}
+
+/** One pool as returned to mini apps by `pools.list`. */
+export type PoolStats = {
+  poolId: string;
+  /**
+   * Contract address of the pool's token. Not called `token`, because
+   * `redactBridgeSecrets` drops every property with that name.
+   */
+  asset: string;
+  /** Pool balance in the asset's smallest unit, as a decimal string. */
+  balance: string;
+  /** Wallets that joined the pool, or null when the indexer does not report it. */
+  memberCount: number | null;
+  adminCount: number;
+  threshold: number;
+};
+
+export type PoolsListResult = { pools: PoolStats[]; nextCursor: string | null };
+
+const MAX_POOLS_PAGE_SIZE = 50;
+
+function poolsListQuery(payload: unknown): string {
+  const { limit = 20, cursor } = (payload ?? {}) as { limit?: unknown; cursor?: unknown };
+  if (
+    typeof limit !== "number" ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_POOLS_PAGE_SIZE
+  ) {
+    throw new BridgeError(
+      "InvalidParams",
+      `pools.list limit must be an integer from 1 to ${MAX_POOLS_PAGE_SIZE}`
+    );
+  }
+  if (cursor != null && typeof cursor !== "string") {
+    throw new BridgeError("InvalidParams", "pools.list cursor must be a string");
+  }
+  return `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+}
+
+async function fetchPools(payload: unknown): Promise<PoolsListResult> {
+  const query = poolsListQuery(payload);
+  try {
+    const response = await fetch(`${INDEXER_URL}/api/pools?${query}`);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const data = (await response.json()) as {
+      pools?: Array<Record<string, unknown>>;
+      next_cursor?: string | null;
+    };
+    return {
+      pools: (data.pools ?? []).map((pool) => ({
+        poolId: String(pool.pool_id),
+        asset: String(pool.token),
+        balance: String(pool.balance),
+        memberCount: typeof pool.member_count === "number" ? pool.member_count : null,
+        adminCount: Array.isArray(pool.admins) ? pool.admins.length : 0,
+        threshold: Number(pool.threshold),
+      })),
+      nextCursor: data.next_cursor ?? null,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new BridgeError("MethodUnavailable", `Failed to fetch pools: ${message}`);
   }
 }
 
@@ -372,6 +449,7 @@ const DEFAULT_HANDLERS: Partial<Record<BridgePermission, BridgeHandler>> = {
     }
     return await fetchFollowList("following", address);
   },
+  "pools.list": fetchPools,
 };
 
 // #1552 / #2095 — every wallet.* signing/sending call, post.create, and
@@ -401,6 +479,16 @@ export function createMiniAppBridge({
 
   return {
     async call(method: string, payload?: unknown) {
+      // Answered before the permission check: an app has to be able to find
+      // out what the host supports before it relies on anything else.
+      if (method === GET_VERSION_METHOD) {
+        return describeBridge(
+          Object.entries(methodHandlers)
+            .filter(([, handler]) => handler)
+            .map(([name]) => name)
+        );
+      }
+
       // Map profile.get to profile.read for permission checking
       const permMethod = method === "profile.get" ? "profile.read" : method;
       assertPermission(permissions, permMethod);

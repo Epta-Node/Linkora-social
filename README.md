@@ -121,30 +121,32 @@ It covers:
 
 The complete, organized documentation index lives at [`docs/INDEX.md`](./docs/INDEX.md) — start there for a full table of contents covering Getting Started, Architecture, Smart Contracts, SDK, Backend Services, Frontend, Mini Apps, Security, and Release & Deployment.
 
-| Document                                                           | Description                                                           |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| [🚀 Getting Started Guide](./docs/GETTING_STARTED.md)              | **Start here** — zero to first PR walkthrough                         |
-| [Contributor Onboarding](./docs/ONBOARDING.md)                     | Fresh Ubuntu 22.04 to running stack, common errors, architecture map  |
-| [Documentation Index](./docs/INDEX.md)                             | Master table of contents for all developer docs                       |
-| [Monorepo Developer Guide](./docs/MONOREPO_GUIDE.md)               | pnpm workspace structure, dependency management, and filter commands  |
-| [Contract API Reference](./docs/CONTRACT_API.md)                   | Full function reference, storage layout, and event schema             |
-| [Governance Guide](./docs/GOVERNANCE.md) | On-chain governance: proposals, voting, quorum, and execution |
-| [SDK Reference](./docs/SDK_REFERENCE.md)                           | Typed TypeScript client, transaction queue, and event API             |
-| [SDK Quickstart](./docs/sdk/QUICKSTART.md)                         | Initialize the client and call profile, post, follow, and tip methods |
-| [Contract Archival ADR](./docs/adr/ADR-002-tombstone-archival.md)  | Tombstone lifecycle, cleanup permissions, and rent policy             |
-| [System Architecture](./docs/ARCHITECTURE.md)                      | Component overview and data flows                                     |
-| [Design System](./docs/design/README.md)                           | UI/UX specifications and brand identity                               |
-| [Mobile UI Spec](./docs/design/MOBILE_SPEC.md)                     | Screen inventory, components, tokens, accessibility                   |
-| [Mobile Developer Guide](./docs/mobile/DEVELOPER_GUIDE.md)         | Expo setup, simulators, EAS builds                                    |
-| [Indexer Design](./docs/indexer/INDEXER_DESIGN.md)                 | Event indexing strategy and search API                                |
-| [Indexer OpenAPI Spec](./docs/api/indexer.openapi.yaml)            | REST API schema, authentication, and response definitions             |
-| [Indexer Migrations](./services/indexer/migrations/README.md)      | Migration rules, reversibility policy, and testing                    |
-| [Mini Apps Developer Guide](./docs/mini-apps/DEVELOPER_GUIDE.md)   | Build and submit a Linkora mini app                                   |
-| [Mini Apps Bridge API](./docs/mini-apps/BRIDGE_API.md)             | Bridge method reference                                               |
-| [Troubleshooting](./docs/TROUBLESHOOTING.md)                       | Common Rust, Soroban CLI, pnpm, and PostgreSQL setup fixes            |
-| [Mini Apps Submission Guide](./docs/mini-apps/SUBMISSION_GUIDE.md) | Submission, security review, publication, and revocation              |
-| [Security Policy](./SECURITY.md)                                   | Vulnerability disclosure guidance                                     |
-| [Security Audit Reference](./docs/SECURITY_AUDIT.md)               | Threat model, pre-deployment checklist, and incident response runbook |
+| Document                                                             | Description                                                           |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [🚀 Getting Started Guide](./docs/GETTING_STARTED.md)                | **Start here** — zero to first PR walkthrough                         |
+| [Contributor Onboarding](./docs/ONBOARDING.md)                       | Fresh Ubuntu 22.04 to running stack, common errors, architecture map  |
+| [Documentation Index](./docs/INDEX.md)                               | Master table of contents for all developer docs                       |
+| [Monorepo Developer Guide](./docs/MONOREPO_GUIDE.md)                 | pnpm workspace structure, dependency management, and filter commands  |
+| [Contract API Reference](./docs/CONTRACT_API.md)                     | Full function reference, storage layout, and event schema             |
+| [Governance Guide](./docs/GOVERNANCE.md)                             | On-chain governance: proposals, voting, quorum, and execution         |
+| [SDK Reference](./docs/SDK_REFERENCE.md)                             | Typed TypeScript client, transaction queue, and event API             |
+| [SDK Quickstart](./docs/sdk/QUICKSTART.md)                           | Initialize the client and call profile, post, follow, and tip methods |
+| [Contract Archival ADR](./docs/adr/ADR-002-tombstone-archival.md)    | Tombstone lifecycle, cleanup permissions, and rent policy             |
+| [System Architecture](./docs/ARCHITECTURE.md)                        | Component overview and data flows                                     |
+| [Design System](./docs/design/README.md)                             | UI/UX specifications and brand identity                               |
+| [Mobile UI Spec](./docs/design/MOBILE_SPEC.md)                       | Screen inventory, components, tokens, accessibility                   |
+| [Mobile Developer Guide](./docs/mobile/DEVELOPER_GUIDE.md)           | Expo setup, simulators, EAS builds                                    |
+| [Indexer Design](./docs/indexer/INDEXER_DESIGN.md)                   | Event indexing strategy and search API                                |
+| [Indexer OpenAPI Spec](./docs/api/indexer.openapi.yaml)              | REST API schema, authentication, and response definitions             |
+| [Indexer Migrations](./services/indexer/migrations/README.md)        | Migration rules, reversibility policy, and testing                    |
+| [Mini Apps Developer Guide](./docs/mini-apps/DEVELOPER_GUIDE.md)     | Build and submit a Linkora mini app                                   |
+| [Mini Apps Bridge API](./docs/mini-apps/BRIDGE_API.md)               | Bridge method reference                                               |
+| [Troubleshooting](./docs/TROUBLESHOOTING.md)                         | Common Rust, Soroban CLI, pnpm, and PostgreSQL setup fixes            |
+| [Mini Apps Bridge Versioning](./docs/mini-apps/BRIDGE_VERSIONING.md) | Bridge version scheme, feature negotiation, and deprecation policy    |
+| [Mini Apps Submission Guide](./docs/mini-apps/SUBMISSION_GUIDE.md)   | Submission, security review, publication, and revocation              |
+| [Mini Apps Review Checklist](./docs/mini-apps/REVIEW_CHECKLIST.md)   | Copyable checklist for reviewing submitted mini apps                  |
+| [Security Policy](./SECURITY.md)                                     | Vulnerability disclosure guidance                                     |
+| [Security Audit Reference](./docs/SECURITY_AUDIT.md)                 | Threat model, pre-deployment checklist, and incident response runbook |
 
 ---
 

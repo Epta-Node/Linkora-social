@@ -200,10 +200,7 @@ describe("token parsing & verification helpers", () => {
   it("distinguishes active, expired, invalid, and unconfigured verification results", () => {
     const t0 = Date.parse("2026-12-01T00:00:00Z");
     const tAfter = Date.parse("2027-01-01T00:00:00Z");
-    const tokens = [
-      parseTokenEntry("tok_new")!,
-      parseTokenEntry("tok_old@2026-12-15T00:00:00Z")!,
-    ];
+    const tokens = [parseTokenEntry("tok_new")!, parseTokenEntry("tok_old@2026-12-15T00:00:00Z")!];
 
     expect(verifyBearerToken("tok_new", [], t0)).toEqual({ valid: false, reason: "unconfigured" });
     expect(verifyBearerToken("tok_new", tokens, t0)).toEqual({ valid: true });
@@ -230,6 +227,8 @@ describe("oracle read endpoint bearer authentication (#2088)", () => {
         "/metrics/cache",
         `/analytics/creators/${CREATOR}/earnings`,
         "/analytics/leaderboard/weekly",
+        "/analytics/leaderboard/creators/weekly",
+        "/analytics/leaderboard/creators/monthly",
       ];
 
       for (const path of readPaths) {

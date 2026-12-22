@@ -15,7 +15,8 @@ const REQUIRED_TABLES: ReadonlyArray<string> = [
   "sent_notifications", // 010_sent_notifications
   "blocks", // 015_blocks_dm_keys
   "dm_keys", // 015_blocks_dm_keys
-  "notification_preferences", // 016_notification_preferences — sentinel for complete migration set
+  "notification_preferences", // 016_notification_preferences
+  "pool_members", // 030_pool_members — sentinel for complete migration set
 ];
 
 /**

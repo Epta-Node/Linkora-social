@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { PostCard, type Post } from "@/components/PostCard";
+import { TipModal } from "@/components/TipModal";
 import { useDeletePostMutation } from "@/hooks/useDeletePostMutation";
 import { useLikeMutation } from "@/hooks/useLikeMutation";
 
@@ -24,6 +26,8 @@ interface OptimisticPostCardProps {
  *   and shows a toast.
  * - Delete (author only): the post is hidden immediately; a failure restores
  *   it and shows a toast.
+ * - Tip: opens the TipModal with amount validation and confirmation step
+ *   before signing (#2050).
  *
  * The paginated feed owns its own list, so it receives callbacks for the
  * optimistic hide/restore instead of relying on the query cache.
@@ -47,19 +51,38 @@ export function OptimisticPostCard({
     onRestore: onDeleteFailed,
   });
 
+  const [tipModalOpen, setTipModalOpen] = useState(false);
+
   const canDelete = Boolean(currentUser) && currentUser === post.author;
 
+  // Derive a display name for the author: short truncation for the tip modal.
+  const authorName =
+    post.author && post.author.length > 10
+      ? `${post.author.slice(0, 4)}…${post.author.slice(-4)}`
+      : (post.author ?? "unknown");
+
   return (
-    <PostCard
-      data-testid={dataTestId}
-      post={{ ...post, like_count: like.likeCount }}
-      priority={priority}
-      isLiked={like.liked}
-      onLike={() => {
-        void like.like();
-      }}
-      onDelete={canDelete ? () => remove.deletePost(post.id) : undefined}
-      isDeleting={remove.isPending && String(remove.pendingPostId) === String(post.id)}
-    />
+    <>
+      <PostCard
+        data-testid={dataTestId}
+        post={{ ...post, like_count: like.likeCount }}
+        priority={priority}
+        isLiked={like.liked}
+        onLike={() => {
+          void like.like();
+        }}
+        onTip={() => setTipModalOpen(true)}
+        onDelete={canDelete ? () => remove.deletePost(post.id) : undefined}
+        isDeleting={remove.isPending && String(remove.pendingPostId) === String(post.id)}
+      />
+
+      {tipModalOpen && (
+        <TipModal
+          postId={typeof post.id === "number" ? post.id : Number(post.id)}
+          authorName={authorName}
+          onClose={() => setTipModalOpen(false)}
+        />
+      )}
+    </>
   );
 }

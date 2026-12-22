@@ -143,10 +143,12 @@ describe("GET /events — cursor pagination", () => {
     expect(body(res).cursor).toBe(cursor);
   });
 
-  it("rejects limit > 100 with 400", async () => {
-    const app = buildApp(makeDb());
+  it("clamps oversized limit requests to max page size", async () => {
+    const listEventsCursor = jest.fn().mockResolvedValue({ events: [], nextCursor: null });
+    const app = buildApp(makeDb({ listEventsCursor }));
     const res = await request(app).get("/events?limit=200");
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
+    expect(listEventsCursor).toHaveBeenCalledWith(expect.objectContaining({ limit: 100 }));
   });
 
   it("rejects a non-base64 cursor with 400", async () => {

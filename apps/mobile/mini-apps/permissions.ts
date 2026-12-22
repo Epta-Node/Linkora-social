@@ -8,7 +8,8 @@ export type BridgePermission =
   | "post.create"
   | "tip.send"
   | "social.getFollowers"
-  | "social.getFollowing";
+  | "social.getFollowing"
+  | "pools.list";
 
 export type BridgeErrorCode =
   | "PermissionDenied"

@@ -70,6 +70,8 @@ export interface Pool {
   threshold: number;
   created_ledger: number;
   updated_ledger: number;
+  /** Wallets that joined the pool. Derived on read; ignored on writes. */
+  member_count?: number;
 }
 
 export interface PoolAnalytics {
@@ -145,6 +147,12 @@ export interface Database {
 
   // Tips
   insertTip(tip: Tip): Promise<void>;
+  listTipsCursor(filters: {
+    limit: number;
+    cursor?: string;
+    post_id?: bigint;
+    tipper?: string;
+  }): Promise<{ tips: Tip[]; nextCursor: string | null }>;
 
   // Reports
   insertReport(report: Report): Promise<void>;

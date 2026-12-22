@@ -15,11 +15,7 @@ import { AttestationCache } from "./attestation-cache.js";
 import { jobRunMetrics } from "./job-metrics.js";
 import { createKeystore, Keystore } from "./secrets.js";
 import { createOracleApp } from "./app.js";
-import {
-  CronRecoveryScheduler,
-  CronWindow,
-  PostgresCronRunStateStore,
-} from "./cron-recovery.js";
+import { CronRecoveryScheduler, CronWindow, PostgresCronRunStateStore } from "./cron-recovery.js";
 
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 
@@ -507,7 +503,10 @@ async function main(): Promise<void> {
 
     try {
       const recovery = await dailyStatsScheduler.recoverOnStartup();
-      if (recovery.executed.length === 0 && (await dailyStatsStore.getLastSuccessfulRun("daily-creator-stats")) === null) {
+      if (
+        recovery.executed.length === 0 &&
+        (await dailyStatsStore.getLastSuccessfulRun("daily-creator-stats")) === null
+      ) {
         await dailyStatsScheduler.runScheduledTick();
       }
     } catch (err) {
@@ -621,6 +620,7 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
         "Daily creator stats attestation submission failed"
       );
     }
+  }
 
   logger.info(
     {
