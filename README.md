@@ -117,6 +117,7 @@ The complete, organized documentation index lives at [`docs/INDEX.md`](./docs/IN
 | [Documentation Index](./docs/INDEX.md)                             | Master table of contents for all developer docs                       |
 | [Monorepo Developer Guide](./docs/MONOREPO_GUIDE.md)               | pnpm workspace structure, dependency management, and filter commands  |
 | [Contract API Reference](./docs/CONTRACT_API.md)                   | Full function reference, storage layout, and event schema             |
+| [Governance Guide](./docs/GOVERNANCE.md) | On-chain governance: proposals, voting, quorum, and execution |
 | [SDK Reference](./docs/SDK_REFERENCE.md)                           | Typed TypeScript client, transaction queue, and event API             |
 | [SDK Quickstart](./docs/sdk/QUICKSTART.md)                         | Initialize the client and call profile, post, follow, and tip methods |
 | [Contract Archival ADR](./docs/adr/ADR-002-tombstone-archival.md)  | Tombstone lifecycle, cleanup permissions, and rent policy             |
