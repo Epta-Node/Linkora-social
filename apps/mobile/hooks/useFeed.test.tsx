@@ -268,4 +268,62 @@ describe("useFeed", () => {
     await waitFor(() => expect(result.current.posts).toHaveLength(20));
     expect(mockedFetchAndCachePosts).toHaveBeenLastCalledWith(10, 10, true, "cursor-1");
   });
+
+  // ── pull-to-refresh failure (#2064) ──────────────────────────────────────
+
+  it("sets refreshError (not error) when a pull-to-refresh fails with cached posts on screen", async () => {
+    // First load succeeds so there are cached posts.
+    fakeBackend([page(1), new Error("network error")]);
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+
+    await act(async () => {
+      result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.refreshing).toBe(false));
+
+    // Prior posts are retained
+    expect(result.current.posts).toHaveLength(10);
+    // Transient banner signal is set
+    expect(result.current.refreshError).not.toBeNull();
+    // The full-screen error state is NOT set (posts are still visible)
+    expect(result.current.error).toBeNull();
+  });
+
+  it("clears refreshError on the next successful refresh", async () => {
+    fakeBackend([page(1), new Error("network error"), page(1)]);
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+
+    // First refresh fails
+    await act(async () => {
+      result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.refreshError).not.toBeNull());
+
+    // Second refresh succeeds
+    await act(async () => {
+      result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.refreshing).toBe(false));
+    expect(result.current.refreshError).toBeNull();
+  });
+
+  it("dismissRefreshError clears the banner without re-fetching", async () => {
+    fakeBackend([page(1), new Error("network error")]);
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+
+    await act(async () => {
+      result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.refreshError).not.toBeNull());
+
+    const callsBefore = mockedFetchAndCachePosts.mock.calls.length;
+    act(() => {
+      result.current.dismissRefreshError();
+    });
+    expect(result.current.refreshError).toBeNull();
+    expect(mockedFetchAndCachePosts.mock.calls.length).toBe(callsBefore);
+  });
 });
