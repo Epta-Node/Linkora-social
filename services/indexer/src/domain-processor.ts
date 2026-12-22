@@ -11,7 +11,7 @@
 
 import { PgClientLike } from "./pipeline";
 import { IngestEvent, QueryResultLike } from "./pipeline";
-import { deadLetterEventsTotal } from "./metrics";
+import { deadLetterEventsTotal, eventParseFailuresTotal } from "./metrics";
 import { handleFollow, handleUnfollow } from "./handlers/follow";
 import { handleTip } from "./handlers/tip";
 import { handleLike } from "./handlers/like";
@@ -243,6 +243,9 @@ export function createDomainProcessor(
         // since the malformed event never advances, retry it forever. Log,
         // route to dead-letter queue, and skip just this event instead.
         const errorMsg = err.message;
+        // Counted before the dead-letter insert so a DLQ outage cannot hide
+        // parse failures from the metric (#2042).
+        eventParseFailuresTotal.inc();
         logger.warn(
           {
             err: errorMsg,

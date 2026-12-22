@@ -29,7 +29,7 @@ All paths below are relative to the service root. JSON responses use snake_case 
 | GET    | `/health/live`    | —                | `{ status: "alive", uptime }`                                                            |
 | GET    | `/health/ready`   | —                | `{ status, degraded, checks }`; 503 when dependencies are not ready                      |
 | GET    | `/health/startup` | —                | `{ status: "started", startedAt }`; 503 while starting                                   |
-| GET    | `/metrics`        | —                | Prometheus text exposition (`text/plain`)                                                |
+| GET    | `/metrics`        | —                | Prometheus text exposition (`text/plain`); see [OBSERVABILITY.md](./OBSERVABILITY.md)    |
 
 ### Profiles
 

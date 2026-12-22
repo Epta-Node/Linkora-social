@@ -9,6 +9,7 @@ import { Database, Post, Profile } from "../db";
 import { PgClientLike } from "../pipeline";
 import { NotificationService } from "../notifications/service";
 import { logger } from "../logger";
+import { eventParseFailuresTotal, metricsText } from "../metrics";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -291,6 +292,37 @@ describe("domain-processor: malformed numeric fields", () => {
     );
 
     warnSpy.mockRestore();
+  });
+
+  it("increments indexer_event_parse_failures_total for a malformed event fixture (#2042)", async () => {
+    eventParseFailuresTotal.reset();
+    const db = makeDb();
+    const processor = createDomainProcessor(makePool(), makeNotificationService(), db);
+    const client = makePgClient();
+    const warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => logger as never);
+
+    // A well-formed event does not count as a failure.
+    await processor(client, makeIngestEvent("post_created", { id: 7, author: "GABC" }));
+    expect(eventParseFailuresTotal.getValue()).toBe(0);
+
+    // Malformed fixture: non-numeric id.
+    await processor(client, makeIngestEvent("post_created", { id: "not-a-number", author: "GABC" }));
+    expect(eventParseFailuresTotal.getValue()).toBe(1);
+
+    // Still counted when the dead-letter insert itself fails.
+    const failingClient = {
+      query: jest.fn().mockRejectedValue(new Error("dlq down")),
+    } as unknown as PgClientLike;
+    const errorSpy = jest.spyOn(logger, "error").mockImplementation(() => logger as never);
+    await processor(
+      failingClient,
+      makeIngestEvent("post_created", { id: "NaN-again", author: "GABC" })
+    );
+    expect(eventParseFailuresTotal.getValue()).toBe(2);
+    expect(metricsText()).toContain("indexer_event_parse_failures_total 2");
+
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
   });
 
   it("still propagates errors unrelated to malformed values", async () => {
