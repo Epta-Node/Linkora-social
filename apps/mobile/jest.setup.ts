@@ -129,6 +129,23 @@ Object.defineProperty(globalThis, "ReadableStream", {
   value: jest.requireActual("node:stream/web").ReadableStream,
 });
 
+// React Native always has a WebSocket, but Node 20 does not. Only the state
+// constants are needed: no test should open a real connection.
+Object.defineProperty(globalThis, "WebSocket", {
+  configurable: true,
+  writable: true,
+  value: class {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+
+    constructor() {
+      throw new Error("Tests must mock WebSocket before opening a connection");
+    }
+  },
+});
+
 // Global test timeout
 jest.setTimeout(10000);
 
