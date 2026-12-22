@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -15,8 +16,12 @@ import { useRouter } from "expo-router";
 
 import { useToast } from "../../context/ToastContext";
 import { useWallet } from "../../hooks/useWallet";
+import { useNetwork } from "../../hooks/useNetwork";
 import { useSubmitTx } from "../../hooks/useSubmitTx";
+import { compressAvatar, pickAvatar, uploadAvatar } from "../../utils/avatar";
+import { loadProfile, saveAvatarUrl, saveConfirmedFields } from "../../utils/profileStore";
 
+const CONTRACT_ADDRESS_RE = /^C[A-Z2-7]{55}$/;
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,32}$/;
 
 function validateUsername(value: string): string | null {
@@ -27,16 +32,67 @@ function validateUsername(value: string): string | null {
   return null;
 }
 
+function validateCreatorToken(value: string): string | null {
+  if (!value.trim()) return "Creator token address is required.";
+  if (!CONTRACT_ADDRESS_RE.test(value.trim())) {
+    return "Enter a contract address that starts with C.";
+  }
+  return null;
+}
+
 export default function EditProfileScreen() {
   const router = useRouter();
   const { address, connected } = useWallet();
   const { showPending, showSuccess, showError } = useToast();
+  const { network } = useNetwork();
   const submitTx = useSubmitTx();
 
   const [username, setUsername] = useState("");
   const [creatorToken, setCreatorToken] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [usernameError, setUsernameError] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+
+  /** The fields as last confirmed on-chain, to tell what the user changed. */
+  const [saved, setSaved] = useState({ username: "", creatorToken: "" });
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  /** A compressed image on this device that has not been uploaded yet. */
+  const [pendingAvatar, setPendingAvatar] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!address) return;
+    let active = true;
+    loadProfile(address, network.id)
+      .then((profile) => {
+        if (!active) return;
+        const current = {
+          username: profile.username ?? "",
+          creatorToken: profile.creatorToken ?? "",
+        };
+        setSaved(current);
+        // Keep anything typed while the profile was loading.
+        setUsername((value) => value || current.username);
+        setCreatorToken((value) => value || current.creatorToken);
+        setAvatarUrl((value) => value ?? profile.avatarUrl ?? null);
+      })
+      .catch(() => {
+        // The form still works; the fields just start empty.
+      });
+    return () => {
+      active = false;
+    };
+  }, [address, network.id]);
+
+  const handlePickAvatar = async () => {
+    setAvatarError(null);
+    try {
+      const picked = await pickAvatar();
+      if (picked) setPendingAvatar(await compressAvatar(picked));
+    } catch {
+      setAvatarError("Could not open that image. Try another one.");
+    }
+  };
 
   const handleUsernameChange = (value: string) => {
     setUsername(value);
@@ -57,16 +113,69 @@ export default function EditProfileScreen() {
       return;
     }
 
+    const nextUsername = username.trim();
+    const nextToken = creatorToken.trim();
+    // The avatar is not stored on-chain, so changing only the avatar needs no
+    // transaction.
+    const fieldsChanged = nextUsername !== saved.username || nextToken !== saved.creatorToken;
+
+    if (fieldsChanged) {
+      const invalidToken = validateCreatorToken(creatorToken);
+      if (invalidToken) {
+        setTokenError(invalidToken);
+        return;
+      }
+    }
+
     setSubmitting(true);
+    setAvatarError(null);
+
+    let nextAvatarUrl = avatarUrl;
+    if (pendingAvatar) {
+      try {
+        nextAvatarUrl = await uploadAvatar(pendingAvatar);
+        // Uploaded: a retry after a rejected transaction must not send it again.
+        setAvatarUrl(nextAvatarUrl);
+        setPendingAvatar(null);
+      } catch (err) {
+        setAvatarError(err instanceof Error ? err.message : "Could not upload the image.");
+        setSubmitting(false);
+        return;
+      }
+    }
+
+    if (!fieldsChanged) {
+      try {
+        if (nextAvatarUrl) await saveAvatarUrl(address, nextAvatarUrl);
+        router.back();
+      } catch {
+        setAvatarError("Could not save the image. Please try again.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     showPending();
 
     try {
       // #1591 — real, simulated XDR signed by the connected wallet. The screen
       // only advances once the chain has confirmed a hash.
-      const txHash = await submitTx(
-        `set_profile:${address}:${username.trim()}:${creatorToken.trim()}`
-      );
+      const txHash = await submitTx(`set_profile:${address}:${nextUsername}:${nextToken}`);
       showSuccess(txHash);
+      setSaved({ username: nextUsername, creatorToken: nextToken });
+      try {
+        await saveConfirmedFields(address, network.id, {
+          username: nextUsername,
+          creatorToken: nextToken,
+        });
+        if (nextAvatarUrl) await saveAvatarUrl(address, nextAvatarUrl);
+      } catch {
+        // The transaction went through, so this must not look like a failed
+        // edit: saving again now only retries the avatar.
+        setAvatarError("Your profile was updated, but the image could not be saved.");
+        return;
+      }
       router.back();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to update profile.";
@@ -83,6 +192,36 @@ export default function EditProfileScreen() {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <Text style={styles.heading}>Edit Profile</Text>
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Avatar</Text>
+          <View style={styles.avatarRow}>
+            {(pendingAvatar ?? avatarUrl) ? (
+              <Image
+                source={{ uri: (pendingAvatar ?? avatarUrl)! }}
+                style={styles.avatar}
+                accessibilityLabel="Your avatar"
+              />
+            ) : (
+              <View style={styles.avatar} />
+            )}
+            <TouchableOpacity
+              style={styles.avatarButton}
+              onPress={handlePickAvatar}
+              disabled={submitting}
+              accessibilityRole="button"
+              accessibilityLabel="Choose avatar image"
+              accessibilityState={{ disabled: submitting }}
+            >
+              <Text style={styles.cancelText}>Choose image</Text>
+            </TouchableOpacity>
+          </View>
+          {avatarError ? (
+            <Text style={styles.errorText} accessibilityRole="alert">
+              {avatarError}
+            </Text>
+          ) : null}
+        </View>
 
         <View style={styles.fieldGroup}>
           <Text style={styles.label}>Username</Text>
@@ -104,16 +243,20 @@ export default function EditProfileScreen() {
         <View style={styles.fieldGroup}>
           <Text style={styles.label}>Creator token address</Text>
           <TextInput
-            style={styles.input}
-            placeholder="GXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+            style={[styles.input, tokenError ? styles.inputError : null]}
+            placeholder="CXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
             placeholderTextColor="#64748b"
             value={creatorToken}
-            onChangeText={setCreatorToken}
+            onChangeText={(value) => {
+              setCreatorToken(value);
+              setTokenError(null);
+            }}
             autoCapitalize="characters"
             autoCorrect={false}
             editable={!submitting}
             accessibilityLabel="Creator token address"
           />
+          {tokenError ? <Text style={styles.errorText}>{tokenError}</Text> : null}
           <Text style={styles.hint}>Stellar contract address for your creator token.</Text>
         </View>
 
@@ -183,6 +326,26 @@ const styles = StyleSheet.create({
   },
   fieldGroup: {
     marginBottom: 24,
+  },
+  avatarRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+  },
+  avatar: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: "#1e293b",
+    borderWidth: 1,
+    borderColor: "#334155",
+  },
+  avatarButton: {
+    borderWidth: 1,
+    borderColor: "#334155",
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
   },
   label: {
     color: "#94a3b8",

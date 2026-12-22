@@ -38,6 +38,14 @@
       [
         "expo-local-authentication",
         { "faceIDPermission": "Linkora uses Face ID to confirm it's you before signing." }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Linkora uses your photos to set your avatar.",
+          "cameraPermission": "Linkora uses your camera to scan WalletConnect QR codes.",
+          "microphonePermission": false
+        }
       ]
     ]
   }

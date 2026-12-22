@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { useTheme } from "../theme/useTheme";
@@ -8,6 +8,7 @@ export interface ProfileData {
   address: string;
   username?: string | null;
   bio?: string | null;
+  avatarUrl?: string | null;
 }
 
 interface Props {
@@ -61,9 +62,13 @@ export default function ProfileHeader({
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <Text style={styles.avatarText}>
-            {(profile.username ?? "").charAt(0).toUpperCase() || "?"}
-          </Text>
+          {profile.avatarUrl ? (
+            <Image source={{ uri: profile.avatarUrl }} style={styles.avatar} />
+          ) : (
+            <Text style={styles.avatarText}>
+              {(profile.username ?? "").charAt(0).toUpperCase() || "?"}
+            </Text>
+          )}
         </Animated.View>
         <View style={styles.meta}>
           <Animated.Text

@@ -76,6 +76,12 @@ importers:
       expo-haptics:
         specifier: ~57.0.1
         version: 57.0.1(expo@57.0.8)
+      expo-image-manipulator:
+        specifier: ~57.0.6
+        version: 57.0.23(expo@57.0.8)
+      expo-image-picker:
+        specifier: ~57.0.6
+        version: 57.0.22(expo@57.0.8)
       expo-linking:
         specifier: ~57.0.4
         version: 57.0.4(expo@57.0.8)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@11.4.1(@babel/core@7.29.7))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.16)(react@19.2.3))(react@19.2.3)
@@ -8160,6 +8166,30 @@ packages:
     resolution:
       {
         integrity: sha512-8VhbnxlIrfXjP0syZr1JT197nafYicQu9119adOJnX62osU9Cw+PdDnAx/6LxuKJRzQdwxOMq7b7eWjhNL5zAQ==,
+      }
+    peerDependencies:
+      expo: "*"
+
+  expo-image-loader@57.0.1:
+    resolution:
+      {
+        integrity: sha512-uhrZKLT/cTl2mXyR28kPpVkS5O+PK9N1QA/07IFM4f5T4g0lTW1JHT3NEWwEEsGFldPmVX4j7LwUVVZxE+woug==,
+      }
+    peerDependencies:
+      expo: "*"
+
+  expo-image-manipulator@57.0.23:
+    resolution:
+      {
+        integrity: sha512-onsGKvXKdJP4rRFOefLybANk0YuVB2eamnTtpMMdcXKJNPTWikwIfV2YaVNb/B5N+ayyMxrnyj4/0Zdr+QqWhw==,
+      }
+    peerDependencies:
+      expo: "*"
+
+  expo-image-picker@57.0.22:
+    resolution:
+      {
+        integrity: sha512-MSc6fK3V+1JXyricu/bbd5yfydiV8KApP1Zn2XUI+OqbPp28l9DNkqcrNkmD78ZmFBSQcCU0nPh8hqpcVOUgRQ==,
       }
     peerDependencies:
       expo: "*"
@@ -21064,6 +21094,20 @@ snapshots:
   expo-haptics@57.0.1(expo@57.0.8):
     dependencies:
       expo: 57.0.8(kqtuvbrqecz5ucc573f3l3dyae)
+
+  expo-image-loader@57.0.1(expo@57.0.8):
+    dependencies:
+      expo: 57.0.8(kqtuvbrqecz5ucc573f3l3dyae)
+
+  expo-image-manipulator@57.0.23(expo@57.0.8):
+    dependencies:
+      expo: 57.0.8(kqtuvbrqecz5ucc573f3l3dyae)
+      expo-image-loader: 57.0.1(expo@57.0.8)
+
+  expo-image-picker@57.0.22(expo@57.0.8):
+    dependencies:
+      expo: 57.0.8(kqtuvbrqecz5ucc573f3l3dyae)
+      expo-image-loader: 57.0.1(expo@57.0.8)
 
   expo-keep-awake@57.0.1(expo@57.0.8)(react@19.2.3):
     dependencies:

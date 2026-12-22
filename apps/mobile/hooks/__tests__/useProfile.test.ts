@@ -13,6 +13,22 @@ jest.mock("../useWallet", () => ({ useWallet: () => ({ address: "GME" }) }));
 jest.mock("../useSubmitTx", () => ({ useSubmitTx: () => jest.fn() }));
 jest.mock("../../context/ToastContext", () => ({ useToast: () => ({ showError: jest.fn() }) }));
 
+jest.mock("../../context/NetworkContext", () => ({
+  useNetworkContext: () => ({ network: { id: "TESTNET" } }),
+}));
+const mockLoadProfile = jest.fn(async (address: string, _network: string) => ({
+  address,
+  username: "alice",
+}));
+const mockListeners = new Set<(address: string) => void>();
+jest.mock("../../utils/profileStore", () => ({
+  loadProfile: (address: string, network: string) => mockLoadProfile(address, network),
+  subscribeToProfile: (listener: (address: string) => void) => {
+    mockListeners.add(listener);
+    return () => mockListeners.delete(listener);
+  },
+}));
+
 import { useProfile } from "../useProfile";
 
 describe("useProfile refresh (#1862)", () => {
@@ -38,5 +54,20 @@ describe("useProfile refresh (#1862)", () => {
       await pending;
     });
     expect(result.current.refreshing).toBe(false);
+  });
+});
+
+describe("useProfile after an edit (#2068)", () => {
+  it("reloads when this profile was edited, and ignores other profiles", async () => {
+    const { result } = renderHook(() => useProfile("GPROFILEADDRESS"));
+    await waitFor(() => expect(result.current.profile?.username).toBe("alice"));
+    mockLoadProfile.mockClear();
+
+    mockLoadProfile.mockResolvedValueOnce({ address: "GPROFILEADDRESS", username: "alice_new" });
+    act(() => mockListeners.forEach((listener) => listener("GSOMEONEELSE")));
+    expect(mockLoadProfile).not.toHaveBeenCalled();
+
+    act(() => mockListeners.forEach((listener) => listener("GPROFILEADDRESS")));
+    await waitFor(() => expect(result.current.profile?.username).toBe("alice_new"));
   });
 });

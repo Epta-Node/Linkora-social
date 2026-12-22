@@ -5,25 +5,14 @@ import { useFollowing } from "./useFollowing";
 import { useWallet } from "./useWallet";
 import { useSubmitTx } from "./useSubmitTx";
 import { useToast } from "../context/ToastContext";
+import { useNetworkContext } from "../context/NetworkContext";
+import { loadProfile, subscribeToProfile, type Profile } from "../utils/profileStore";
 
-export interface Profile {
-  address: string;
-  username?: string | null;
-  bio?: string | null;
-}
-
-async function fetchMockProfile(address: string): Promise<Profile | null> {
-  await new Promise<void>((resolve) => setTimeout(resolve, 300));
-  if (!address) return null;
-  return {
-    address,
-    username: `user_${address.slice(2, 8).toLowerCase()}`,
-    bio: "Exploring the Linkora network.",
-  };
-}
+export type { Profile };
 
 export function useProfile(address: string) {
   const { address: me } = useWallet();
+  const { network } = useNetworkContext();
   const submitTx = useSubmitTx();
 
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -51,7 +40,7 @@ export function useProfile(address: string) {
       if (!silent) setLoading(true);
       setError(null);
       try {
-        const p = await fetchMockProfile(address);
+        const p = await loadProfile(address, network.id);
         setProfile(p);
       } catch (e) {
         // eslint-disable-next-line no-console
@@ -61,12 +50,21 @@ export function useProfile(address: string) {
         setLoading(false);
       }
     },
-    [address]
+    [address, network.id]
   );
 
   useEffect(() => {
     fetchProfile();
   }, [fetchProfile]);
+
+  // A saved edit shows up here without the user pulling to refresh.
+  useEffect(
+    () =>
+      subscribeToProfile((changed) => {
+        if (changed === address) void fetchProfile(true);
+      }),
+    [address, fetchProfile]
+  );
 
   const { showError } = useToast();
 
