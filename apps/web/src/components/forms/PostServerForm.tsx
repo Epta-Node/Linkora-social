@@ -33,7 +33,7 @@ export function PostServerForm({ author }: PostServerFormProps) {
         name="content"
         rows={4}
         required
-        maxLength={POST_MAX_CHARS}
+        maxLength={POST_MAX_CHARS + 50} // soft cap; server action enforces the byte budget
         disabled={pending}
         placeholder="Share something with the Linkora community…"
         className="w-full resize-none rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500 disabled:opacity-50"

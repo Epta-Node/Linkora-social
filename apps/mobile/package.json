@@ -46,6 +46,7 @@
     "expo-sqlite": "~57.0.1",
     "expo-local-authentication": "~57.0.1",
     "linkora-sdk": "workspace:*",
+    "@linkora/types": "workspace:*",
     "lucide-react-native": "^0.511.0",
     "react": "19.2.3",
     "react-native": "0.86.0",
