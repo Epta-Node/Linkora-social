@@ -582,19 +582,86 @@ export function contractErrorCodeOf(err: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/**
+ * Structured info extracted from a contract revert/error payload.
+ */
+export interface ContractErrorInfo {
+  /** Numeric contract error code when present. */
+  code: number | null;
+  /** Known enum name for the code, when mapped. */
+  name?: string;
+  /** Human-readable message for the code, when mapped. */
+  message?: string;
+  /** Original raw message/payload when available. */
+  raw?: string;
+}
+
+/**
+ * Inspect an unknown error and extract contract error code information.
+ * Returns code info even for unmapped/unknown contract codes.
+ */
+export function inspectContractError(err: unknown): ContractErrorInfo {
+  const code = contractErrorCodeOf(err);
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : undefined;
+  if (code === null) return { code: null, raw };
+  const name = ContractErrorCode[code as ContractErrorCode];
+  const message = CONTRACT_ERROR_MESSAGES[code as ContractErrorCode];
+  return { code, name, message, raw };
+}
+
+/**
+ * Typed error surfaced when a Soroban contract invocation reverts with a
+ * stable `Error(Contract, #<code>)` code.
+ */
+export class ContractRevertError extends ContractError {
+  public readonly contractCode: number;
+  public readonly contractErrorName?: string;
+
+  constructor(
+    message: string,
+    contractCode: number,
+    details?: Record<string, unknown>,
+    originalError?: unknown
+  ) {
+    super(message, { contractErrorCode: contractCode, ...details }, originalError);
+    this.contractCode = contractCode;
+    const name = ContractErrorCode[contractCode as ContractErrorCode];
+    if (name) this.contractErrorName = name;
+  }
+}
+
 function tryMapByErrorCode(err: unknown): LinkoraError | null {
   const code = contractErrorCodeOf(err);
   if (code === null) return null;
 
   const Ctor = errorCodeRegistry.get(code as ContractErrorCode);
-  if (!Ctor) return null;
-
   const readable = CONTRACT_ERROR_MESSAGES[code as ContractErrorCode];
-  return new Ctor(
-    readable,
-    { contractErrorCode: code, contractError: ContractErrorCode[code] },
+  const name = ContractErrorCode[code as ContractErrorCode];
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : undefined;
+
+  if (!Ctor) {
+    return new ContractRevertError(
+      readable ?? `Contract reverted with unknown error code #${code}`,
+      code,
+      {
+        contractError: name,
+        raw,
+        unmapped: true,
+      },
+      err
+    );
+  }
+
+  // Preserve specific typed class but ensure code/message/details are present.
+  const mapped = new Ctor(
+    readable ?? `Contract error #${code}`,
+    { contractErrorCode: code, contractError: name, raw },
     err
   );
+  // Attach numeric code for programmatic inspection on all mapped errors.
+  (mapped as unknown as { contractCode?: number }).contractCode = code;
+  if (name) (mapped as unknown as { contractErrorName?: string }).contractErrorName = name;
+  return mapped;
 }
 
 // ── Transport / network error detection ───────────────────────────────────
