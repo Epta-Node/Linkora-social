@@ -15,7 +15,6 @@ import {
 import { FollowDrawer } from "@/components/profile/FollowDrawer";
 import { CreatorTokenPanel } from "@/components/profile/CreatorTokenPanel";
 import { VerificationBadge } from "@/components/VerificationBadge";
-import { Address } from "@stellar/stellar-sdk";
 import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 import { ProfileHeaderSkeleton } from "@/components/skeletons";
 import {
@@ -32,6 +31,7 @@ import { buildSignAndSubmit } from "@/lib/tx";
 import { addToBlockedList, removeFromBlockedList } from "@/lib/blockedStore";
 import { getProfileAvatar, getProfileCover } from "@/lib/profileMedia";
 import { trackProfileViewed } from "@/lib/gtag";
+import { copyLinkWithToast, getProfileUrl } from "@/lib/share";
 
 const CONTRACT_ID = process.env.NEXT_PUBLIC_CONTRACT_ID || "CDUMMY";
 const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://soroban-testnet.stellar.org";
@@ -219,6 +219,12 @@ export default function ProfilePage() {
     setTimeout(() => setCopyFeedback(false), 1500);
   }, [address]);
 
+  /* ── Copy profile link (#2057) ──────────────────────────────────────── */
+
+  const handleCopyProfileLink = useCallback(async () => {
+    await copyLinkWithToast(getProfileUrl(address), "Profile link");
+  }, [address]);
+
   /* ── Drawer helpers ─────────────────────────────────────────────────── */
 
   const openDrawer = useCallback((type: "followers" | "following") => {
@@ -345,6 +351,15 @@ export default function ProfilePage() {
                 id="copy-address-btn"
               >
                 {copyFeedback ? "✓ Copied" : "📋 Copy"}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyProfileLink}
+                aria-label="Copy profile link"
+                className="hover:text-[var(--accent-teal)] transition-colors"
+                id="copy-profile-link-btn"
+              >
+                🔗 Copy link
               </button>
             </p>
 

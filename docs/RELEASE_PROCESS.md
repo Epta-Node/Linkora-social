@@ -112,6 +112,11 @@ version = "0.1.0"   # <-- bump this
 
 `scripts/release.sh` reads and writes this field automatically.
 
+The deployed Wasm reports this value on-chain through `get_contract_version()`, together with
+a storage layout revision. A release that changes the storage layout must also bump
+`STORAGE_LAYOUT_REVISION` in `src/version.rs`; see
+[Contract Version Metadata](CONTRACT_API.md#22-contract-version-metadata).
+
 ### 3.3 Deployed contract IDs
 
 Every production and testnet deployment must be recorded in

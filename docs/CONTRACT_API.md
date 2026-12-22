@@ -10,6 +10,7 @@
 
 1. [Stellar HTTP Authentication (v1)](#1-stellar-http-authentication-v1)
 2. [Soroban Storage Layout](#2-soroban-storage-layout)
+   - [Contract Version Metadata](#22-contract-version-metadata)
    - [Contract Error Codes](#contract-error-codes)
 3. [The Signed Message](#3-the-signed-message)
 4. [Canonical Path](#4-canonical-path)
@@ -104,19 +105,33 @@ storage is reserved for counters, configuration, roles, pause flags, and contrac
 Persistent keys are bumped to `LEDGER_THRESHOLD`/`LEDGER_BUMP` on writes and reads.
 Temporary tip-cooldown keys use the same lifecycle helpers in temporary storage.
 
-#### Batch rent bump utility
+### 2.2 Contract version metadata
 
-`bump_storage_entries(keys)` accepts up to 50 typed `StorageKey` values and extends the
-TTL of each key that currently exists in persistent storage. The returned boolean vector
-matches the input order: `true` means the entry was found and bumped; `false` means it
-was absent or belongs to temporary storage and was skipped. Missing entries do not abort
-the batch. The call is permissionless and has no application-level charge; the caller pays
-only the intrinsic Soroban transaction costs. Empty batches are valid no-ops.
+`get_contract_version() -> ContractVersion` reports which build of `linkora-contracts` is
+deployed and which storage layout it expects. It takes no arguments, needs no authorization,
+reads no storage, and can be called before `initialize`.
 
-The contract targets approximately 535,000 ledgers (about 31 days at five seconds per
-ledger). For long-lived records that must remain available, clients should call the batch
-utility at least once every **25 days**, leaving a safety margin before the target TTL can
-expire. Only include records the client expects to keep alive.
+| Field             | Type     | Meaning                                                                                    |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `semver`          | `String` | Semantic version of the crate, generated from `version` in `linkora-contracts/Cargo.toml`. |
+| `major`           | `u32`    | Major component of `semver` (from `CARGO_PKG_VERSION_MAJOR`).                              |
+| `minor`           | `u32`    | Minor component of `semver` (from `CARGO_PKG_VERSION_MINOR`).                              |
+| `patch`           | `u32`    | Patch component of `semver` (from `CARGO_PKG_VERSION_PATCH`).                              |
+| `layout_revision` | `u32`    | Storage layout revision (`STORAGE_LAYOUT_REVISION` in `src/version.rs`). Starts at `1`.    |
+
+- **`semver`** describes the code and its public API, following the bump rules in
+  [`RELEASE_PROCESS.md`](./RELEASE_PROCESS.md#bump-rules). Two builds with the same `semver`
+  expose the same entry points.
+- **`layout_revision`** describes how persisted data is encoded and keyed. It changes only when
+  a build can no longer read storage written by the previous revision the same way (for example
+  a new field in a stored `#[contracttype]` or a renamed `StorageKey` variant). Clients and the
+  indexer should record the revision they were built against and stop decoding stored values
+  when the deployed contract reports a different one.
+- Neither field is the upgrade counter `ContractState.version` stored under `CT_STATE`, which
+  starts at `1` on `initialize` and increments on every `upgrade` of that instance.
+
+The rules for bumping `layout_revision` are in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md#contract-version-and-storage-layout-revision).
 
 ### Contract Error Codes
 

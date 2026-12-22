@@ -13,3 +13,62 @@ variable, rather than silently trying `http://localhost:3001` (which only
 happens to work on a simulator and never on a real device). The resolved
 value is exposed as `extra.indexerUrl` in the app's resolved config (see
 `app.config.js`), so `expo config` shows what a build actually resolved to.
+
+## Builds (EAS)
+
+`eas.json` defines three build profiles. Each publishes to the EAS channel of
+the same name and reads its variables from the EAS environment of the same name
+(set `EXPO_PUBLIC_INDEXER_URL` there for each one):
+
+| Profile       | Channel       | Distribution                 | Use                             |
+| ------------- | ------------- | ---------------------------- | ------------------------------- |
+| `development` | `development` | internal, dev client         | local development on a device   |
+| `preview`     | `preview`     | internal (Android `.apk`)    | QA; built by CI on every merge  |
+| `production`  | `production`  | store, build number from EAS | App Store / Play Store releases |
+
+```bash
+pnpm dlx eas-cli build --profile preview --platform android
+```
+
+`app.config.js` takes the EAS project id and owner from `EAS_PROJECT_ID` and
+`EXPO_OWNER` when they are set, so the repo does not pin one Expo account.
+
+**CI.** `.github/workflows/mobile-eas-preview.yml` starts a `preview` build for
+every merge to `main` that touches the app or the SDK (and on demand from the
+Actions tab). The run summary lists each build's status, its page on expo.dev
+and, once finished, the install link. It needs the `EXPO_TOKEN` secret and the
+`EAS_PROJECT_ID`, `EXPO_OWNER` and `EXPO_PUBLIC_INDEXER_URL_PREVIEW` variables;
+without the token it skips and says so in the summary. Android is built by
+default; set `EAS_PREVIEW_PLATFORM` to `ios` or `all` once the iOS ad hoc
+credentials are on EAS.
+
+## First-launch walkthrough
+
+A new install opens `app/onboarding.tsx`: three slides on what Linkora is,
+connecting a wallet and tipping. Finishing or skipping stores the walkthrough
+version under `linkora.onboarding.completed` in AsyncStorage (see
+`utils/onboarding.ts`), and later launches go straight to the feed.
+**Settings → Replay the walkthrough** shows it again. To show a reworked
+walkthrough to everyone once more, bump `ONBOARDING_VERSION`.
+
+## Localization
+
+Screen copy lives in message catalogs under `i18n/locales/`; `en.ts` is the
+base catalog and defines the keys.
+
+```tsx
+const { t, plural } = useI18n();
+t("pools.title"); // "Pools"
+t("pools.cardLabel", { name, balance }); // "{name}, balance {balance}"
+plural("explore.results", count); // "1 result" / "3 results"
+```
+
+- **Keys are typed.** `t()` only accepts keys that exist in `en.ts`, so a typo
+  is a type error.
+- **Missing messages** fall back to English. In development they also log a
+  warning once per key, e.g.
+  `[i18n] Missing message "tabs.explore" for locale "fr"; using "en".`
+- **Adding a locale** changes no screen code: copy `en.ts` to `<tag>.ts`, type it
+  as `Catalog`, translate the values, and add it to `catalogs` in
+  `i18n/locales/index.ts`. The device language selects it, and once there is
+  more than one locale, Settings shows a language picker.
