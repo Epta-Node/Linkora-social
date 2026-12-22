@@ -12,6 +12,7 @@ import { initRateLimiter } from "./middleware/rate-limiter.js";
 import { loadRateLimitConfig, dbPoolConfig, oracleCronConfig } from "./config.js";
 import { attachPoolMonitoring } from "./db-pool-monitor.js";
 import { AttestationCache } from "./attestation-cache.js";
+import { jobRunMetrics } from "./job-metrics.js";
 import { createKeystore, Keystore } from "./secrets.js";
 import { createOracleApp } from "./app.js";
 import {
@@ -464,8 +465,10 @@ async function main(): Promise<void> {
 
   const tick = async () => {
     try {
-      const info = await rpcServer.getLatestLedger();
-      await scheduleLoop(BigInt(info.sequence));
+      await jobRunMetrics.run("window_processing", async () => {
+        const info = await rpcServer.getLatestLedger();
+        await scheduleLoop(BigInt(info.sequence));
+      });
     } catch (err) {
       logger.error({ err }, "Oracle tick error");
     }
@@ -618,7 +621,6 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
         "Daily creator stats attestation submission failed"
       );
     }
-  }
 
   logger.info(
     {

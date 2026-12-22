@@ -459,6 +459,34 @@ see whether limits are shared.
 Source of truth: `services/analytics-oracle/src/config.ts`, `src/index.ts`, and
 `.env.example`.
 
+### Metrics and alerting
+
+`GET /metrics` exposes Prometheus text-format metrics for the ledger-window
+processor (`job="window_processing"`) and daily creator stats job
+(`job="daily_creator_stats"`):
+
+- `analytics_oracle_job_runs_total{job,status}` counts completed job runs,
+  including partial daily-stats failures as `status="failure"`.
+- `analytics_oracle_job_run_duration_seconds` is a histogram with buckets at
+  0.1, 0.5, 1, 5, 10, 30, 60, 300, and 900 seconds.
+
+Suggested initial alert thresholds (tune to the deployment's normal workload):
+
+```promql
+# Alert on any failed run in the last five minutes.
+sum by (job) (increase(analytics_oracle_job_runs_total{status="failure"}[5m])) > 0
+
+# Alert when any run took longer than five minutes in the last 15 minutes.
+(sum by (job) (increase(analytics_oracle_job_run_duration_seconds_count[15m])) > 0)
+and
+(sum by (job) (increase(analytics_oracle_job_run_duration_seconds_bucket{le="300"}[15m]))
+ <
+ sum by (job) (increase(analytics_oracle_job_run_duration_seconds_count[15m])))
+```
+
+The existing `GET /metrics/cache` endpoint remains available for cache
+statistics.
+
 ---
 
 ## 9. Shutdown
