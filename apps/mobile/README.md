@@ -42,6 +42,26 @@ without the token it skips and says so in the summary. Android is built by
 default; set `EAS_PREVIEW_PLATFORM` to `ios` or `all` once the iOS ad hoc
 credentials are on EAS.
 
+## App icon and splash screen
+
+The images in `assets/` are drawn from the brand icon,
+`docs/design/logo/linkora-icon.svg`. After changing it, run
+`pnpm --filter @linkora/mobile icons` and commit the result; a test fails when
+the two differ.
+
+| Image                          | Used for                                            |
+| ------------------------------ | --------------------------------------------------- |
+| `icon.png`                     | iOS icon, and Android before 8.0                    |
+| `icon-dark.png`                | iOS 18+ dark icon; iOS supplies the background      |
+| `icon-tinted.png`              | iOS 18+ tinted icon                                 |
+| `adaptive-icon.png`            | Android adaptive icon                               |
+| `adaptive-icon-monochrome.png` | Android 13+ themed icon                             |
+| `splash-icon.png`              | splash screen, on white in light mode, navy in dark |
+
+Icons and the splash screen are part of the native build: they do not show in
+Expo Go, and a change needs a new build. The splash screen follows the device's
+light or dark setting, which is why `userInterfaceStyle` is `automatic`.
+
 ## Deep links
 
 | Link                          | Opens                                        |
