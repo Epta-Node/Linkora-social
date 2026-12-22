@@ -40,7 +40,7 @@ export function CharacterCounter({ contentLength, maxLength }: CharacterCounterP
         transition: "color 0.2s",
       }}
       aria-live="polite"
-      aria-label={`${remaining} characters remaining`}
+      aria-label={`${remaining} bytes remaining`}
     >
       {remaining}
     </span>

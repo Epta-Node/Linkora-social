@@ -11,8 +11,9 @@ export interface Profile {
   username: string;
   creator_token: string;
   updated_ledger: number;
-  /** Populated by search queries; omitted by plain profile lookups. */
+  /** Denormalized follow graph counts returned with profile records. */
   follower_count?: number;
+  following_count?: number;
 }
 
 export interface Follow {

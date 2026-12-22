@@ -1,8 +1,12 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
+import {
+  POST_CONTENT_FALLBACK_MAX_BYTES as MAX_CONTENT_LENGTH,
+  postContentTooLongMessage,
+  utf8ByteLength,
+} from "@linkora/types";
 
-const MAX_CONTENT_LENGTH = 280;
 const WARNING_THRESHOLD = Math.floor(MAX_CONTENT_LENGTH * 0.8);
 
 interface User {
@@ -51,7 +55,8 @@ export function RichTextComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mentionDropdownRef = useRef<HTMLDivElement>(null);
 
-  const charCount = content.length;
+  // Byte-aware count: the contract limit is UTF-8 bytes, not JS code units.
+  const charCount = utf8ByteLength(content);
   const isNearLimit = charCount >= WARNING_THRESHOLD && charCount < MAX_CONTENT_LENGTH;
   const isAtOrOverLimit = charCount >= MAX_CONTENT_LENGTH;
   const isOverLimit = charCount > MAX_CONTENT_LENGTH;
@@ -439,6 +444,13 @@ export function RichTextComposer({
               + Add option
             </button>
           )}
+        </div>
+      )}
+
+      {/* Field error adjacent to the composer content */}
+      {isOverLimit && (
+        <div role="alert" style={{ color: "#ef4444", fontSize: "0.8rem", marginBottom: "8px" }}>
+          {postContentTooLongMessage(MAX_CONTENT_LENGTH, charCount)}
         </div>
       )}
 

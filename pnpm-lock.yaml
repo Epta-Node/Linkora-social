@@ -49,6 +49,9 @@ importers:
       "@gorhom/bottom-sheet":
         specifier: 5.2.14
         version: 5.2.14(tm3qsexqnayg64t7ufdq5qqxh4)
+      "@linkora/types":
+        specifier: workspace:*
+        version: link:../../packages/types
       "@react-native-async-storage/async-storage":
         specifier: 2.2.0
         version: 2.2.0(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@11.4.1(@babel/core@7.29.7))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.16)(react@19.2.3))
@@ -76,6 +79,9 @@ importers:
       expo-linking:
         specifier: ~57.0.4
         version: 57.0.4(expo@57.0.8)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@11.4.1(@babel/core@7.29.7))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.16)(react@19.2.3))(react@19.2.3)
+      expo-local-authentication:
+        specifier: ~57.0.1
+        version: 57.0.3(expo@57.0.8)
       expo-notifications:
         specifier: ~57.0.7
         version: 57.0.7(expo@57.0.8)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@11.4.1(@babel/core@7.29.7))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.16)(react@19.2.3))(react@19.2.3)(typescript@6.0.3)
@@ -8175,6 +8181,14 @@ packages:
     peerDependencies:
       react: "*"
       react-native: "*"
+
+  expo-local-authentication@57.0.3:
+    resolution:
+      {
+        integrity: sha512-1oQCBKz8JOpai+Zp+Z2RkBFIi2CHHWLSJk/pjvT9VEyf8nPFslo4kt1ZlQvtJ4rupbKNCmxqKfYr8Mlo8nJEug==,
+      }
+    peerDependencies:
+      expo: "*"
 
   expo-modules-autolinking@57.0.9:
     resolution:
@@ -17749,9 +17763,7 @@ snapshots:
       metro-runtime: 0.84.4
     transitivePeerDependencies:
       - "@babel/core"
-      - bufferutil
       - supports-color
-      - utf-8-validate
 
   "@react-native/normalize-colors@0.86.0": {}
 
@@ -21067,6 +21079,11 @@ snapshots:
     transitivePeerDependencies:
       - expo
       - supports-color
+
+  expo-local-authentication@57.0.3(expo@57.0.8):
+    dependencies:
+      expo: 57.0.8(kqtuvbrqecz5ucc573f3l3dyae)
+      invariant: 2.2.4
 
   expo-modules-autolinking@57.0.9(typescript@6.0.3):
     dependencies:

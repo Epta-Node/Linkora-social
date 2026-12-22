@@ -9,6 +9,7 @@ import { useMediaUpload } from "@/hooks/useMediaUpload";
 import { useLinkPreview } from "@/hooks/useLinkPreview";
 import { useDraft } from "@/hooks/useDraft";
 import { LinkoraClient } from "linkora-sdk";
+import { POST_CONTENT_FALLBACK_MAX_BYTES, validatePostBody } from "@linkora/types";
 
 const RPC_URL = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org";
 const NETWORK_PASSPHRASE =
@@ -31,8 +32,9 @@ export function CreatePostModal({ isOpen, onClose, onSubmit, author }: CreatePos
   const [content, setContent] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [maxContentLen, setMaxContentLen] = useState<number>(280);
+  const [maxContentLen, setMaxContentLen] = useState<number>(POST_CONTENT_FALLBACK_MAX_BYTES);
   const [isOverLimit, setIsOverLimit] = useState(false);
+  const [fieldError, setFieldError] = useState<string | null>(null);
 
   const {
     images,
@@ -92,6 +94,7 @@ export function CreatePostModal({ isOpen, onClose, onSubmit, author }: CreatePos
   // Handle content change & trigger url detection + draft save
   const handleContentChange = (value: string) => {
     setContent(value);
+    setFieldError(null);
     detectAndFetchLink(value);
     saveDraft(value, linkUrl);
   };
@@ -112,8 +115,30 @@ export function CreatePostModal({ isOpen, onClose, onSubmit, author }: CreatePos
     setIsSubmitting(true);
     setSubmitError(null);
 
+    // Validate against the shared composer schema before any submission so
+    // over-length or malformed payloads never leave the client.
+    const imageUrls = images.map((img) => img.url).filter((url): url is string => !!url);
+    const validation = validatePostBody(
+      { content, images: imageUrls, linkUrl: linkUrl || undefined },
+      {
+        maxContentBytes: maxContentLen,
+        // An image-only post carries its own content; otherwise require text.
+        requireContent: imageUrls.length === 0,
+      }
+    );
+    if (!validation.valid) {
+      setFieldError(
+        validation.fieldErrors.content ??
+          validation.fieldErrors.linkUrl ??
+          validation.fieldErrors.images ??
+          "Post content is invalid."
+      );
+      setIsSubmitting(false);
+      return;
+    }
+    setFieldError(null);
+
     try {
-      const imageUrls = images.map((img) => img.url).filter((url): url is string => !!url);
       if (onSubmit) {
         await onSubmit({
           content,
@@ -165,7 +190,8 @@ export function CreatePostModal({ isOpen, onClose, onSubmit, author }: CreatePos
     isSubmitting ||
     isCompressing ||
     hasIncompleteMedia ||
-    isOverLimit;
+    isOverLimit ||
+    fieldError !== null;
 
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -218,6 +244,16 @@ export function CreatePostModal({ isOpen, onClose, onSubmit, author }: CreatePos
                   {submitError && (
                     <div className="rounded-lg bg-red-50 p-3 text-xs text-red-600 border border-red-200">
                       {submitError}
+                    </div>
+                  )}
+
+                  {fieldError && (
+                    <div
+                      role="alert"
+                      data-testid="create-post-field-error"
+                      className="rounded-lg bg-red-50 p-3 text-xs text-red-600 border border-red-200"
+                    >
+                      {fieldError}
                     </div>
                   )}
 

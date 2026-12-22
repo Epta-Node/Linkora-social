@@ -14,9 +14,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Contracts: `get_contract_version()` read function returning the crate's semantic
+  version (from Cargo metadata) and the storage layout revision (#2011)
 - Docs: `docs/RELEASE_PROCESS.md` — full release workflow, versioning strategy,
   contract versioning guidance, and npm publish steps (#1721)
 - Docs: `CHANGELOG.md` — initial changelog following Keep a Changelog format (#1721)
+- Contracts: `gov_get_all_config()` returns every governance-tunable value
+  (governance config, fee, treasury, tip cooldown, moderation slash) in one
+  call; the individual getters are unchanged (#2012)
 - Mobile: EAS `development`, `preview` and `production` build profiles, each on
   its own channel and EAS environment, and a `Mobile Preview Build (EAS)` workflow
   that starts a preview build on every merge to `main` touching the app and links

@@ -18,7 +18,8 @@
     "target": "es2020",
     "types": ["jest", "react"],
     "paths": {
-      "linkora-sdk": ["../../packages/sdk/src/index.ts"]
+      "linkora-sdk": ["../../packages/sdk/src/index.ts"],
+      "@linkora/types": ["../../packages/types/src/index.ts"]
     }
   },
   "include": [

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { stellarAddressSchema } from "./common";
+import { POST_CONTENT_FALLBACK_MAX_BYTES, utf8ByteLength } from "./composer";
 
 export const ProfileSchema = z.object({
   address: stellarAddressSchema,
@@ -10,7 +11,14 @@ export const ProfileSchema = z.object({
 export const PostSchema = z.object({
   id: z.union([z.string(), z.bigint()]),
   author: stellarAddressSchema,
-  content: z.string().max(2000),
+  // The contract caps post bodies at the UTF-8 byte limit it enforces on
+  // write (see schemas/composer.ts), so reads use the same rule.
+  content: z
+    .string()
+    .refine(
+      (value) => utf8ByteLength(value) <= POST_CONTENT_FALLBACK_MAX_BYTES,
+      "Post content exceeds the on-chain byte limit"
+    ),
   tip_total: z.union([z.string(), z.bigint()]),
   like_count: z.union([z.number().int().nonnegative(), z.bigint()]),
   timestamp: z.union([z.number().int().nonnegative(), z.bigint()]),
