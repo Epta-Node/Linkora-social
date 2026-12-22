@@ -10476,3 +10476,232 @@ fn test_create_pool_with_cap_negative_panics() {
         &Some(-100),
     );
 }
+
+// ── #2014: unfollow, FollowerRemovedEvent and graph cleanup ─────────────────
+
+fn graph_counts(env: &Env, client: &LinkoraContractClient, user: &Address) -> (u32, u32) {
+    env.as_contract(&client.address, || {
+        let following: u32 = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::FollowingCount(user.clone()))
+            .unwrap_or(0);
+        let followers: u32 = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::FollowersCount(user.clone()))
+            .unwrap_or(0);
+        (following, followers)
+    })
+}
+
+fn follower_removed_count(
+    env: &Env,
+    client: &LinkoraContractClient,
+    expected: &FollowerRemovedEvent,
+) -> usize {
+    let xdr = expected.to_xdr(env, &client.address);
+    env.events()
+        .all()
+        .events()
+        .iter()
+        .filter(|event| **event == xdr)
+        .count()
+}
+
+#[test]
+fn test_unfollow_emits_follower_removed_with_counts() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    let carol = Address::generate(&env);
+    client.follow(&alice, &bob);
+    client.follow(&alice, &carol);
+    client.follow(&carol, &bob);
+
+    client.unfollow(&alice, &bob);
+
+    let expected = FollowerRemovedEvent {
+        version: EVENT_VERSION,
+        followee: bob.clone(),
+        follower: alice.clone(),
+        followers_count: 1,
+        following_count: 1,
+    };
+    assert_eq!(follower_removed_count(&env, &client, &expected), 1);
+
+    assert_eq!(
+        client.get_following(&alice, &0, &10),
+        vec![&env, carol.clone()]
+    );
+    assert_eq!(
+        client.get_followers(&bob, &0, &10),
+        vec![&env, carol.clone()]
+    );
+    assert_eq!(graph_counts(&env, &client, &alice), (1, 0));
+    assert_eq!(graph_counts(&env, &client, &bob), (0, 1));
+}
+
+#[test]
+fn test_unfollow_twice_decrements_count_exactly_once() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    let carol = Address::generate(&env);
+    client.follow(&alice, &bob);
+    client.follow(&carol, &bob);
+    assert_eq!(graph_counts(&env, &client, &bob), (0, 2));
+
+    client.unfollow(&alice, &bob);
+    assert_eq!(graph_counts(&env, &client, &bob), (0, 1));
+    assert_eq!(graph_counts(&env, &client, &alice), (0, 0));
+
+    // Second unfollow is a no-op: counts and lists are unchanged and no
+    // FollowerRemovedEvent is published.
+    client.unfollow(&alice, &bob);
+    let removed_again = FollowerRemovedEvent {
+        version: EVENT_VERSION,
+        followee: bob.clone(),
+        follower: alice.clone(),
+        followers_count: 1,
+        following_count: 0,
+    };
+    assert_eq!(follower_removed_count(&env, &client, &removed_again), 0);
+    assert_eq!(graph_counts(&env, &client, &bob), (0, 1));
+    assert_eq!(
+        client.get_followers(&bob, &0, &10),
+        vec![&env, carol.clone()]
+    );
+}
+
+#[test]
+fn test_unfollow_not_following_emits_no_follower_removed() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    client.unfollow(&alice, &bob);
+
+    let expected = FollowerRemovedEvent {
+        version: EVENT_VERSION,
+        followee: bob.clone(),
+        follower: alice.clone(),
+        followers_count: 0,
+        following_count: 0,
+    };
+    assert_eq!(follower_removed_count(&env, &client, &expected), 0);
+    // The legacy UnfollowEvent is still published for compatibility.
+    let unfollow = UnfollowEvent {
+        version: EVENT_VERSION,
+        follower: alice.clone(),
+        followee: bob.clone(),
+    }
+    .to_xdr(&env, &client.address);
+    assert!(env
+        .events()
+        .all()
+        .events()
+        .iter()
+        .any(|event| *event == unfollow));
+}
+
+#[test]
+fn test_unfollow_cleans_index_and_position_entries() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    let carol = Address::generate(&env);
+    let dave = Address::generate(&env);
+    client.follow(&alice, &bob);
+    client.follow(&alice, &carol);
+    client.follow(&alice, &dave);
+
+    // Remove the middle entry: dave is swapped into bob's old slot.
+    client.unfollow(&alice, &bob);
+
+    env.as_contract(&client.address, || {
+        let storage = env.storage().persistent();
+        assert!(!storage.has(&StorageKey::Edge(alice.clone(), bob.clone())));
+        assert!(!storage.has(&StorageKey::FollowingPos(alice.clone(), bob.clone())));
+        assert!(!storage.has(&StorageKey::FollowersPos(bob.clone(), alice.clone())));
+        assert!(!storage.has(&StorageKey::FollowingIdx(alice.clone(), 2)));
+        assert!(!storage.has(&StorageKey::FollowersIdx(bob.clone(), 0)));
+        assert_eq!(
+            storage.get::<_, Address>(&StorageKey::FollowingIdx(alice.clone(), 0)),
+            Some(dave.clone())
+        );
+        assert_eq!(
+            storage.get::<_, u32>(&StorageKey::FollowingPos(alice.clone(), dave.clone())),
+            Some(0)
+        );
+    });
+    assert_eq!(client.get_following(&alice, &0, &10).len(), 2);
+    assert!(client.get_following(&alice, &0, &10).contains(&carol));
+    assert!(client.get_following(&alice, &0, &10).contains(&dave));
+}
+
+#[test]
+fn test_follow_unfollow_cycles_keep_counts_consistent() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    for _ in 0..3 {
+        client.follow(&alice, &bob);
+        assert_eq!(graph_counts(&env, &client, &alice), (1, 0));
+        assert_eq!(graph_counts(&env, &client, &bob), (0, 1));
+        client.unfollow(&alice, &bob);
+        assert_eq!(graph_counts(&env, &client, &alice), (0, 0));
+        assert_eq!(graph_counts(&env, &client, &bob), (0, 0));
+        assert_eq!(client.get_following(&alice, &0, &10).len(), 0);
+        assert_eq!(client.get_followers(&bob, &0, &10).len(), 0);
+    }
+}
+
+#[test]
+fn test_registered_users_can_refollow_after_unfollowing_last_account() {
+    // Regression: unfollowing a user's last edge used to delete the count
+    // key, and follow()'s graph-expiry guard then rejected registered users
+    // with GraphEntryExpired (#128).
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    let token = Address::generate(&env);
+    client.set_profile(&alice, &String::from_str(&env, "alice"), &token);
+    client.set_profile(&bob, &String::from_str(&env, "bob"), &token);
+
+    client.follow(&alice, &bob);
+    client.unfollow(&alice, &bob);
+    env.as_contract(&client.address, || {
+        let storage = env.storage().persistent();
+        assert_eq!(
+            storage.get::<_, u32>(&StorageKey::FollowingCount(alice.clone())),
+            Some(0)
+        );
+        assert_eq!(
+            storage.get::<_, u32>(&StorageKey::FollowersCount(bob.clone())),
+            Some(0)
+        );
+    });
+
+    client.follow(&alice, &bob);
+    client.follow(&bob, &alice);
+    assert_eq!(graph_counts(&env, &client, &alice), (1, 1));
+    assert_eq!(graph_counts(&env, &client, &bob), (1, 1));
+}

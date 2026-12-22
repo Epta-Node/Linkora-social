@@ -695,6 +695,24 @@ pub struct UnfollowEvent {
     pub followee: Address,
 }
 
+/// Emitted by `unfollow` only when a follow edge was actually removed, so
+/// indexers can drop the edge and update both counts without re-reading
+/// storage. A no-op unfollow still emits `UnfollowEvent` (unchanged) but never
+/// this event. `followers_count` is the followee's and `following_count` the
+/// follower's count after the removal.
+#[contractevent]
+#[derive(Clone)]
+pub struct FollowerRemovedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub followee: Address,
+    #[topic]
+    pub follower: Address,
+    pub followers_count: u32,
+    pub following_count: u32,
+}
+
 #[contractevent]
 #[derive(Clone)]
 pub struct BlockEvent {
@@ -2490,6 +2508,25 @@ impl LinkoraContract {
             Self::swap_remove_from_index(
                 &env, &followee, &follower, false, // is_followers side
             );
+
+            let followers_count: u32 = env
+                .storage()
+                .persistent()
+                .get(&StorageKey::FollowersCount(followee.clone()))
+                .unwrap_or(0);
+            let following_count: u32 = env
+                .storage()
+                .persistent()
+                .get(&StorageKey::FollowingCount(follower.clone()))
+                .unwrap_or(0);
+            FollowerRemovedEvent {
+                version: EVENT_VERSION,
+                followee: followee.clone(),
+                follower: follower.clone(),
+                followers_count,
+                following_count,
+            }
+            .publish(&env);
         }
 
         UnfollowEvent {
@@ -7436,13 +7473,13 @@ impl LinkoraContract {
         // Remove the target's position entry
         env.storage().persistent().remove(&pos_key);
 
-        // Decrement the count
-        if last == 0 {
-            env.storage().persistent().remove(&count_key);
-        } else {
-            env.storage().persistent().set(&count_key, &last);
-            Self::bump(env, &count_key);
-        }
+        // Decrement the count. Keep the key at 0 rather than removing it:
+        // `register` initialises both counts to 0 and `follow`'s graph-expiry
+        // guard treats a missing count as an expired entry, so removing it
+        // here made a registered user who unfollowed their last account
+        // unable to follow anyone again (GraphEntryExpired).
+        env.storage().persistent().set(&count_key, &last);
+        Self::bump(env, &count_key);
     }
 
     /// O(limit) pagination over a user's index entries.
