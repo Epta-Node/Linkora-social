@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 
+import { logNetworkError } from "../utils/networkErrors";
+
 import type { FollowUser } from "./useFollowers";
 
 const PAGE_SIZE = 50;
@@ -7,7 +9,7 @@ const PAGE_SIZE = 50;
 async function fetchFollowingPage(
   address: string,
   offset: number,
-  limit: number,
+  limit: number
 ): Promise<FollowUser[]> {
   const ALL_FOLLOWING: FollowUser[] = [
     { address: "GBCD1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ", username: "rustacean" },
@@ -52,14 +54,15 @@ export function useFollowing(address: string): UseFollowingReturn {
         setUsers((prev) => (replace ? fetched : [...prev, ...fetched]));
         setHasMore(fetched.length >= PAGE_SIZE);
         offsetRef.current = offset + fetched.length;
-      } catch {
+      } catch (err) {
+        logNetworkError(err, { operation: "following.load", address, offset });
         setError("Failed to load following. Please try again.");
       } finally {
         setLoading(false);
         loadingRef.current = false;
       }
     },
-    [address],
+    [address]
   );
 
   useEffect(() => {

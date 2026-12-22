@@ -3,6 +3,7 @@ import { useToast } from "../context/ToastContext";
 import { useNetworkContext } from "../context/NetworkContext";
 import { buildTxXdr } from "../utils/txDescriptors";
 import { notification } from "../utils/haptics";
+import { TransactionUnconfirmedError } from "../utils/networkErrors";
 
 // ---------------------------------------------------------------------------
 // Types for the Soroban RPC responses we care about
@@ -76,7 +77,17 @@ async function sendTransaction(
   rpcUrl: string,
   signedXdr: string
 ): Promise<SendTransactionResponse> {
-  return rpcRequest<SendTransactionResponse>(rpcUrl, "sendTransaction", [{ transaction: signedXdr }]);
+  try {
+    return await rpcRequest<SendTransactionResponse>(rpcUrl, "sendTransaction", [
+      { transaction: signedXdr },
+    ]);
+  } catch (err) {
+    // An "RPC error" is the node refusing the transaction. Anything else means
+    // the reply was lost, and the node may have accepted it.
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.startsWith("RPC error:")) throw err;
+    throw new TransactionUnconfirmedError(message);
+  }
 }
 
 /**
@@ -92,7 +103,12 @@ async function pollTransaction(
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
-    const result = await rpcRequest<GetTransactionResponse>(rpcUrl, "getTransaction", [{ hash }]);
+    let result: GetTransactionResponse;
+    try {
+      result = await rpcRequest<GetTransactionResponse>(rpcUrl, "getTransaction", [{ hash }]);
+    } catch (err) {
+      throw new TransactionUnconfirmedError(err instanceof Error ? err.message : String(err));
+    }
 
     if (result.status === "SUCCESS") return result;
     if (result.status === "FAILED") {
@@ -103,7 +119,7 @@ async function pollTransaction(
     await new Promise<void>((resolve) => setTimeout(resolve, intervalMs));
   }
 
-  throw new Error(`Transaction confirmation timed out (hash: ${hash})`);
+  throw new TransactionUnconfirmedError(`Transaction confirmation timed out (hash: ${hash})`);
 }
 
 // ---------------------------------------------------------------------------
@@ -135,17 +151,21 @@ export function useSubmitTx() {
 
       try {
         // Obtain the wallet adapter that was injected into the global by WalletContext
-        const walletKit = (globalThis as { __LINKORA_WALLET_KIT__?: {
-          signTransaction?: (payload: { txXdr: string }) => Promise<{
-            signedTxXdr?: string;
-            signedXdr?: string;
-            signed?: string;
-          }>;
-          signAndSubmitTransaction?: (payload: {
-            txXdr: string;
-            rpcUrl?: string;
-          }) => Promise<{ hash?: string; txHash?: string }>;
-        } }).__LINKORA_WALLET_KIT__;
+        const walletKit = (
+          globalThis as {
+            __LINKORA_WALLET_KIT__?: {
+              signTransaction?: (payload: { txXdr: string }) => Promise<{
+                signedTxXdr?: string;
+                signedXdr?: string;
+                signed?: string;
+              }>;
+              signAndSubmitTransaction?: (payload: {
+                txXdr: string;
+                rpcUrl?: string;
+              }) => Promise<{ hash?: string; txHash?: string }>;
+            };
+          }
+        ).__LINKORA_WALLET_KIT__;
 
         if (!walletKit) {
           throw new Error("No wallet connected. Please connect your wallet first.");

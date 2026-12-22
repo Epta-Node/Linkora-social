@@ -1,6 +1,7 @@
 import { Stack, useRouter } from "expo-router";
 import { useEffect } from "react";
-import { Linking } from "react-native";
+import { Linking, StyleSheet } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { setupNotificationListeners } from "../notifications/notificationHandler";
 import { registerForPushNotificationsAsync } from "../notifications/registerForPushNotifications";
@@ -170,16 +171,24 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <I18nProvider>
-        <NetworkProvider>
-          <WalletProvider>
-            <ToastProvider>
-              <RootNavigator />
-            </ToastProvider>
-          </WalletProvider>
-        </NetworkProvider>
-      </I18nProvider>
-    </ThemeProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <ThemeProvider>
+        <I18nProvider>
+          <NetworkProvider>
+            <WalletProvider>
+              <ToastProvider>
+                <RootNavigator />
+              </ToastProvider>
+            </WalletProvider>
+          </NetworkProvider>
+        </I18nProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+});

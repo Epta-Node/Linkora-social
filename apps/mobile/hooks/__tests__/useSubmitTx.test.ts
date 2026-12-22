@@ -75,8 +75,7 @@ jest.mock("../../context/NetworkContext", () => ({
 const VALID_DESCRIPTOR = `like_post:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:42`;
 
 const REAL_TX_HASH = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899";
-const SIGNED_XDR =
-  "AAAAAgAAAABSZWFsU2lnbmVkWERSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+const SIGNED_XDR = "AAAAAgAAAABSZWFsU2lnbmVkWERSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
 
 /**
  * Install a fake walletKit on globalThis that signs successfully.
@@ -89,9 +88,7 @@ function installFakeWalletKit(
 ) {
   const { signedXdr = SIGNED_XDR, failSign = false } = opts;
 
-  (
-    globalThis as { __LINKORA_WALLET_KIT__?: unknown }
-  ).__LINKORA_WALLET_KIT__ = {
+  (globalThis as { __LINKORA_WALLET_KIT__?: unknown }).__LINKORA_WALLET_KIT__ = {
     signTransaction: jest.fn(async () => {
       if (failSign) throw new Error("User rejected signing");
       return { signedTxXdr: signedXdr };
@@ -270,9 +267,7 @@ describe("useSubmitTx (#1298)", () => {
     const { result } = renderHook(() => useSubmitTx());
 
     await act(async () => {
-      await expect(result.current(VALID_DESCRIPTOR)).rejects.toThrow(
-        /no wallet connected/i
-      );
+      await expect(result.current(VALID_DESCRIPTOR)).rejects.toThrow(/no wallet connected/i);
     });
 
     expect(mockShowError).toHaveBeenCalled();
@@ -285,9 +280,7 @@ describe("useSubmitTx (#1298)", () => {
     const { result } = renderHook(() => useSubmitTx());
 
     await act(async () => {
-      await expect(result.current(VALID_DESCRIPTOR)).rejects.toThrow(
-        /user rejected signing/i
-      );
+      await expect(result.current(VALID_DESCRIPTOR)).rejects.toThrow(/user rejected signing/i);
     });
 
     expect(mockShowError).toHaveBeenCalledWith("User rejected signing");
@@ -308,9 +301,7 @@ describe("useSubmitTx (#1298)", () => {
     const { result } = renderHook(() => useSubmitTx());
 
     await act(async () => {
-      await expect(result.current(VALID_DESCRIPTOR)).rejects.toThrow(
-        /bad sequence number/i
-      );
+      await expect(result.current(VALID_DESCRIPTOR)).rejects.toThrow(/bad sequence number/i);
     });
 
     expect(mockShowError).toHaveBeenCalled();
@@ -323,9 +314,7 @@ describe("useSubmitTx (#1298)", () => {
     global.fetch = jest.fn(async () => {
       callCount += 1;
       const res =
-        callCount === 1
-          ? { hash: REAL_TX_HASH, status: "PENDING" }
-          : { status: "FAILED" };
+        callCount === 1 ? { hash: REAL_TX_HASH, status: "PENDING" } : { status: "FAILED" };
       return {
         ok: true,
         json: async () => ({ jsonrpc: "2.0", id: 1, result: res }),
@@ -342,6 +331,47 @@ describe("useSubmitTx (#1298)", () => {
     });
 
     expect(mockShowError).toHaveBeenCalled();
+  });
+
+  it("marks a transaction as unconfirmed when the connection drops after broadcast (#2071)", async () => {
+    installFakeWalletKit();
+
+    let callCount = 0;
+    global.fetch = jest.fn(async () => {
+      callCount += 1;
+      if (callCount > 1) throw new Error("Network request failed");
+      return {
+        ok: true,
+        json: async () => ({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hash: REAL_TX_HASH, status: "PENDING" },
+        }),
+      } as unknown as Response;
+    });
+
+    const { result } = renderHook(() => useSubmitTx());
+
+    await act(async () => {
+      await expect(result.current(VALID_DESCRIPTOR)).rejects.toMatchObject({ unconfirmed: true });
+    });
+  });
+
+  it("does not mark a transaction the node refused as unconfirmed (#2071)", async () => {
+    installFakeWalletKit();
+    global.fetch = jest.fn(
+      async () =>
+        ({
+          ok: true,
+          json: async () => ({ jsonrpc: "2.0", id: 1, error: { message: "bad sequence" } }),
+        }) as unknown as Response
+    );
+
+    const { result } = renderHook(() => useSubmitTx());
+
+    await act(async () => {
+      await expect(result.current(VALID_DESCRIPTOR)).rejects.not.toHaveProperty("unconfirmed");
+    });
   });
 });
 
@@ -441,7 +471,9 @@ describe("useSubmitTx descriptor→XDR build step (#1591)", () => {
 
     await act(async () => {
       await expect(
-        result.current("like_post:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:not-a-number")
+        result.current(
+          "like_post:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:not-a-number"
+        )
       ).rejects.toThrow(/postId must be a non-negative integer/i);
     });
 
@@ -462,9 +494,7 @@ describe("useSubmitTx descriptor→XDR build step (#1591)", () => {
       );
     });
 
-    expect(mockShowError).toHaveBeenCalledWith(
-      expect.stringMatching(/simulation failed/i)
-    );
+    expect(mockShowError).toHaveBeenCalledWith(expect.stringMatching(/simulation failed/i));
     expect(mockShowSuccess).not.toHaveBeenCalled();
   });
 });

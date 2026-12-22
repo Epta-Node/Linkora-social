@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Post } from "../components/PostCard";
+import { logNetworkError } from "../utils/networkErrors";
 import { AUTHOR_POSTS_PAGE_SIZE, fetchAuthorPosts } from "../utils/sync";
 
 export interface UseAuthorPostsReturn {
@@ -16,6 +17,8 @@ export interface UseAuthorPostsReturn {
   hasMore: boolean;
   loadMore: () => void;
   refresh: () => void;
+  /** Repeats the request that failed: the same page, not the first one. */
+  retry: () => void;
 }
 
 export function useAuthorPosts(author: string | undefined): UseAuthorPostsReturn {
@@ -32,6 +35,7 @@ export function useAuthorPosts(author: string | undefined): UseAuthorPostsReturn
   const offsetRef = useRef(0);
   const hasMoreRef = useRef(false);
   const mountedRef = useRef(true);
+  const failedReplaceRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -63,8 +67,14 @@ export function useAuthorPosts(author: string | undefined): UseAuthorPostsReturn
         const more = page.length >= AUTHOR_POSTS_PAGE_SIZE;
         hasMoreRef.current = more;
         setHasMore(more);
-      } catch {
+      } catch (err) {
+        logNetworkError(err, {
+          operation: "authorPosts.load",
+          author: requestedAuthor,
+          offset: replace ? 0 : offsetRef.current,
+        });
         if (mountedRef.current && authorRef.current === requestedAuthor) {
+          failedReplaceRef.current = replace;
           setError("Couldn't load this user's posts.");
         }
       } finally {
@@ -102,5 +112,9 @@ export function useAuthorPosts(author: string | undefined): UseAuthorPostsReturn
     void load(true);
   }, [load]);
 
-  return { posts, loading, error, hasMore, loadMore, refresh };
+  const retry = useCallback(() => {
+    void load(failedReplaceRef.current);
+  }, [load]);
+
+  return { posts, loading, error, hasMore, loadMore, refresh, retry };
 }

@@ -5,6 +5,7 @@ import { useFollowing } from "./useFollowing";
 import { useWallet } from "./useWallet";
 import { useSubmitTx } from "./useSubmitTx";
 import { useToast } from "../context/ToastContext";
+import { logNetworkError } from "../utils/networkErrors";
 
 export interface Profile {
   address: string;
@@ -54,8 +55,7 @@ export function useProfile(address: string) {
         const p = await fetchMockProfile(address);
         setProfile(p);
       } catch (e) {
-        // eslint-disable-next-line no-console
-        console.warn("Failed to load profile", e);
+        logNetworkError(e, { operation: "profile.load", address });
         setError("Failed to load profile.");
       } finally {
         setLoading(false);
@@ -69,6 +69,7 @@ export function useProfile(address: string) {
   }, [fetchProfile]);
 
   const { showError } = useToast();
+  const hasProfile = profile !== null;
 
   const toggleFollow = useCallback(async () => {
     if (!address) return;
@@ -100,11 +101,12 @@ export function useProfile(address: string) {
     following.refresh();
     myFollowing.refresh();
     try {
-      await fetchProfile(true);
+      // Retrying a failed first load has nothing to keep on screen: show loading.
+      await fetchProfile(hasProfile);
     } finally {
       setRefreshing(false);
     }
-  }, [fetchProfile, followers, following, myFollowing]);
+  }, [fetchProfile, hasProfile, followers, following, myFollowing]);
 
   return {
     profile,

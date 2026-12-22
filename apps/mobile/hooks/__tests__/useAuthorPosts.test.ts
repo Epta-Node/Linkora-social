@@ -159,4 +159,26 @@ describe("useAuthorPosts (#1595)", () => {
     expect(result.current.posts.map((p) => p.id)).toEqual(["2"]);
     expect(result.current.loading).toBe(false);
   });
+
+  it("retries the page that failed instead of starting over (#2071)", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    mockedFetchAuthorPosts
+      .mockResolvedValueOnce([makePost("1"), makePost("2")])
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([makePost("3")]);
+
+    const { result } = renderHook(() => useAuthorPosts(AUTHOR));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(consoleError).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.posts).toHaveLength(3));
+
+    expect(mockedFetchAuthorPosts).toHaveBeenLastCalledWith(AUTHOR, 2, 2);
+    expect(result.current.error).toBeNull();
+    consoleError.mockRestore();
+  });
 });

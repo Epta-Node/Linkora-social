@@ -130,18 +130,14 @@ export default function FeedScreen() {
     }
     if (loadMoreError) {
       return (
-        <View style={styles.end}>
-          <Text style={styles.endText}>{loadMoreError}</Text>
-          <Pressable
-            onPress={loadMore}
-            style={styles.retryButton}
-            accessibilityRole="button"
-            accessibilityLabel={t("feed.retryLoadingMore")}
-            testID="feed-load-more-retry"
-          >
-            <Text style={styles.retryText}>{t("common.tryAgain")}</Text>
-          </Pressable>
-        </View>
+        <ErrorState
+          variant="inline"
+          message={loadMoreError}
+          onRetry={loadMore}
+          retryLabel={t("common.tryAgain")}
+          retryAccessibilityLabel={t("feed.retryLoadingMore")}
+          testID="feed-load-more-error"
+        />
       );
     }
     if (!hasMore) {
@@ -260,15 +256,6 @@ const styles = StyleSheet.create({
   },
   end: { padding: 20, alignItems: "center", gap: 10 },
   endText: { color: "#94a3b8" },
-  retryButton: {
-    minHeight: 40,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#334155",
-    justifyContent: "center",
-  },
-  retryText: { color: "#e2e8f0", fontWeight: "600" },
   offlineBanner: {
     padding: 12,
     backgroundColor: "#EF4444",

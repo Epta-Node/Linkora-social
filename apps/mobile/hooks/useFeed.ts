@@ -8,6 +8,7 @@ import {
   resolvePostWithFallback,
   syncPendingPosts,
 } from "../utils/sync";
+import { logNetworkError } from "../utils/networkErrors";
 import { useNetworkContext } from "../context/NetworkContext";
 
 const PAGE_SIZE = 10;
@@ -215,7 +216,7 @@ export function useFeed(): UseFeedReturn {
           });
         }
       } catch (err) {
-        console.warn("Network sync failed, displaying cached data:", err);
+        logNetworkError(err, { operation: `feed.${mode}`, network: network.id });
         if (mode === "more") {
           // Keep the cursor where it was so a retry asks for the same page.
           setLoadMoreError("Could not load more posts.");

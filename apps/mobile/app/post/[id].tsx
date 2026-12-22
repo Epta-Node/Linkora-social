@@ -18,6 +18,8 @@ import { useWallet } from "../../hooks/useWallet";
 import { useTheme } from "../../theme/useTheme";
 import { useToast } from "../../context/ToastContext";
 import { Post } from "../../components/PostCard";
+import { ErrorState } from "../../components/states/ErrorState";
+import { logNetworkError } from "../../utils/networkErrors";
 
 type PostParams = {
   id: string;
@@ -73,7 +75,7 @@ export default function PostDetailScreen() {
       })
       .catch((err) => {
         if (!active) return;
-        console.error("Failed to load post details:", err);
+        logNetworkError(err, { operation: "post.load", postId: String(id) });
         setFailure("error");
       })
       .finally(() => {
@@ -93,7 +95,7 @@ export default function PostDetailScreen() {
       setPost(p);
       if (!p) setFailure("missing");
     } catch (err) {
-      console.error("Failed to retry post load:", err);
+      logNetworkError(err, { operation: "post.retry", postId: String(id) });
       setFailure("error");
     } finally {
       setLoading(false);
@@ -159,8 +161,23 @@ export default function PostDetailScreen() {
     );
   }
 
+  if (!post && failure === "error") {
+    return (
+      <>
+        <Stack.Screen options={POST_DETAIL_SCREEN_OPTIONS} />
+        <View style={[styles.container, styles.content]}>
+          <ErrorState
+            message="Couldn't reach the network."
+            onRetry={() => void handleRetry()}
+            retryAccessibilityLabel="Retry loading post"
+            testID="post-detail-status"
+          />
+        </View>
+      </>
+    );
+  }
+
   if (!post) {
-    const isError = failure === "error";
     return (
       <>
         <Stack.Screen options={POST_DETAIL_SCREEN_OPTIONS} />
@@ -168,9 +185,7 @@ export default function PostDetailScreen() {
           <Text style={styles.label}>Post</Text>
           <Text style={styles.id}>#{id}</Text>
           <Text style={styles.placeholder} testID="post-detail-status">
-            {isError
-              ? "Couldn't reach the network."
-              : "Post not found. It may have been deleted, or the link may be wrong."}
+            Post not found. It may have been deleted, or the link may be wrong.
           </Text>
           <Pressable
             accessibilityRole="button"
