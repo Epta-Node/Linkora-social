@@ -1611,6 +1611,10 @@ components:
           type: integer
         updated_ledger:
           type: integer
+        member_count:
+          type: integer
+          minimum: 0
+          description: Number of wallets that joined the pool.
 
     ChainEvent:
       type: object

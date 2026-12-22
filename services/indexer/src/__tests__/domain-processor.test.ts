@@ -9,6 +9,7 @@ import { Database, Post, Profile } from "../db";
 import { PgClientLike } from "../pipeline";
 import { NotificationService } from "../notifications/service";
 import { logger } from "../logger";
+import { nativeToScVal } from "@stellar/stellar-sdk";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -728,5 +729,64 @@ describe("domain-processor: cache invalidation", () => {
     await expect(
       processor(makePgClient(), makeIngestEvent("profile_set", { user: "GABC", username: "alice" }))
     ).resolves.toBeUndefined();
+  });
+});
+
+// ── pool_joined ───────────────────────────────────────────────────────────────
+
+describe("domain-processor: pool_joined", () => {
+  const MEMBER = "GBZAZSCCXRMPB4XZLT5K6VYA2PFUIAMH3HLJTXUHPOIFAXDEQECAVXZF";
+
+  function makeProcessor() {
+    return createDomainProcessor(makePool(), makeNotificationService(), makeDb());
+  }
+
+  function memberInserts(client: PgClientLike): unknown[][] {
+    return (client.query as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes("INSERT INTO pool_members")
+    );
+  }
+
+  it("records the member through the batch's transaction client", async () => {
+    const client = makePgClient();
+
+    await makeProcessor()(
+      client,
+      makeIngestEvent("pool_joined", { pool_id: "community", member: MEMBER })
+    );
+
+    expect(memberInserts(client)).toEqual([
+      [expect.stringContaining("ON CONFLICT"), ["community", MEMBER, 100]],
+    ]);
+  });
+
+  it("decodes the XDR topics the contract emits", async () => {
+    const client = makePgClient();
+    const topic = [
+      nativeToScVal("pool_joined_event", { type: "symbol" }),
+      nativeToScVal(1, { type: "u32" }),
+      nativeToScVal("community", { type: "symbol" }),
+      nativeToScVal(MEMBER, { type: "address" }),
+    ].map((value) => value.toXDR("base64"));
+
+    await makeProcessor()(client, {
+      ...makeIngestEvent("pool_joined_event", {}),
+      topic,
+      data: nativeToScVal({}).toXDR("base64"),
+    });
+
+    expect(memberInserts(client)[0]?.[1]).toEqual(["community", MEMBER, 100]);
+  });
+
+  it("dead-letters an event without a member instead of failing the batch", async () => {
+    const client = makePgClient();
+
+    await makeProcessor()(client, makeIngestEvent("pool_joined", { pool_id: "community" }));
+
+    expect(memberInserts(client)).toEqual([]);
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining("dead_letter_events"),
+      expect.any(Array)
+    );
   });
 });
