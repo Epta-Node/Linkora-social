@@ -333,6 +333,8 @@ export interface SyncPendingPostsOptions {
   walletKit: WalletKitLike;
   contractId: string;
   rpcUrl: string;
+  /** Only posts written on this network are submitted. */
+  networkId: string;
   networkPassphrase: string;
   indexerUrl?: string;
 }
@@ -361,6 +363,7 @@ export function getSyncPendingPostsOptions(
     walletKit,
     contractId,
     rpcUrl,
+    networkId,
     networkPassphrase: NETWORK_PASSPHRASES[networkId] ?? NETWORK_PASSPHRASES.TESTNET!,
   };
 }
@@ -470,10 +473,11 @@ export async function syncPendingPosts(options: SyncPendingPostsOptions): Promis
     walletKit,
     contractId,
     rpcUrl,
+    networkId,
     networkPassphrase,
     indexerUrl = getIndexerBaseUrl(),
   } = options;
-  const pending = await getPendingPosts();
+  const pending = await getPendingPosts(networkId);
   if (pending.length === 0) return;
 
   for (const post of pending) {

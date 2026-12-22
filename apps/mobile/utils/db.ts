@@ -243,6 +243,16 @@ export const MIGRATIONS: Migration[] = [
         ON feed_actions (kind, status);
     `);
   },
+  // v3 -> v4: remember which network a queued post was written on (#2069), so
+  // switching networks never publishes it to the other one. Posts queued before
+  // this column existed are kept on testnet, where a wrong guess costs nothing.
+  async (db) => {
+    await db.execAsync(`ALTER TABLE cached_posts ADD COLUMN network TEXT`);
+    await db.runAsync(
+      `UPDATE cached_posts SET network = 'TESTNET' WHERE sync_status != 'synced'`,
+      []
+    );
+  },
 ];
 
 /**
@@ -513,14 +523,15 @@ export async function reconcilePosts(
 export async function addOptimisticPost(
   author: string,
   content: string,
-  username: string
+  username: string,
+  network: string
 ): Promise<string> {
   const localId = `opt_${Date.now()}`;
   const timestamp = Math.floor(Date.now() / 1000);
   await db.runAsync(
-    `INSERT INTO cached_posts (id, author, username, content, tip_total, timestamp, like_count, has_liked, sync_status, created_at)
-     VALUES (?, ?, ?, ?, 0, ?, 0, 0, 'pending', ?)`,
-    [localId, author, username, content, timestamp, timestamp]
+    `INSERT INTO cached_posts (id, author, username, content, tip_total, timestamp, like_count, has_liked, sync_status, created_at, network)
+     VALUES (?, ?, ?, ?, 0, ?, 0, 0, 'pending', ?, ?)`,
+    [localId, author, username, content, timestamp, timestamp, network]
   );
   return localId;
 }
@@ -550,12 +561,12 @@ export async function markPendingPostFailed(localId: string): Promise<void> {
 }
 
 /**
- * Returns all pending or failed posts.
+ * Returns the pending or failed posts written on `network`.
  */
-export async function getPendingPosts(): Promise<Post[]> {
+export async function getPendingPosts(network: string): Promise<Post[]> {
   const rows = await db.getAllAsync<CachedPostRow>(
-    `SELECT * FROM cached_posts WHERE sync_status = 'pending' OR sync_status = 'failed'`,
-    []
+    `SELECT * FROM cached_posts WHERE sync_status IN ('pending', 'failed') AND network = ?`,
+    [network]
   );
   return rows.map(rowToPost);
 }

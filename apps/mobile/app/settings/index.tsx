@@ -1,8 +1,18 @@
 import React from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 
 import { useRouter } from "expo-router";
 
+import type { StellarNetworkId } from "../../context/NetworkContext";
 import { useNetwork } from "../../hooks/useNetwork";
 import { useTheme } from "../../theme/useTheme";
 import {
@@ -10,6 +20,8 @@ import {
   loadCustomIndexerUrl,
   saveCustomIndexerUrl,
 } from "../../utils/indexerConfig";
+import { changeBiometricsEnabled } from "../../utils/biometric-signer";
+import { getBiometricsEnabled } from "../../utils/secureStorage";
 import { useI18n } from "../../i18n";
 import { onboardingRoute } from "../../utils/onboarding";
 
@@ -29,6 +41,8 @@ export default function SettingsScreen(): React.JSX.Element {
   const [draftRpcUrl, setDraftRpcUrl] = React.useState(rpcUrl);
   const [draftIndexerUrl, setDraftIndexerUrl] = React.useState("");
   const [message, setMessage] = React.useState<string | null>(null);
+  // null until the saved choice has been read; the switch stays disabled.
+  const [biometrics, setBiometrics] = React.useState<boolean | null>(null);
   const { theme, preference, setPreference } = useTheme();
   const { t, locale, locales, setLocale } = useI18n();
 
@@ -49,6 +63,44 @@ export default function SettingsScreen(): React.JSX.Element {
       active = false;
     };
   }, []);
+
+  React.useEffect(() => {
+    let active = true;
+    getBiometricsEnabled()
+      .then((enabled) => {
+        if (active) setBiometrics(enabled);
+      })
+      .catch(() => {
+        // Leave the switch disabled rather than show a choice we could not read.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleBiometrics = async (enabled: boolean) => {
+    setMessage(null);
+    try {
+      if (await changeBiometricsEnabled(enabled)) {
+        setBiometrics(enabled);
+        setMessage(t(enabled ? "settings.biometricsOn" : "settings.biometricsOff"));
+      }
+    } catch (err) {
+      const text = err instanceof Error ? err.message : t("settings.biometricsFailed");
+      Alert.alert(t("settings.biometricsFailed"), text);
+    }
+  };
+
+  const handleSelectNetwork = async (next: StellarNetworkId) => {
+    if (next === network.id) return;
+    setMessage(null);
+    try {
+      await setSelectedNetwork(next);
+    } catch (err) {
+      const text = err instanceof Error ? err.message : t("settings.networkFailed");
+      Alert.alert(t("settings.networkFailed"), text);
+    }
+  };
 
   const handleSaveIndexerUrl = async () => {
     setMessage(null);
@@ -163,9 +215,10 @@ export default function SettingsScreen(): React.JSX.Element {
         <View style={styles.buttonRow}>
           <Pressable
             style={[styles.networkButton, !isMainnet ? styles.networkButtonActive : null]}
-            onPress={() => setSelectedNetwork("TESTNET")}
+            onPress={() => handleSelectNetwork("TESTNET")}
             accessibilityRole="button"
             accessibilityLabel={t("settings.switchToTestnet")}
+            accessibilityState={{ selected: !isMainnet }}
           >
             <Text style={[styles.networkButtonText, !isMainnet && styles.networkButtonTextActive]}>
               {t("settings.testnet")}
@@ -173,9 +226,10 @@ export default function SettingsScreen(): React.JSX.Element {
           </Pressable>
           <Pressable
             style={[styles.networkButton, isMainnet ? styles.networkButtonActive : null]}
-            onPress={() => setSelectedNetwork("MAINNET")}
+            onPress={() => handleSelectNetwork("MAINNET")}
             accessibilityRole="button"
             accessibilityLabel={t("settings.switchToMainnet")}
+            accessibilityState={{ selected: isMainnet }}
           >
             <Text style={[styles.networkButtonText, isMainnet && styles.networkButtonTextActive]}>
               {t("settings.mainnet")}
@@ -185,6 +239,21 @@ export default function SettingsScreen(): React.JSX.Element {
         <Text style={styles.helperText}>
           {t("settings.activeNetwork", { network: network.label })}
         </Text>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionLabel}>{t("settings.security")}</Text>
+        <View style={styles.switchRow}>
+          <Text style={styles.switchLabel}>{t("settings.biometrics")}</Text>
+          <Switch
+            value={biometrics === true}
+            onValueChange={handleToggleBiometrics}
+            disabled={biometrics === null}
+            accessibilityRole="switch"
+            accessibilityLabel={t("settings.biometrics")}
+          />
+        </View>
+        <Text style={styles.helperText}>{t("settings.biometricsHint")}</Text>
       </View>
 
       <View style={styles.section}>
@@ -419,6 +488,18 @@ const styles = StyleSheet.create({
   },
   networkButtonTextActive: {
     color: "#e0e7ff",
+  },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  switchLabel: {
+    flex: 1,
+    color: "#e2e8f0",
+    fontSize: 14,
+    fontWeight: "700",
   },
   helperText: {
     color: "#94a3b8",

@@ -112,13 +112,14 @@ export function createFakeDb() {
       }
 
       if (sql.includes("INSERT INTO cached_posts") && sql.includes("'pending'")) {
-        const [id, author, username, content, timestamp, created_at] = p as [
+        const [id, author, username, content, timestamp, created_at, network] = p as [
           string,
           string,
           string,
           string,
           number,
           number,
+          string,
         ];
         cachedPosts.set(id, {
           id,
@@ -131,7 +132,16 @@ export function createFakeDb() {
           has_liked: 0,
           sync_status: "pending",
           created_at,
+          network,
         });
+        return;
+      }
+
+      // Tags posts queued before the network column existed (#2069).
+      if (sql.includes("UPDATE cached_posts SET network = 'TESTNET'")) {
+        for (const row of cachedPosts.values()) {
+          if (row.sync_status !== "synced") row.network = "TESTNET";
+        }
         return;
       }
 
@@ -401,10 +411,12 @@ export function createFakeDb() {
       }
       if (
         sql.includes("FROM cached_posts") &&
-        sql.includes("sync_status = 'pending' OR sync_status = 'failed'")
+        sql.includes("sync_status IN ('pending', 'failed') AND network = ?")
       ) {
         return Array.from(cachedPosts.values()).filter(
-          (row) => row.sync_status === "pending" || row.sync_status === "failed"
+          (row) =>
+            (row.sync_status === "pending" || row.sync_status === "failed") &&
+            row.network === params[0]
         );
       }
       if (sql.includes("FROM cached_posts")) {
