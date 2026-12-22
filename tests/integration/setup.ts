@@ -674,18 +674,11 @@ export function createRelayMessageSignature(
 }
 
 /**
- * Create an address ownership signature for WebSocket auth.
- * The relay's AuthService.verifyAddressOwnership expects:
- *   challenge = address + ":" + timestamp
+ * Sign the relay's WebSocket challenge, exactly as received.
+ * The relay's AuthService.verifyWsChallenge expects:
  *   signature = Ed25519_sign(sha256(challenge))
  */
-export function createAddressOwnershipSignature(
-  keypair: Keypair,
-  address: string,
-  timestamp: number
-): string {
-  const challenge = `${address}:${timestamp}`;
+export function signWsChallenge(keypair: Keypair, challenge: string): string {
   const hash = sha256(new TextEncoder().encode(challenge));
-  const signature = keypair.sign(Buffer.from(hash));
-  return Buffer.from(signature).toString("hex");
+  return Buffer.from(keypair.sign(Buffer.from(hash))).toString("hex");
 }

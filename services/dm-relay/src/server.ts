@@ -10,11 +10,11 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import dotenv from "dotenv";
-import { WebSocketServer, WebSocket } from "ws";
+import { WebSocketServer } from "ws";
 import { Database } from "./database";
 import { AuthService } from "./auth";
 import { CleanupService } from "./cleanup";
-import { createRouter, registerWsClient } from "./routes";
+import { createRouter } from "./routes";
 import { loadConfig } from "./config";
 import {
   requestIdMiddleware,
@@ -23,16 +23,15 @@ import {
   notFoundHandler,
   validateContentType,
 } from "./middleware";
-import {
-  initRateLimiters,
-  closeRateLimiters,
-  isWsIpRateLimited,
-  isWsAddressRateLimited,
-} from "./middleware/rateLimit";
+import { initRateLimiters, closeRateLimiters, getSharedRedisClient } from "./middleware/rateLimit";
 import { createHealthRouter } from "./routes/health";
 import { logger } from "./logger";
 import { InflightCounter } from "./inflight-counter";
 import { shutdownWebSocketServer } from "./ws-shutdown";
+import { createWsConnectionHandler } from "./ws-connection";
+import { WsMessageLimitSettings } from "./ws-message-limits";
+import { MessageDelivery } from "./message-delivery";
+import { InMemoryOfflineQueue, RedisOfflineQueue } from "./offline-queue";
 
 export { InflightCounter };
 
@@ -104,6 +103,25 @@ async function createApp() {
   // Initialise rate limiters (upgrades to Redis store when REDIS_URL is set).
   await initRateLimiters();
 
+  // Counter for work that is currently executing on behalf of a WebSocket
+  // connection or a real-time delivery. The shutdown handler drains this before
+  // closing the pool and Redis so nothing is abandoned mid-flight.
+  const inflightCounter = new InflightCounter();
+
+  // Buffer for offline recipients (#2079). Shares the limiters' Redis client.
+  const retentionMs = config.messageTtlDays * 24 * 60 * 60 * 1000;
+  const redis = getSharedRedisClient();
+  const offlineQueue = redis
+    ? new RedisOfflineQueue(redis, config.offlineQueueMaxPerConversation, retentionMs)
+    : new InMemoryOfflineQueue(config.offlineQueueMaxPerConversation);
+  const delivery = new MessageDelivery(offlineQueue, retentionMs, inflightCounter);
+
+  const messageLimits = new WsMessageLimitSettings(
+    config.wsMessageLimits,
+    config.wsMessageLimitsFile
+  );
+  messageLimits.start();
+
   // Custom middleware
   app.use(requestIdMiddleware);
   app.use(requestLoggerMiddleware);
@@ -114,7 +132,7 @@ async function createApp() {
   // for GET /messages/:address) is applied per-route inside createRouter,
   // scoped to exactly the routes that need it — not via a global path-matching
   // middleware that could over-apply to unrelated routes such as health checks.
-  app.use("/api", createRouter(database, authService));
+  app.use("/api", createRouter(database, authService, delivery));
 
   // ── Health endpoints ───────────────────────────────────────────────────────
   // Liveness / readiness / startup probes — see routes/health.ts for details.
@@ -139,8 +157,8 @@ async function createApp() {
   app.use(errorHandler);
 
   // WebSocket server for real-time push to online recipients
-  // Clients connect with ?address=<STELLAR_ADDRESS>&timestamp=<TS>&signature=<SIG>
-  // to authenticate and receive their messages.
+  // Clients connect with ?address=<STELLAR_ADDRESS> and must sign a nonce
+  // challenge before they are bound to that inbox — see ws-connection.ts.
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({
     server: httpServer,
@@ -152,100 +170,17 @@ async function createApp() {
     logger.error({ err }, "WebSocket server error");
   });
 
-  // Counter for DB writes that are currently executing on behalf of a
-  // WebSocket connection.  The shutdown handler drains this before closing
-  // the pool so no write is abandoned mid-flight.
-  const inflightCounter = new InflightCounter();
-
-  const MAX_WS_CONNECTIONS_PER_ADDRESS = 5;
-  const wsConnectionCounts = new Map<string, number>();
-
-  function getWsClientIp(req: http.IncomingMessage): string {
-    const xff = req.headers["x-forwarded-for"];
-    if (typeof xff === "string") return xff.split(",")[0].trim();
-    return req.socket.remoteAddress || "unknown";
-  }
-
-  // The handler is async because the rate-limit check now round-trips to
-  // Redis. `ws` never sees the rejection of an async listener, so anything
-  // that throws past the checks below would surface as an unhandled rejection
-  // and take the process down — hence the outer catch.
-  wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
-    handleWsConnection(ws, req).catch((err) => {
-      logger.error({ err, ip: getWsClientIp(req) }, "WebSocket connection handler failed");
-      ws.close(1011, "Internal error");
-    });
-  });
-
-  async function handleWsConnection(ws: WebSocket, req: http.IncomingMessage): Promise<void> {
-    const clientIp = getWsClientIp(req);
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const address = url.searchParams.get("address") ?? "";
-    const timestampStr = url.searchParams.get("timestamp") ?? "";
-    const signature = url.searchParams.get("signature") ?? "";
-
-    // Rate limit per IP. Backed by the same Redis store as the HTTP limiters,
-    // so the cap applies to the deployment as a whole rather than per replica.
-    if (await isWsIpRateLimited(clientIp)) {
-      logger.warn({ ip: clientIp }, "WebSocket rate limit exceeded");
-      ws.close(1008, "Rate limit exceeded");
-      return;
-    }
-
-    // Validate required auth params
-    if (!address || !timestampStr || !signature) {
-      ws.close(1008, "Missing required query params: address, timestamp, signature");
-      return;
-    }
-
-    // Rate limit per-address reconnect attempts (token bucket)
-    if (await isWsAddressRateLimited(address)) {
-      logger.warn({ ip: clientIp, address }, "WebSocket address reconnect rate limit exceeded");
-      ws.close(1008, "Reconnect rate limit exceeded for address");
-      return;
-    }
-
-    const timestamp = parseInt(timestampStr, 10);
-    if (isNaN(timestamp)) {
-      ws.close(1008, "Invalid timestamp");
-      return;
-    }
-
-    // Verify address ownership
-    try {
-      authService.verifyAddressOwnership(address, timestamp, signature);
-    } catch (err) {
-      logger.warn({ ip: clientIp, address }, "WebSocket auth failed");
-      ws.close(1008, "Authentication failed");
-      return;
-    }
-
-    // Enforce max connections per address
-    const currentCount = wsConnectionCounts.get(address) ?? 0;
-    if (currentCount >= MAX_WS_CONNECTIONS_PER_ADDRESS) {
-      logger.warn({ address, count: currentCount }, "WebSocket connection limit reached");
-      ws.close(1008, "Maximum connections per address reached");
-      return;
-    }
-
-    wsConnectionCounts.set(address, currentCount + 1);
-    registerWsClient(address, ws, inflightCounter, config.maxMessageBytes);
-
-    logger.info(
-      { address, ip: clientIp, connections: currentCount + 1 },
-      "WebSocket client connected (authenticated)"
-    );
-
-    ws.on("close", () => {
-      const count = wsConnectionCounts.get(address) ?? 1;
-      if (count <= 1) {
-        wsConnectionCounts.delete(address);
-      } else {
-        wsConnectionCounts.set(address, count - 1);
-      }
-      logger.info({ address, ip: clientIp }, "WebSocket client disconnected");
-    });
-  }
+  wss.on(
+    "connection",
+    createWsConnectionHandler({
+      authService,
+      delivery,
+      messageLimits,
+      inflightCounter,
+      maxMessageBytes: config.maxMessageBytes,
+      authTimeoutMs: config.wsAuthTimeoutMs,
+    })
+  );
 
   // ── Graceful shutdown ──────────────────────────────────────────────────────
   //
@@ -313,6 +248,7 @@ async function createApp() {
 
     // 4. Tear down ancillary services, then close the pool.
     cleanupService.stop();
+    messageLimits.stop();
     await closeRateLimiters();
     await database.close();
 

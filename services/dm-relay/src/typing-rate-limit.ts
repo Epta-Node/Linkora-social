@@ -53,6 +53,11 @@ export class TypingRateLimitMap {
     return lastSent;
   }
 
+  /** Forgets `key`, so its next event is not throttled. */
+  delete(key: string): void {
+    this.map.delete(key);
+  }
+
   /** Records `key` as touched at `now`, pruning expired entries first. */
   touch(key: string, now: number = Date.now()): void {
     this.evictExpired(now);

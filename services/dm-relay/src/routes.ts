@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import { WebSocket } from "ws";
+import type { WebSocket } from "ws";
 import { Database, DbMessage } from "./database";
 import { AuthService } from "./auth";
 import {
@@ -32,6 +32,12 @@ import {
 } from "@linkora/types/src/errors";
 import type { InflightCounter } from "./inflight-counter";
 import { TypingRateLimitMap } from "./typing-rate-limit";
+import { TypingSession } from "./typing-session";
+import { addClient, pushToAddress, removeClient, sendFrame } from "./ws-registry";
+import { forwardReceiptToSender, trackPendingMessage } from "./receipts";
+import { MessageDelivery } from "./message-delivery";
+import { InMemoryOfflineQueue } from "./offline-queue";
+import type { ConnectionMessageLimiter } from "./ws-message-limits";
 
 const CLOSE_MESSAGE_TOO_LARGE = 1009;
 
@@ -40,62 +46,6 @@ const TYPING_RATE_LIMIT_WINDOW_MS = 3000;
 /** Hard cap on distinct (sender, recipient) pairs tracked at once (#1330). */
 const TYPING_RATE_LIMIT_MAX_PAIRS = 50_000;
 
-const wsClients = new Map<string, Set<WebSocket>>();
-const typingRateLimitMap = new TypingRateLimitMap(
-  TYPING_RATE_LIMIT_WINDOW_MS,
-  TYPING_RATE_LIMIT_MAX_PAIRS
-);
-
-/** Test-only accessor for the typing rate-limit map's current size (#1330). */
-export function getTypingRateLimitMapSizeForTests(): number {
-  return typingRateLimitMap.size;
-}
-
-// ── Delivery / read-receipt state (#1754) ─────────────────────────────────────
-//
-// In-memory map from messageId → sender address so we can route ACKs back to
-// the original sender's WebSocket connection(s).
-// This is intentionally lightweight (process-scoped): for multi-replica
-// deployments a shared Redis pubsub channel would be needed, but the
-// data structure and protocol are identical.
-
-const pendingAckSenders = new Map<string, string>(); // messageId → senderAddress
-
-/**
- * Register a message as pending delivery confirmation.
- * Called immediately after the message is stored so the sender's ACK
- * subscription is active before the push to the recipient fires.
- */
-function trackPendingMessage(messageId: string, senderAddress: string): void {
-  pendingAckSenders.set(messageId, senderAddress);
-  // Auto-evict after 24 h to prevent unbounded growth (issue #1754 requirement).
-  setTimeout(() => pendingAckSenders.delete(messageId), 24 * 60 * 60 * 1000).unref();
-}
-
-/**
- * Route a delivery or read receipt back to the original sender.
- * Silently drops the event if the sender is no longer connected.
- */
-function forwardReceiptToSender(
-  messageId: string,
-  type: "delivered" | "read",
-  extra: Record<string, unknown> = {}
-): void {
-  const senderAddress = pendingAckSenders.get(messageId);
-  if (!senderAddress) return;
-  pushToRecipient(senderAddress, { type, messageId, ...extra }).catch((err) => {
-    logger.warn({ err, messageId, type }, "Failed to forward receipt to sender");
-  });
-}
-
-const CLOSE_MESSAGE_TOO_LARGE = 1009;
-
-/** Typing-notification throttle window; entries older than this are pruned (#1330). */
-const TYPING_RATE_LIMIT_WINDOW_MS = 3000;
-/** Hard cap on distinct (sender, recipient) pairs tracked at once (#1330). */
-const TYPING_RATE_LIMIT_MAX_PAIRS = 50_000;
-
-const wsClients = new Map<string, Set<WebSocket>>();
 const typingRateLimitMap = new TypingRateLimitMap(
   TYPING_RATE_LIMIT_WINDOW_MS,
   TYPING_RATE_LIMIT_MAX_PAIRS
@@ -114,15 +64,18 @@ export function getTypingRateLimitMapSizeForTests(): number {
  * write that is triggered by an incoming WS message increments the counter
  * before the write and decrements it in the `finally` block, so the
  * graceful-shutdown handler can wait for all writes to complete.
+ *
+ * `messageLimiter` caps how fast this one connection may send frames (#2078).
  */
 export function registerWsClient(
   address: string,
   ws: WebSocket,
   inflightCounter?: InflightCounter,
-  maxMessageBytes: number = getMaxMessageBytes()
+  maxMessageBytes: number = getMaxMessageBytes(),
+  messageLimiter?: ConnectionMessageLimiter
 ): void {
-  if (!wsClients.has(address)) wsClients.set(address, new Set());
-  wsClients.get(address)!.add(ws);
+  addClient(address, ws);
+  const typing = new TypingSession(address, typingRateLimitMap, TYPING_RATE_LIMIT_WINDOW_MS);
 
   ws.on("message", async (data) => {
     const rawLength = Buffer.isBuffer(data)
@@ -142,6 +95,23 @@ export function registerWsClient(
       return;
     }
 
+    // ── Per-connection throttle (#2078) ───────────────────────────────────────
+    // Excess frames are dropped before they are parsed. The control frame goes
+    // out once per throttled spell, so a flood cannot be amplified into an
+    // equal flood of replies.
+    const verdict = messageLimiter?.consume();
+    if (verdict && !verdict.allowed) {
+      if (verdict.notify) {
+        logger.warn({ authenticatedAddress: address }, "WebSocket message rate limit exceeded");
+        await sendFrame(ws, {
+          type: "throttled",
+          retry_after_ms: verdict.retryAfterMs,
+          limit: { rate_per_sec: verdict.limits.ratePerSec, burst: verdict.limits.burst },
+        });
+      }
+      return;
+    }
+
     try {
       const payload = JSON.parse(data.toString());
 
@@ -154,7 +124,10 @@ export function registerWsClient(
       if (payload.type === "delivered") {
         const messageId = payload.messageId;
         if (typeof messageId !== "string" || messageId.length === 0) {
-          logger.warn({ authenticatedAddress: address }, "Invalid delivered receipt: missing messageId");
+          logger.warn(
+            { authenticatedAddress: address },
+            "Invalid delivered receipt: missing messageId"
+          );
           return;
         }
         logger.info({ messageId, recipient: address }, "Delivered receipt received");
@@ -174,7 +147,29 @@ export function registerWsClient(
         return;
       }
 
-      // ── Typing notification (#1330) ─────────────────────────────────────────
+      // ── Typing indicators (#2080) ───────────────────────────────────────────
+      if (payload.type === "typing_start" || payload.type === "typing_stop") {
+        const peer = payload.recipient;
+        if (
+          (payload.sender && payload.sender !== address) ||
+          peer === address ||
+          !stellarAddressSchema.safeParse(peer).success
+        ) {
+          logger.warn({ authenticatedAddress: address }, "Invalid typing indicator frame");
+          return;
+        }
+
+        inflightCounter?.increment();
+        try {
+          if (payload.type === "typing_start") await typing.start(peer);
+          else await typing.stop(peer);
+        } finally {
+          inflightCounter?.decrement();
+        }
+        return;
+      }
+
+      // ── Legacy typing notification (#1330) ─────────────────────────────────────────
       if (payload.type === "typing_status") {
         if (payload.sender && payload.sender !== address) {
           logger.warn(
@@ -208,7 +203,7 @@ export function registerWsClient(
         inflightCounter?.increment();
         try {
           logger.info({ sender: address, recipient }, "Typing status notification dispatched");
-          await pushToRecipient(recipient, {
+          await pushToAddress(recipient, {
             type: "typing_status",
             sender: address,
           });
@@ -224,35 +219,9 @@ export function registerWsClient(
   });
 
   ws.on("close", () => {
-    wsClients.get(address)?.delete(ws);
-    if (wsClients.get(address)?.size === 0) wsClients.delete(address);
+    removeClient(address, ws);
+    typing.close();
   });
-}
-
-function pushToRecipient(recipient: string, payload: object): Promise<void> {
-  const sockets = wsClients.get(recipient);
-  if (!sockets) return Promise.resolve();
-  const openSockets = [...sockets].filter((ws) => ws.readyState === WebSocket.OPEN);
-  if (openSockets.length === 0) return Promise.resolve();
-
-  const data = JSON.stringify(payload);
-  const promises = openSockets.map(
-    (ws) =>
-      new Promise<void>((resolve) => {
-        try {
-          ws.send(data, (err) => {
-            if (err) {
-              logger.warn({ err, recipient }, "WebSocket send error");
-            }
-            resolve();
-          });
-        } catch (err) {
-          logger.warn({ err, recipient }, "Synchronous WebSocket send error");
-          resolve();
-        }
-      })
-  );
-  return Promise.all(promises).then(() => undefined);
 }
 
 interface ConversationMessage {
@@ -308,7 +277,11 @@ function handleRouteError(error: unknown, requestId: string): { status: number; 
   };
 }
 
-export function createRouter(database: Database, authService: AuthService): Router {
+export function createRouter(
+  database: Database,
+  authService: AuthService,
+  delivery: MessageDelivery = new MessageDelivery(new InMemoryOfflineQueue())
+): Router {
   const router = Router();
   const messageAuth = messageAuthMiddleware(authService);
   const addressAuth = addressOwnershipMiddleware(authService);
@@ -350,17 +323,20 @@ export function createRouter(database: Database, authService: AuthService): Rout
         trackPendingMessage(messageId, messageData.sender);
 
         // 2. Send an immediate WS ACK to the sender (if connected over WS).
-        pushToRecipient(messageData.sender, { type: "ack", messageId }).catch(() => {});
+        pushToAddress(messageData.sender, { type: "ack", messageId }).catch(() => {});
 
-        // 3. Push to recipient. The recipient's client sends a `delivered`
-        //    frame when it receives this, which we forward to the sender.
-        pushToRecipient(messageData.recipient, {
-          type: "new_message",
+        // 3. Push to the recipient, or buffer for their next connection if they
+        //    are offline (#2079). Not awaited: the message is already stored, so
+        //    a slow recipient or a Redis problem must not fail the request.
+        void delivery.deliver({
           id: messageId,
+          conversationId,
           sender: messageData.sender,
-          ciphertext_b64: messageData.ciphertext_b64,
-          message_index: messageData.message_index,
+          recipient: messageData.recipient,
+          ciphertextB64: messageData.ciphertext_b64,
+          messageIndex: messageData.message_index,
           timestamp: messageData.timestamp,
+          ttlSeconds: messageData.ttl_seconds,
         });
 
         res.status(201).json({
@@ -559,7 +535,12 @@ export function createRouter(database: Database, authService: AuthService): Rout
         }));
 
         logger.info(
-          { requestId: req.requestId, conversationId, query: query.q, count: responseMessages.length },
+          {
+            requestId: req.requestId,
+            conversationId,
+            query: query.q,
+            count: responseMessages.length,
+          },
           "Message search results returned for client-side filtering"
         );
 
