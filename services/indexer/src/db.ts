@@ -11,8 +11,9 @@ export interface Profile {
   username: string;
   creator_token: string;
   updated_ledger: number;
-  /** Populated by search queries; omitted by plain profile lookups. */
+  /** Derived counters (populated by profile reads/search). */
   follower_count?: number;
+  post_count?: number;
 }
 
 export interface Follow {
@@ -144,6 +145,12 @@ export interface Database {
 
   // Tips
   insertTip(tip: Tip): Promise<void>;
+  listTipsCursor(filters: {
+    limit: number;
+    cursor?: string;
+    post_id?: bigint;
+    tipper?: string;
+  }): Promise<{ tips: Tip[]; nextCursor: string | null }>;
 
   // Reports
   insertReport(report: Report): Promise<void>;

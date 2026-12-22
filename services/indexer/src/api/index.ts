@@ -23,6 +23,7 @@ import { createFeedRouter } from "./routes/feed";
 import { createSearchRouter } from "./routes/search";
 import { createWebhooksRouter } from "./routes/webhooks";
 import { createEventsReplayRouter, createEventsRouter } from "./routes/events";
+import { createTipsRouter } from "./routes/tips";
 import { MediaUploadConfig } from "../config";
 import { isFenced } from "../gossip";
 import { getBackfillState } from "../stream";
@@ -254,6 +255,7 @@ export function createApp(
   app.use("/api/users", createUsersRouter(db));
   app.use("/api/feed", createFeedRouter(pg ?? db, cache));
   app.use("/api/events", createEventsRouter(db));
+  app.use("/api/tips", createTipsRouter(db));
 
   const notificationService = pg
     ? new NotificationService({ deviceTokenStore: new PostgresDeviceTokenStore(pg) })
