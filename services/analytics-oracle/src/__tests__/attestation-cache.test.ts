@@ -10,6 +10,7 @@
  *   ✓ Memory usage is stable (size never exceeds maxSize)
  */
 
+import { jest } from "@jest/globals";
 import { AttestationCache, DEFAULT_CACHE_STATS_INTERVAL_MS } from "../attestation-cache.js";
 import { logger } from "../logger.js";
 

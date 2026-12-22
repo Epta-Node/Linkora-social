@@ -181,4 +181,41 @@ describe("PostComposer", () => {
     fireEvent.keyDown(textarea, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  // ── Shared-schema field errors (issue #2059) ───────────────────────────
+
+  it("renders the shared-schema error adjacent to the textarea when over the byte limit", () => {
+    const onLimitExceeded = jest.fn();
+    const view = renderComposer({ characterLimit: 10, onLimitExceeded });
+
+    fireEvent.input(view.textarea, { target: { value: "a".repeat(11) } });
+
+    const error = screen.getByTestId("composer-content-error");
+    expect(error).toHaveAttribute("role", "alert");
+    expect(error.textContent).toBe("Post content must be 10 bytes or fewer (currently 11).");
+    expect(view.textarea.getAttribute("aria-invalid")).toBe("true");
+    expect(view.textarea.getAttribute("aria-describedby")).toBe("composer-content-error");
+  });
+
+  it("shows no field error while the byte budget is respected", () => {
+    const view = renderComposer({ characterLimit: 10 });
+
+    fireEvent.input(view.textarea, { target: { value: "hello" } });
+
+    expect(screen.queryByTestId("composer-content-error")).toBeNull();
+    expect(view.textarea.getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  it("surfaces the shared-schema error for multi-byte content that fits in code units", () => {
+    const onLimitExceeded = jest.fn();
+    const view = renderComposer({ characterLimit: 12, onLimitExceeded });
+
+    // 6 emoji = 6 UTF-16 code units but 24 UTF-8 bytes: the shared schema
+    // blocks what a code-unit counter would have allowed through.
+    fireEvent.input(view.textarea, { target: { value: "😀".repeat(6) } });
+
+    const error = screen.getByTestId("composer-content-error");
+    expect(error.textContent).toBe("Post content must be 12 bytes or fewer (currently 24).");
+    expect(onLimitExceeded).toHaveBeenCalledWith(true);
+  });
 });

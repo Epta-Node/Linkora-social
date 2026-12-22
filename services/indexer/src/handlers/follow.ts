@@ -40,7 +40,7 @@ export async function handleFollow(
     await source.query(
       `
       INSERT INTO follows (follower, followee, created_at)
-      VALUES ($1, $2, to_timestamp($3))
+      VALUES ($1, $2, $3)
       ON CONFLICT (follower, followee) DO NOTHING
       `,
       [event.follower, event.followee, event.ledger]

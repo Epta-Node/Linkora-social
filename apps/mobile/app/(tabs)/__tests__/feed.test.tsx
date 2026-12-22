@@ -36,6 +36,7 @@ jest.mock("../../../utils/analytics", () => ({
 
 const mockLoadMore = jest.fn();
 const mockRefresh = jest.fn();
+const mockDismissRefreshError = jest.fn();
 let mockFeed: Partial<UseFeedReturn> = {};
 
 jest.mock("../../../hooks/useFeed", () => ({
@@ -46,9 +47,11 @@ jest.mock("../../../hooks/useFeed", () => ({
     loadingMore: false,
     error: null,
     loadMoreError: null,
+    refreshError: null,
     hasMore: true,
     loadMore: mockLoadMore,
     refresh: mockRefresh,
+    dismissRefreshError: mockDismissRefreshError,
     ...mockFeed,
   }),
 }));
@@ -170,5 +173,45 @@ describe("Feed screen (#1851)", () => {
     render(<FeedScreen />);
 
     expect(screen.queryByTestId("feed-stale-banner")).toBeNull();
+  });
+
+  // ── pull-to-refresh failure (#2064) ──────────────────────────────────────
+
+  it("shows a transient error banner when a refresh fails with cached posts visible", () => {
+    mockFeed = {
+      posts,
+      refreshError: "Couldn't refresh. Showing cached content.",
+      dismissRefreshError: mockDismissRefreshError,
+    };
+    render(<FeedScreen />);
+
+    expect(screen.getByTestId("feed-refresh-error-banner")).toBeTruthy();
+    expect(screen.getByText("Couldn't refresh. Showing cached content.")).toBeTruthy();
+    // Cached posts must still be visible
+    expect(screen.UNSAFE_getByType(FlatList)).toBeTruthy();
+    expect(screen.getByText("post 1")).toBeTruthy();
+  });
+
+  it("dismisses the refresh-error banner when the user taps ✕", () => {
+    mockFeed = {
+      posts,
+      refreshError: "Couldn't refresh. Showing cached content.",
+      dismissRefreshError: mockDismissRefreshError,
+    };
+    render(<FeedScreen />);
+
+    fireEvent.press(screen.getByRole("button", { name: "Dismiss refresh error" }));
+    expect(mockDismissRefreshError).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show the refresh-error banner when there is no error", () => {
+    render(<FeedScreen />);
+    expect(screen.queryByTestId("feed-refresh-error-banner")).toBeNull();
+  });
+
+  it("hides the refresh-error banner once refreshError is cleared", () => {
+    mockFeed = { posts, refreshError: null };
+    render(<FeedScreen />);
+    expect(screen.queryByTestId("feed-refresh-error-banner")).toBeNull();
   });
 });

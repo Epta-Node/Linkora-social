@@ -77,6 +77,13 @@ export interface UseFeedReturn {
   error: string | null;
   /** Set when fetching the next page failed; the cursor is left untouched. */
   loadMoreError: string | null;
+  /**
+   * Set when a pull-to-refresh fails while cached posts are already on screen.
+   * The prior content is kept visible; this drives a transient error banner so
+   * the user knows the refresh did not complete.  Cleared on the next
+   * successful refresh or when the user dismisses it.
+   */
+  refreshError: string | null;
   /** False once the indexer returned a short page — the end of the feed. */
   hasMore: boolean;
   /** Epoch ms of the last successful feed sync, for the staleness banner. */
@@ -85,6 +92,8 @@ export interface UseFeedReturn {
   servedFromCache: boolean;
   loadMore: () => void;
   refresh: () => void;
+  /** Dismiss the transient refresh-error banner. */
+  dismissRefreshError: () => void;
 }
 
 type SyncMode = "initial" | "refresh" | "more";
@@ -96,6 +105,7 @@ export function useFeed(): UseFeedReturn {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [servedFromCache, setServedFromCache] = useState(false);
@@ -160,6 +170,7 @@ export function useFeed(): UseFeedReturn {
         setLoadMoreError(null);
       } else {
         setError(null);
+        setRefreshError(null);
         setLoadMoreError(null);
       }
       // Captured once, together with contractId/rpcUrl in this closure — see
@@ -214,7 +225,13 @@ export function useFeed(): UseFeedReturn {
           }
           setLastUpdatedAt(await getFeedLastSyncedAt());
           setServedFromCache(loadedPostsRef.current > 0);
-          setError("Offline mode. Serving cached posts.");
+          if (loadedPostsRef.current > 0 && mode === "refresh") {
+            // Cached posts are still visible — show a transient banner instead
+            // of replacing the feed with an error screen (#2064).
+            setRefreshError("Couldn't refresh. Showing cached content.");
+          } else {
+            setError("Offline mode. Serving cached posts.");
+          }
         }
       } finally {
         setLoading(false);
@@ -264,6 +281,10 @@ export function useFeed(): UseFeedReturn {
     void syncWithNetwork("refresh");
   }, [syncWithNetwork]);
 
+  const dismissRefreshError = useCallback(() => {
+    setRefreshError(null);
+  }, []);
+
   return {
     posts,
     loading,
@@ -271,10 +292,12 @@ export function useFeed(): UseFeedReturn {
     loadingMore,
     error,
     loadMoreError,
+    refreshError,
     hasMore,
     lastUpdatedAt,
     servedFromCache,
     loadMore,
     refresh,
+    dismissRefreshError,
   };
 }

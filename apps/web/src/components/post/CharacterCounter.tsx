@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { utf8Bytes } from "linkora-sdk";
+import { POST_CONTENT_FALLBACK_MAX_BYTES, utf8ByteLength } from "@linkora/types";
 
 export interface CharacterCounterProps {
   value: string;
@@ -9,8 +9,12 @@ export interface CharacterCounterProps {
   className?: string;
 }
 
-export function CharacterCounter({ value, max = 280, className = "" }: CharacterCounterProps) {
-  const current = utf8Bytes(value);
+export function CharacterCounter({
+  value,
+  max = POST_CONTENT_FALLBACK_MAX_BYTES,
+  className = "",
+}: CharacterCounterProps) {
+  const current = utf8ByteLength(value);
   const percentage = (current / max) * 100;
   const isNearLimit = percentage >= 90;
   const isOverLimit = current > max;

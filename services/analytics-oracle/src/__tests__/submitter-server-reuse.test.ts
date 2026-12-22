@@ -25,7 +25,7 @@ const CONTRACT_IDS = Array.from({ length: 64 }, (_, i) => {
 
 /** Build a distinct, real xdr.LedgerKey (contract data) from a contract index. */
 function ledgerKeyFor(idx: number): xdr.LedgerKey {
-  return new Contract(CONTRACT_IDS[idx]).getFootprint();
+  return new Contract(CONTRACT_IDS[idx]!).getFootprint();
 }
 
 /**

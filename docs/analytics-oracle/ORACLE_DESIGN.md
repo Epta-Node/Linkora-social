@@ -62,6 +62,22 @@ Each tick:
 
 Shutdown waits for the tick in flight (section 9).
 
+### 2.1.1 Missed cron run recovery
+
+The daily creator stats job persists its last successful run timestamp in
+`oracle_cron_state` (`src/cron-recovery.ts`). On startup:
+
+1. `CronRecoveryScheduler.recoverOnStartup()` compares `now` against
+   `last_successful_run_at` to count missed intervals of size
+   `DAILY_STATS_INTERVAL_MS`.
+2. Missed intervals are executed sequentially in chronological order using
+   contiguous `[windowStartMs, windowEndMs)` slices, producing the same
+   aggregates as an uninterrupted run sequence.
+3. Catch-up depth is capped at `ORACLE_MAX_CATCHUP_RUNS` (default `7`). If more
+   runs were missed than the bound allows, the oracle logs a warning with the
+   skipped range and executes only the most recent bounded runs to prevent
+   backlog stampedes.
+
 ### 2.2 Computing the report
 
 `runWindow` calls `fetchCreatorStats(db, windowStart, windowEnd)`. The query
@@ -202,14 +218,75 @@ window, or `502` if submission fails.
 
 ## 4. HTTP API
 
-| Method | Path                                      | Auth           | Purpose                                                            |
-| ------ | ----------------------------------------- | -------------- | ------------------------------------------------------------------ |
-| `GET`  | `/attestations/:creator`                  | Rate limited   | Latest cached attestation for a creator                            |
-| `GET`  | `/analytics/creators/:accountId/earnings` | Rate limited   | Creator earnings view from the database (see `routes/earnings.ts`) |
-| `GET`  | `/metrics/cache`                          | Rate limited   | Cache hit, miss and eviction counters                              |
-| `POST` | `/admin/rotate-key`                       | `ADMIN_SECRET` | Rotate the signing key (section 3.3)                               |
-| `POST` | `/admin/attest`                           | `ADMIN_SECRET` | Submit one attestation (section 3.4)                               |
-| `GET`  | `/health`, `/health/*`                    | None           | Liveness, readiness and startup probes; not rate limited           |
+| Method | Path                                      | Auth                                | Purpose                                                            |
+| ------ | ----------------------------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| `GET`  | `/attestations/:creator`                  | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Latest cached attestation for a creator                            |
+| `GET`  | `/analytics/creators/:accountId/earnings` | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Creator earnings view from the database (see `routes/earnings.ts`) |
+| `GET`  | `/analytics/leaderboard/weekly`           | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Weekly top tippers leaderboard (see `routes/leaderboard.ts`)       |
+| `GET`  | `/metrics/cache`                          | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Cache hit, miss and eviction counters                              |
+| `POST` | `/admin/rotate-key`                       | `ADMIN_SECRET`                      | Rotate the signing key (section 3.3)                               |
+| `POST` | `/admin/attest`                           | `ADMIN_SECRET`                      | Submit one attestation (section 3.4)                               |
+| `GET`  | `/health`, `/health/*`                    | None                                | Liveness, readiness and startup probes; not rate limited           |
+
+### 4.1 Read endpoint bearer token authentication
+
+All oracle read endpoints (`/attestations/:creator`, `/analytics/*`, and
+`/metrics/cache`) require an `Authorization: Bearer <token>` header validated
+by `src/middleware/auth.ts`.
+
+- Missing, malformed, invalid, or expired/stale tokens receive HTTP `401 Unauthorized`
+  with a standard `WWW-Authenticate: Bearer` header and Linkora error envelope:
+
+  ```json
+  {
+    "error": {
+      "code": "UNAUTHORIZED",
+      "message": "Invalid or stale Bearer token",
+      "requestId": "..."
+    }
+  }
+  ```
+
+- If no read tokens are configured, the middleware fails closed (`401`).
+- Token comparison uses constant-time SHA-256 digest matching across all
+  configured tokens so neither length nor list position leaks via timing.
+
+#### Token issuance
+
+Generate a 256-bit cryptographically random token per consumer or environment:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+Configure the oracle with one of the following (all sources may be combined):
+
+- `ORACLE_API_TOKENS`: comma-separated list of active tokens. Each entry may
+  optionally include an ISO-8601 expiry suffix (`<token>@<ISO-8601>`), after
+  which the token is rejected as expired even if still listed.
+- `ORACLE_API_TOKEN` + `ORACLE_API_PREVIOUS_TOKEN`: convenience pair for a
+  single primary token and an overlapping previous token.
+- `ORACLE_API_TOKENS_FILE`: path to a mounted secret file (newline- or
+  comma-separated). The oracle watches the file modification time and reloads
+  tokens automatically without restarting.
+
+#### Zero-downtime rotation with overlap
+
+1. **Generate the new token** and keep the existing token active.
+2. **Enable overlap on the oracle** so both tokens are accepted simultaneously:
+   - Env config: set `ORACLE_API_TOKENS="<new_token>,<old_token>"` (or
+     `ORACLE_API_TOKENS="<new_token>,<old_token>@<overlap_end_iso>"`), or set
+     `ORACLE_API_TOKEN="<new_token>"` and `ORACLE_API_PREVIOUS_TOKEN="<old_token>"`,
+     and roll the service.
+   - File config (`ORACLE_API_TOKENS_FILE`): write both tokens into the secret
+     file (one per line). The running process reloads automatically on the next
+     request with no restart.
+3. **Update clients** to send `Authorization: Bearer <new_token>` and verify
+   read requests succeed with the new token.
+4. **Retire the old token** by removing `<old_token>` from `ORACLE_API_TOKENS` /
+   `ORACLE_API_TOKENS_FILE` (or clearing `ORACLE_API_PREVIOUS_TOKEN`, or letting
+   its `@<ISO-8601>` expiry pass). Requests carrying the stale token immediately
+   return `401 Unauthorized`.
 
 `GET /attestations/:creator` returns, when present:
 
@@ -363,9 +440,15 @@ see whether limits are shared.
 | `ORACLE_NAME`                                                                                          | `default`                    | Symbol the contract stores the key under. Must match the `register_oracle` name |
 | `NETWORK_PASSPHRASE`                                                                                   | Test SDF Network             | Must match the RPC network                                                      |
 | `WINDOW_LEDGERS`                                                                                       | `1000`                       | Ledgers per window, and tick interval (× 5 s)                                   |
+| `DAILY_STATS_CRON`                                                                                     | `0 0 * * *`                  | Cron expression for daily creator stats job (`off` to disable)                  |
+| `DAILY_STATS_INTERVAL_MS`                                                                              | `86400000` (24 h)            | Window / tick interval for the daily creator stats job                          |
+| `ORACLE_MAX_CATCHUP_RUNS`                                                                              | `7`                          | Maximum missed cron runs to catch up on startup before warning and skipping     |
 | `PORT`                                                                                                 | `4000`                       | HTTP port                                                                       |
 | `SECRETS`                                                                                              | `env:ORACLE_PRIVATE_KEY_HEX` | Keystore source (section 3.1)                                                   |
 | `ADMIN_SECRET`                                                                                         | unset                        | Bearer token for admin routes. Admin disabled if unset                          |
+| `ORACLE_API_TOKENS`                                                                                    | unset                        | Comma-separated bearer tokens for oracle read endpoints (supports overlap + optional `@<ISO-8601>` expiry) |
+| `ORACLE_API_TOKEN`, `ORACLE_API_PREVIOUS_TOKEN`                                                        | unset                        | Primary and overlapping previous bearer tokens for oracle read endpoints        |
+| `ORACLE_API_TOKENS_FILE`                                                                               | unset                        | Mounted secret file of bearer tokens (auto-reloads on mtime change)             |
 | `REDIS_URL`                                                                                            | unset                        | Shared rate-limit store                                                         |
 | `ALLOW_IN_MEMORY_RATE_LIMIT`                                                                           | unset                        | Opt-out for single-replica production                                           |
 | `TRUSTED_PROXIES`                                                                                      | loopback and RFC 1918        | Proxy ranges allowed to set `X-Forwarded-For`                                   |
@@ -463,6 +546,7 @@ means compromise of the key.
 
 - [ ] `SECRETS` points at a file, not an env var.
 - [ ] `ADMIN_SECRET` is set from a secret manager, and is high-entropy.
+- [ ] `ORACLE_API_TOKENS` (or `ORACLE_API_TOKENS_FILE`) is configured with high-entropy bearer tokens for read clients.
 - [ ] `REDIS_URL` is set if more than one replica runs.
 - [ ] `TRUSTED_PROXIES` lists only the load balancer's range.
 - [ ] `ORACLE_NAME` matches the name used in `register_oracle`.

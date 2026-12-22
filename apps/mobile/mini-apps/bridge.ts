@@ -9,11 +9,114 @@ export type MiniAppManifest = {
   permissions: string[];
 };
 
-/** Thrown when the user rejects a signing request. */
+/** Parameters passed by a mini app when calling `tip.send`. */
+export type TipSendParams = {
+  /** Stellar public key (G...) of the tip recipient. */
+  recipient: string;
+  /** Positive tip amount in display units (e.g. "5" or 2.5 XLM). */
+  amount: string | number;
+  /** Optional asset symbol (defaults to "XLM"). */
+  asset?: string;
+  /** Optional Linkora post ID being tipped. */
+  postId?: number | string;
+};
+
+/** Validated, normalized tip parameters passed to the host confirmation UI and submit handler. */
+export type NormalizedTipSendParams = {
+  recipient: string;
+  amount: string;
+  asset: string;
+  postId?: number | string;
+};
+
+/** Result returned to a mini app after a confirmed tip transaction is submitted. */
+export type TipSendResult = {
+  txHash: string;
+  recipient: string;
+  amount: string;
+  asset: string;
+};
+
+const STELLAR_ADDRESS_PATTERN = /^G[A-Z2-7]{55}$/;
+const POSITIVE_DECIMAL_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d{1,7})?$/;
+
+/**
+ * Validate and normalize a `tip.send` payload before surfacing host confirmation.
+ * Rejects invalid Stellar addresses, non-positive amounts, or malformed post IDs.
+ */
+export function validateTipSendParams(payload: unknown): NormalizedTipSendParams {
+  if (!payload || typeof payload !== "object") {
+    throw new BridgeError("InvalidParams", "tip.send requires an object with recipient and amount");
+  }
+
+  const { recipient, amount, asset, postId } = payload as Record<string, unknown>;
+
+  if (typeof recipient !== "string" || !STELLAR_ADDRESS_PATTERN.test(recipient.trim())) {
+    throw new BridgeError(
+      "InvalidParams",
+      "tip.send requires a valid Stellar recipient address (G...)"
+    );
+  }
+
+  let normalizedAmount: string;
+  if (typeof amount === "number") {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BridgeError("InvalidParams", "tip.send amount must be a positive number");
+    }
+    normalizedAmount = String(amount);
+  } else if (typeof amount === "string") {
+    const trimmed = amount.trim();
+    if (!POSITIVE_DECIMAL_PATTERN.test(trimmed) || Number(trimmed) <= 0) {
+      throw new BridgeError(
+        "InvalidParams",
+        "tip.send amount must be a positive decimal with up to 7 decimal places"
+      );
+    }
+    normalizedAmount = trimmed;
+  } else {
+    throw new BridgeError("InvalidParams", "tip.send requires a positive numeric amount");
+  }
+
+  if (!POSITIVE_DECIMAL_PATTERN.test(normalizedAmount)) {
+    throw new BridgeError(
+      "InvalidParams",
+      "tip.send amount must have at most 7 decimal places"
+    );
+  }
+
+  const normalizedAsset =
+    asset === undefined
+      ? "XLM"
+      : typeof asset === "string" && asset.trim().length > 0
+        ? asset.trim().toUpperCase()
+        : null;
+
+  if (!normalizedAsset) {
+    throw new BridgeError("InvalidParams", "tip.send asset must be a non-empty string");
+  }
+
+  let normalizedPostId: number | string | undefined;
+  if (postId !== undefined) {
+    const asString = typeof postId === "number" ? String(postId) : postId;
+    if (typeof asString !== "string" || !/^[1-9]\d*$/.test(asString.trim())) {
+      throw new BridgeError("InvalidParams", "tip.send postId must be a positive integer");
+    }
+    normalizedPostId = typeof postId === "number" ? postId : asString.trim();
+  }
+
+  return {
+    recipient: recipient.trim(),
+    amount: normalizedAmount,
+    asset: normalizedAsset,
+    ...(normalizedPostId !== undefined ? { postId: normalizedPostId } : {}),
+  };
+}
+
+/** Thrown when the user rejects a signing or tipping request. */
 export class UserRejectedError extends Error {
   readonly code = "USER_REJECTED" as const;
-  constructor() {
-    super("User rejected the signing request");
+  constructor(message = "User rejected the signing request") {
+    super(message);
     this.name = "UserRejectedError";
   }
 }
@@ -34,6 +137,12 @@ export type BridgeOptions = {
   onSignTransaction: (xdr: string) => Promise<{ confirmed: boolean }>;
   /** Called after user approves — signs and returns the signed XDR. */
   signTransaction: (xdr: string) => Promise<{ signedXdr: string }>;
+
+  // --- tip ---
+  /** Called by the host to present the tip confirmation sheet. */
+  onTipSend?: (params: NormalizedTipSendParams) => Promise<{ confirmed: boolean }>;
+  /** Called after user confirms — submits the tip transaction and returns its tx hash. */
+  submitTip?: (params: NormalizedTipSendParams) => Promise<{ txHash: string }>;
 };
 
 function requirePermission(manifest: MiniAppManifest, permission: string): void {
@@ -43,8 +152,16 @@ function requirePermission(manifest: MiniAppManifest, permission: string): void 
 }
 
 export function createBridge(options: BridgeOptions) {
-  const { manifest, onPostCreate, submitPost, getAddress, onSignTransaction, signTransaction } =
-    options;
+  const {
+    manifest,
+    onPostCreate,
+    submitPost,
+    getAddress,
+    onSignTransaction,
+    signTransaction,
+    onTipSend,
+    submitTip,
+  } = options;
 
   return {
     post: {
@@ -61,6 +178,36 @@ export function createBridge(options: BridgeOptions) {
 
         const { postId } = await submitPost(finalContent);
         return postId;
+      },
+    },
+
+    tip: {
+      /**
+       * Surfaces a native host confirmation sheet showing the recipient and
+       * amount, then submits the tip transaction only after explicit approval.
+       * @returns the submitted tip transaction hash and normalized parameters.
+       * @throws {UserRejectedError} if the user cancels the confirmation sheet.
+       */
+      async send(params: TipSendParams): Promise<TipSendResult> {
+        requirePermission(manifest, "tip.send");
+
+        const normalized = validateTipSendParams(params);
+        if (!onTipSend || !submitTip) {
+          throw new BridgeError("MethodUnavailable", "Host has not configured tip.send");
+        }
+
+        const { confirmed } = await onTipSend(normalized);
+        if (!confirmed) {
+          throw new UserRejectedError("User cancelled the tip confirmation");
+        }
+
+        const { txHash } = await submitTip(normalized);
+        return {
+          txHash,
+          recipient: normalized.recipient,
+          amount: normalized.amount,
+          asset: normalized.asset,
+        };
       },
     },
 
@@ -227,15 +374,16 @@ const DEFAULT_HANDLERS: Partial<Record<BridgePermission, BridgeHandler>> = {
   },
 };
 
-// #1552 — every wallet.* signing/sending call and post.create requires a
-// fresh, per-call-site approval. Never cached from install time: this set is
-// consulted on every `call()`, and `requestUserApproval` is invoked anew each
-// time rather than once and remembered.
+// #1552 / #2095 — every wallet.* signing/sending call, post.create, and
+// tip.send requires a fresh, per-call-site approval. Never cached from install
+// time: this set is consulted on every `call()`, and `requestUserApproval` is
+// invoked anew each time rather than once and remembered.
 const APPROVAL_REQUIRED = new Set<BridgePermission>([
   "wallet.sign",
   "wallet.signTransaction",
   "profile.update",
   "post.create",
+  "tip.send",
 ]);
 
 export function createMiniAppBridge({
@@ -257,8 +405,10 @@ export function createMiniAppBridge({
       const permMethod = method === "profile.get" ? "profile.read" : method;
       assertPermission(permissions, permMethod);
 
+      const effectivePayload = method === "tip.send" ? validateTipSendParams(payload) : payload;
+
       if (APPROVAL_REQUIRED.has(method as BridgePermission)) {
-        const approved = await requestUserApproval(method as BridgePermission, payload);
+        const approved = await requestUserApproval(method as BridgePermission, effectivePayload);
         if (!approved) {
           throw new BridgeError("UserRejected", `User rejected ${method}`);
         }
@@ -269,7 +419,7 @@ export function createMiniAppBridge({
         throw new BridgeError("MethodUnavailable", `No handler registered for ${method}`);
       }
 
-      return redactBridgeSecrets(await handler(payload));
+      return redactBridgeSecrets(await handler(effectivePayload));
     },
   };
 }
