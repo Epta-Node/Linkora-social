@@ -168,8 +168,17 @@
         <span id="wallet-address">Not connected</span>
       </div>
 
-      <!-- Post ID -->
-      <label for="post-id">Post ID</label>
+      <!-- Recipient Stellar address -->
+      <label for="recipient">Recipient Address</label>
+      <input
+        id="recipient"
+        type="text"
+        placeholder="G..."
+        value="GBZAZSCCXRMPB4XZLT5K6VYA2PFUIAMH3HLJTXUHPOIFAXDEQECAVXZF"
+      />
+
+      <!-- Optional Post ID -->
+      <label for="post-id">Post ID (optional)</label>
       <input
         id="post-id"
         type="text"
@@ -200,22 +209,33 @@
     </div>
 
     <script>
-      // ── LinkoraSDK bridge ──────────────────────────────────────────────────
-      // When running inside the Linkora mobile app the host injects
-      // window.LinkoraSDK.  Outside the app we fall back to a mock so the
-      // page is still usable for development / testing.
+      // ── Linkora Bridge ─────────────────────────────────────────────────────
+      // Inside the Linkora mobile shell, window.LinkoraBridge is injected with
+      // `call("tip.send", { recipient, amount, postId })` and `tip.send(...)`.
+      // Outside the app we fall back to a mock so the page is usable locally.
 
-      const SDK = window.LinkoraSDK || {
-        wallet: {
-          getAddress: async () => {
-            // Dev fallback — returns a dummy Stellar address
+      const bridge = window.LinkoraBridge || window.LinkoraSDK || {
+        call: async (method, payload) => {
+          if (method === "wallet.getAddress") {
             return "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN";
-          },
-          signTransaction: async (txXdr) => {
-            // Dev fallback — echoes the XDR back as if signed
-            console.log("[mock] signTransaction called with:", txXdr);
-            return { signedTxXdr: txXdr };
-          },
+          }
+          if (method === "tip.send") {
+            const approved = window.confirm(
+              `Send ${payload.amount} ${payload.asset || "XLM"} tip to ${payload.recipient}?`
+            );
+            if (!approved) {
+              const err = new Error("User rejected tip.send");
+              err.code = "UserRejected";
+              throw err;
+            }
+            return {
+              txHash: "tx_" + Math.random().toString(36).slice(2, 18),
+              recipient: payload.recipient,
+              amount: String(payload.amount),
+              asset: payload.asset || "XLM",
+            };
+          }
+          throw new Error("Unsupported bridge method: " + method);
         },
       };
 
@@ -225,7 +245,9 @@
       // ── Init ───────────────────────────────────────────────────────────────
       async function init() {
         try {
-          walletAddress = await SDK.wallet.getAddress();
+          walletAddress = bridge.call
+            ? await bridge.call("wallet.getAddress")
+            : await bridge.wallet.getAddress();
           updateWalletUI(walletAddress);
         } catch (err) {
           showStatus("Could not get wallet address: " + err.message, "error");
@@ -254,16 +276,17 @@
         document.getElementById("amount").value = val;
       }
 
-      // ── Send tip ───────────────────────────────────────────────────────────
+      // ── Send tip via Linkora bridge (`tip.send`) ───────────────────────────
       async function sendTip() {
-        const postId = document.getElementById("post-id").value.trim();
-        const amount = parseFloat(document.getElementById("amount").value);
+        const recipient = document.getElementById("recipient").value.trim();
+        const postIdRaw = document.getElementById("post-id").value.trim();
+        const amount = document.getElementById("amount").value.trim();
 
-        if (!postId || isNaN(parseInt(postId, 10))) {
-          showStatus("Please enter a valid post ID.", "error");
+        if (!/^G[A-Z2-7]{55}$/.test(recipient)) {
+          showStatus("Please enter a valid Stellar recipient address (G...).", "error");
           return;
         }
-        if (!amount || amount <= 0) {
+        if (!amount || Number(amount) <= 0) {
           showStatus("Please enter an amount greater than 0.", "error");
           return;
         }
@@ -274,48 +297,35 @@
 
         const btn = document.getElementById("tip-btn");
         btn.disabled = true;
-        btn.textContent = "Preparing transaction…";
-        showStatus("Building tip transaction for post #" + postId + "…", "info");
+        btn.textContent = "Awaiting confirmation…";
+        showStatus("Confirm the tip in the Linkora host sheet…", "info");
 
         try {
-          // Build a minimal Stellar payment XDR (placeholder).
-          // In production this would be constructed via stellar-sdk using the
-          // contract's `tip_post` instruction.
-          const txXdr = buildTipTxXdr(walletAddress, postId, amount);
+          const payload = { recipient, amount, asset: "XLM" };
+          if (postIdRaw) {
+            payload.postId = parseInt(postIdRaw, 10);
+          }
 
-          btn.textContent = "Waiting for signature…";
-          showStatus("Please approve the transaction in your wallet.", "info");
-
-          const { signedTxXdr } = await SDK.wallet.signTransaction(txXdr);
-
-          btn.textContent = "Submitting…";
-          showStatus("Submitting transaction to the network…", "info");
-
-          // In production: submit signedTxXdr to Horizon / Soroban RPC.
-          // Here we simulate a successful submission.
-          await new Promise((r) => setTimeout(r, 800));
-          const mockHash = "tx_" + Math.random().toString(36).slice(2, 18);
+          const result = bridge.tip && typeof bridge.tip.send === "function"
+            ? await bridge.tip.send(payload)
+            : await bridge.call("tip.send", payload);
 
           showStatus(
-            "✅ Tip of " + amount + " XLM sent to post #" + postId + "!" +
-            '<div class="tx-hash">tx: ' + mockHash + "</div>",
+            "Tip of " + result.amount + " " + result.asset + " sent!" +
+            '<div class="tx-hash">tx: ' + result.txHash + "</div>",
             "success"
           );
           btn.textContent = "Send Another Tip";
         } catch (err) {
-          showStatus("Transaction failed: " + (err.message || err), "error");
+          if (err && (err.code === "UserRejected" || err.code === "USER_REJECTED")) {
+            showStatus("Tip cancelled. No transaction was submitted.", "info");
+          } else {
+            showStatus("Tip failed: " + (err && err.message ? err.message : err), "error");
+          }
           btn.textContent = "Send Tip";
         } finally {
           btn.disabled = false;
         }
-      }
-
-      /**
-       * Builds a placeholder XDR string representing a tip transaction.
-       * Replace with real stellar-sdk TransactionBuilder logic in production.
-       */
-      function buildTipTxXdr(sender, postId, amount) {
-        return JSON.stringify({ sender, postId, amount, memo: "linkora-tip" });
       }
 
       function showStatus(html, type) {

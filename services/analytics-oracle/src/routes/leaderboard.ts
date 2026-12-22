@@ -10,13 +10,12 @@ export interface WeeklyTipper {
   tip_count: number;
 }
 
-export function createLeaderboardRouter(db: Pool): Router {
-  const router = Router();
-
-  router.get("/leaderboard/weekly", async (req: Request, res: Response): Promise<void> => {
-    const requestId = (req as Request & { requestId?: string }).requestId;
-    try {
-      const result = await db.query<{
+export async function queryWeeklyLeaderboard(
+  db: Pool,
+  referenceTime?: Date
+): Promise<WeeklyTipper[]> {
+  const result = referenceTime
+    ? await db.query<{
         address: string;
         handle: string | null;
         total_xlm: string;
@@ -30,19 +29,50 @@ export function createLeaderboardRouter(db: Pool): Router {
           COUNT(*)::text AS tip_count
         FROM tips t
         LEFT JOIN profiles p ON p.address = t.tipper
-        WHERE t.created_at >= date_trunc('week', NOW())
+        WHERE t.created_at >= date_trunc('week', $1::timestamptz AT TIME ZONE 'UTC')
+          AND t.created_at <= ($1::timestamptz AT TIME ZONE 'UTC')
+        GROUP BY t.tipper
+        ORDER BY COALESCE(SUM(t.amount), 0) DESC, COUNT(*) DESC
+        LIMIT 20
+        `,
+        [referenceTime]
+      )
+    : await db.query<{
+        address: string;
+        handle: string | null;
+        total_xlm: string;
+        tip_count: string;
+      }>(
+        `
+        SELECT
+          t.tipper AS address,
+          MAX(p.username) AS handle,
+          COALESCE(SUM(t.amount), 0)::text AS total_xlm,
+          COUNT(*)::text AS tip_count
+        FROM tips t
+        LEFT JOIN profiles p ON p.address = t.tipper
+        WHERE t.created_at >= date_trunc('week', NOW() AT TIME ZONE 'UTC')
         GROUP BY t.tipper
         ORDER BY COALESCE(SUM(t.amount), 0) DESC, COUNT(*) DESC
         LIMIT 20
         `
       );
 
-      const tippers: WeeklyTipper[] = result.rows.map((row) => ({
-        address: row.address,
-        handle: row.handle,
-        total_xlm: row.total_xlm,
-        tip_count: Number(row.tip_count),
-      }));
+  return result.rows.map((row) => ({
+    address: row.address,
+    handle: row.handle,
+    total_xlm: row.total_xlm,
+    tip_count: Number(row.tip_count),
+  }));
+}
+
+export function createLeaderboardRouter(db: Pool): Router {
+  const router = Router();
+
+  router.get("/leaderboard/weekly", async (req: Request, res: Response): Promise<void> => {
+    const requestId = (req as Request & { requestId?: string }).requestId;
+    try {
+      const tippers = await queryWeeklyLeaderboard(db);
 
       res.json({
         week_start: new Date().toISOString(),

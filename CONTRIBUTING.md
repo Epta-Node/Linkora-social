@@ -640,6 +640,25 @@ Add unit tests beside the contract implementation (the existing crate uses `src/
 - Prefer deterministic behavior. Do not depend on wall-clock time, random values, or network state unless the contract design explicitly requires it and the dependency is testable.
 - Add a focused regression test for every reported bug and keep tests independent of live RPC endpoints.
 
+### Contract version and storage layout revision
+
+`linkora-contracts` exposes `get_contract_version()`, which returns the crate's semantic version
+and a storage layout revision (see [Contract Version Metadata](./docs/CONTRACT_API.md#22-contract-version-metadata)).
+
+- The semantic version is generated from `version` in
+  `packages/contracts/contracts/linkora-contracts/Cargo.toml`. Bump it there, following the
+  [release bump rules](./docs/RELEASE_PROCESS.md#bump-rules); there is no second copy to edit.
+- **Bump `STORAGE_LAYOUT_REVISION` in `src/version.rs` by one in the same PR** whenever a change
+  alters how existing storage is encoded or keyed: adding, removing, reordering, or retyping a
+  field of a `#[contracttype]` that is persisted; renaming, removing, or changing the payload of
+  a `StorageKey` variant or an instance-storage `Symbol` key; or changing the value type stored
+  under an existing key. Purely additive keys that older code never reads do not need a bump.
+- A layout revision bump is a breaking change for clients and the indexer. Call it out in the PR
+  description and the changelog, use a `!` commit (e.g. `feat(contracts)!: ...`), and include
+  the migration path (a migration entry point such as `migrate_follow_graph`, or a fresh
+  deployment).
+- Never decrease or reuse a revision number.
+
 ### Property-based and fuzz testing
 
 Use the existing `proptest` integration tests in `packages/contracts/contracts/linkora-contracts/tests/` as the model for invariant-driven testing. Start with the relevant target, then run the broader suite:

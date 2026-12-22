@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 
-import { createMiniAppBridge } from "../bridge";
+import { createBridge, createMiniAppBridge, UserRejectedError } from "../bridge";
 import { BridgeError } from "../permissions";
 
 // A tiny in-memory stand-in for the keychain so the "token is really there"
@@ -217,5 +217,187 @@ describe("bridge responses never carry secrets (#1554)", () => {
       nested: { safe: "ok" },
       list: [{}],
     });
+  });
+});
+
+describe("mini app tip.send bridge method (#2095)", () => {
+  const RECIPIENT = "GBZAZSCCXRMPB4XZLT5K6VYA2PFUIAMH3HLJTXUHPOIFAXDEQECAVXZF";
+
+  it("submits a tip transaction after explicit user confirmation via createMiniAppBridge", async () => {
+    const requestUserApproval = jest.fn(async () => true);
+    const tipHandler = jest.fn(async (payload: unknown) => {
+      const tip = payload as { recipient: string; amount: string; asset: string; postId?: number };
+      return {
+        txHash: "tx-tip-confirmed-123",
+        recipient: tip.recipient,
+        amount: tip.amount,
+        asset: tip.asset,
+      };
+    });
+
+    const bridge = createMiniAppBridge({
+      permissions: ["tip.send"],
+      requestUserApproval,
+      handlers: { "tip.send": tipHandler },
+    });
+
+    const result = await bridge.call("tip.send", {
+      recipient: RECIPIENT,
+      amount: 5,
+      postId: 42,
+    });
+
+    expect(requestUserApproval).toHaveBeenCalledTimes(1);
+    expect(requestUserApproval).toHaveBeenCalledWith("tip.send", {
+      recipient: RECIPIENT,
+      amount: "5",
+      asset: "XLM",
+      postId: 42,
+    });
+    expect(tipHandler).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      txHash: "tx-tip-confirmed-123",
+      recipient: RECIPIENT,
+      amount: "5",
+      asset: "XLM",
+    });
+  });
+
+  it("rejects cleanly with UserRejected when confirmation is cancelled and never submits", async () => {
+    const tipHandler = jest.fn(async () => ({ txHash: "should-not-happen" }));
+    const bridge = createMiniAppBridge({
+      permissions: ["tip.send"],
+      requestUserApproval: async () => false,
+      handlers: { "tip.send": tipHandler },
+    });
+
+    await expect(
+      bridge.call("tip.send", { recipient: RECIPIENT, amount: "2.5" })
+    ).rejects.toMatchObject({ code: "UserRejected" });
+    expect(tipHandler).not.toHaveBeenCalled();
+  });
+
+  it("rejects with PermissionDenied when manifest does not declare tip.send", async () => {
+    const requestUserApproval = jest.fn(async () => true);
+    const bridge = createMiniAppBridge({
+      permissions: ["wallet.getAddress"],
+      requestUserApproval,
+      handlers: { "tip.send": async () => ({ txHash: "nope" }) },
+    });
+
+    await expect(
+      bridge.call("tip.send", { recipient: RECIPIENT, amount: "1" })
+    ).rejects.toMatchObject({ code: "PermissionDenied" });
+    expect(requestUserApproval).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with MethodUnavailable when no host tip.send handler is registered", async () => {
+    const bridge = createMiniAppBridge({
+      permissions: ["tip.send"],
+      requestUserApproval: async () => true,
+    });
+
+    await expect(
+      bridge.call("tip.send", { recipient: RECIPIENT, amount: "1" })
+    ).rejects.toMatchObject({ code: "MethodUnavailable" });
+  });
+
+  it("validates recipient and positive amount before prompting the user", async () => {
+    const requestUserApproval = jest.fn(async () => true);
+    const bridge = createMiniAppBridge({
+      permissions: ["tip.send"],
+      requestUserApproval,
+      handlers: { "tip.send": async () => ({ txHash: "ok" }) },
+    });
+
+    await expect(
+      bridge.call("tip.send", { recipient: "not-a-stellar-key", amount: "1" })
+    ).rejects.toMatchObject({ code: "InvalidParams" });
+
+    await expect(
+      bridge.call("tip.send", { recipient: RECIPIENT, amount: 0 })
+    ).rejects.toMatchObject({ code: "InvalidParams" });
+
+    await expect(
+      bridge.call("tip.send", { recipient: RECIPIENT, amount: "-3" })
+    ).rejects.toMatchObject({ code: "InvalidParams" });
+
+    await expect(
+      bridge.call("tip.send", { recipient: RECIPIENT, amount: "1.12345678" })
+    ).rejects.toMatchObject({ code: "InvalidParams" });
+
+    expect(requestUserApproval).not.toHaveBeenCalled();
+  });
+
+  it("redacts any secret-shaped fields returned by a tip.send handler", async () => {
+    const bridge = createMiniAppBridge({
+      permissions: ["tip.send"],
+      requestUserApproval: async () => true,
+      handlers: {
+        "tip.send": async () => ({
+          txHash: "tx-clean",
+          recipient: RECIPIENT,
+          amount: "3",
+          asset: "XLM",
+          authToken: "secret-should-be-stripped",
+        }),
+      },
+    });
+
+    await expect(
+      bridge.call("tip.send", { recipient: RECIPIENT, amount: "3" })
+    ).resolves.toEqual({
+      txHash: "tx-clean",
+      recipient: RECIPIENT,
+      amount: "3",
+      asset: "XLM",
+    });
+  });
+
+  it("supports typed linkora.tip.send on createBridge (confirmed and cancelled)", async () => {
+    const submitTip = jest.fn(async () => ({ txHash: "tx-typed-456" }));
+    const onTipSend = jest.fn(async () => ({ confirmed: true }));
+
+    const sdk = createBridge({
+      manifest: { permissions: ["tip.send"] },
+      getAddress: () => RECIPIENT,
+      onPostCreate: async (content) => ({ confirmed: false, content }),
+      submitPost: async () => ({ postId: 1 }),
+      onSignTransaction: async () => ({ confirmed: false }),
+      signTransaction: async () => ({ signedXdr: "" }),
+      onTipSend,
+      submitTip,
+    });
+
+    await expect(sdk.tip.send({ recipient: RECIPIENT, amount: 10 })).resolves.toEqual({
+      txHash: "tx-typed-456",
+      recipient: RECIPIENT,
+      amount: "10",
+      asset: "XLM",
+    });
+    expect(onTipSend).toHaveBeenCalledWith({
+      recipient: RECIPIENT,
+      amount: "10",
+      asset: "XLM",
+    });
+    expect(submitTip).toHaveBeenCalledTimes(1);
+
+    // Cancelled confirmation rejects cleanly with UserRejectedError
+    const cancelledSubmit = jest.fn(async () => ({ txHash: "never" }));
+    const cancelledSdk = createBridge({
+      manifest: { permissions: ["tip.send"] },
+      getAddress: () => RECIPIENT,
+      onPostCreate: async (content) => ({ confirmed: false, content }),
+      submitPost: async () => ({ postId: 1 }),
+      onSignTransaction: async () => ({ confirmed: false }),
+      signTransaction: async () => ({ signedXdr: "" }),
+      onTipSend: async () => ({ confirmed: false }),
+      submitTip: cancelledSubmit,
+    });
+
+    await expect(
+      cancelledSdk.tip.send({ recipient: RECIPIENT, amount: "2" })
+    ).rejects.toBeInstanceOf(UserRejectedError);
+    expect(cancelledSubmit).not.toHaveBeenCalled();
   });
 });

@@ -20,6 +20,7 @@
 
 import { EventBus, BusEvent } from "./bus";
 import { serializationRetriesTotal, deadLetterEventsTotal, recordProcessingLag } from "./metrics";
+import { GracefulShutdown } from "./graceful-shutdown";
 
 export interface QueryResultLike {
   rowCount: number | null;
@@ -152,8 +153,9 @@ export class IngestPipeline {
   private readonly serializationRetryAttempts: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly onCommit?: (cursor: number, events: IngestEvent[]) => Promise<void> | void;
+  private readonly gracefulShutdown?: GracefulShutdown;
 
-  constructor(pool: PgPoolLike, opts: IngestPipelineOptions) {
+  constructor(pool: PgPoolLike, opts: IngestPipelineOptions & { gracefulShutdown?: GracefulShutdown }) {
     this.pool = pool;
     this.streamId = opts.streamId;
     this.bus = opts.bus;
@@ -166,6 +168,7 @@ export class IngestPipeline {
     this.sleep =
       opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.onCommit = opts.onCommit;
+    this.gracefulShutdown = opts.gracefulShutdown;
   }
 
   /** Read the last committed cursor for this stream (0 if none). */
@@ -202,6 +205,10 @@ export class IngestPipeline {
   private async processBatchOnce(events: IngestEvent[]): Promise<BatchResult> {
     const client = await this.pool.connect();
     let inserted = 0;
+
+    // Record that a batch is about to start processing (for graceful shutdown drain)
+    this.gracefulShutdown?.recordInFlightBatch();
+
     try {
       await client.query(
         this.transactionIsolation === "serializable"
@@ -274,6 +281,9 @@ export class IngestPipeline {
       if (this.onCommit) {
         await this.onCommit(newCursor, events);
       }
+
+      // Signal that this batch has finished processing (for graceful shutdown drain)
+      this.gracefulShutdown?.completeInFlightBatch(100);
 
       return { committed: true, cursor: newCursor, inserted };
     } catch (err) {

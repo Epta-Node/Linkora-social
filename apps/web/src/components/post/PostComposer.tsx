@@ -8,7 +8,11 @@ import { LinkPreview } from "./LinkPreview";
 import { MediaItem } from "@/hooks/useMediaUpload";
 import { LinkMetadata } from "@/hooks/useLinkPreview";
 import { Link as LinkIcon, Bold, Italic, Link2, Code } from "lucide-react";
-import { utf8Bytes } from "linkora-sdk";
+import {
+  POST_CONTENT_FALLBACK_MAX_BYTES,
+  utf8ByteLength,
+  validatePostContent,
+} from "@linkora/types";
 
 export interface PostComposerProps {
   content: string;
@@ -80,7 +84,7 @@ export function PostComposer({
   linkPreview,
   onRemoveLinkPreview,
   isLinkLoading = false,
-  characterLimit = 280,
+  characterLimit = POST_CONTENT_FALLBACK_MAX_BYTES,
   onLimitExceeded,
   onClose,
 }: PostComposerProps) {
@@ -96,8 +100,13 @@ export function PostComposer({
   }, [activeTab]);
 
   useEffect(() => {
-    onLimitExceeded?.(utf8Bytes(content) > characterLimit);
+    onLimitExceeded?.(utf8ByteLength(content) > characterLimit);
   }, [content, characterLimit, onLimitExceeded]);
+
+  // Shared-schema rule for the post body, surfaced next to the textarea so
+  // the composer and the contract enforce the same limit.
+  const contentError =
+    content.trim().length > 0 ? validatePostContent(content, characterLimit).error : undefined;
 
   // Insert or wrap text syntax
   const applyFormatting = (before: string, after: string = before, defaultText = "text") => {
@@ -284,11 +293,23 @@ export function PostComposer({
               onKeyDown={handleKeyDown}
               placeholder="What's happening?"
               aria-label="Post content"
+              aria-invalid={contentError !== undefined}
+              aria-describedby={contentError ? "composer-content-error" : undefined}
             />
             <div className="absolute bottom-2 right-3">
               <CharacterCounter value={content} max={characterLimit} />
             </div>
           </div>
+          {contentError && (
+            <p
+              id="composer-content-error"
+              role="alert"
+              className="text-xs text-red-600"
+              data-testid="composer-content-error"
+            >
+              {contentError}
+            </p>
+          )}
         </div>
       )}
 

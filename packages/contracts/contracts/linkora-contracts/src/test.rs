@@ -4066,6 +4066,143 @@ fn test_username_freed_on_change() {
     );
 }
 
+// ── Issue #2019: two-step admin transfer ─────────────────────────────────
+
+#[test]
+fn test_propose_admin_records_pending_without_changing_active_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    assert_eq!(client.get_admin(), admin);
+
+    client.propose_admin(&admin, &proposed);
+
+    // Proposing alone must NOT change the active admin.
+    assert_eq!(client.get_admin(), admin);
+    // The pending candidate is recorded.
+    assert_eq!(client.get_pending_admin(), Some(proposed.clone()));
+}
+
+#[test]
+fn test_propose_admin_overwrites_pending_candidate() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+
+    client.propose_admin(&admin, &first);
+    assert_eq!(client.get_pending_admin(), Some(first.clone()));
+
+    // A second proposal replaces the pending candidate.
+    client.propose_admin(&admin, &second);
+    assert_eq!(client.get_pending_admin(), Some(second.clone()));
+    assert_ne!(client.get_pending_admin(), Some(first));
+    // The active admin is unchanged throughout.
+    assert_eq!(client.get_admin(), admin);
+}
+
+#[test]
+#[should_panic(expected = "Admin role required")]
+fn test_propose_admin_rejects_non_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let non_admin = Address::generate(&env);
+    let proposed = Address::generate(&env);
+    client.propose_admin(&non_admin, &proposed);
+}
+
+#[test]
+fn test_accept_admin_finalizes_transfer() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(client.get_admin(), admin);
+    assert_eq!(client.get_pending_admin(), Some(proposed.clone()));
+
+    // Only the pending admin can finalize the transfer.
+    client.accept_admin(&proposed);
+
+    // Active admin updated and pending state cleared.
+    assert_eq!(client.get_admin(), proposed);
+    assert_eq!(client.get_pending_admin(), None);
+}
+
+#[test]
+#[should_panic(expected = "only the pending admin can accept the transfer")]
+fn test_accept_admin_rejects_non_pending_caller() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    let not_pending = Address::generate(&env);
+
+    client.propose_admin(&admin, &proposed);
+    client.accept_admin(&not_pending);
+}
+
+#[test]
+#[should_panic(expected = "no pending admin transfer to accept")]
+fn test_accept_admin_rejects_when_no_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.accept_admin(&admin);
+}
+
+#[test]
+#[should_panic(expected = "no pending admin transfer to revoke")]
+fn test_revoke_admin_rejects_when_no_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.revoke_admin(&admin);
+}
+
+#[test]
+fn test_revoke_admin_clears_pending_without_changing_active_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(client.get_admin(), admin);
+
+    client.revoke_admin(&admin);
+
+    assert_eq!(client.get_admin(), admin);
+    assert_eq!(client.get_pending_admin(), None);
+}
+
+#[test]
+#[should_panic(expected = "the pending admin transfer has expired")]
+fn test_accept_admin_rejects_after_timeout() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+
+    // Advance the ledger beyond the pending transfer expiry.
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + PENDING_ADMIN_TIMEOUT_LEDGERS + 1);
+
+    client.accept_admin(&proposed);
+}
+
 #[test]
 fn test_pool_admin_added_event() {
     let env = Env::default();
@@ -10099,4 +10236,310 @@ fn test_remove_post_by_unrelated_address_rejected() {
 
     let post_id = client.create_post(&author, &String::from_str(&env, "post to fail"));
     client.remove_post(&stranger, &post_id);
+}
+
+// ── Issue #2016: Cap per-member pool contributions ──────────────────────────
+
+#[test]
+fn test_pool_cap_boundary_exact_cap_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_pool");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    let pool = client.get_pool(&pool_id).unwrap();
+    assert_eq!(pool.max_member_contribution, Some(500));
+
+    let info_before = client.get_pool_for_member(&pool_id, &member).unwrap();
+    assert_eq!(info_before.member_contribution, 0);
+    assert_eq!(info_before.remaining_headroom, Some(500));
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member),
+        Some(500)
+    );
+    assert_eq!(client.get_pool_member_contribution(&pool_id, &member), 0);
+
+    // First partial deposit
+    client.pool_deposit(&member, &pool_id, &token, &200);
+    let info_mid = client.get_pool_for_member(&pool_id, &member).unwrap();
+    assert_eq!(info_mid.pool.balance, 200);
+    assert_eq!(info_mid.member_contribution, 200);
+    assert_eq!(info_mid.remaining_headroom, Some(300));
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member),
+        Some(300)
+    );
+
+    // Second deposit reaching exact cap boundary (200 + 300 = 500)
+    client.pool_deposit(&member, &pool_id, &token, &300);
+    let info_at_cap = client.get_pool_for_member(&pool_id, &member).unwrap();
+    assert_eq!(info_at_cap.pool.balance, 500);
+    assert_eq!(info_at_cap.member_contribution, 500);
+    assert_eq!(info_at_cap.remaining_headroom, Some(0));
+    assert_eq!(client.get_pool_member_headroom(&pool_id, &member), Some(0));
+    assert_eq!(client.get_pool_member_contribution(&pool_id, &member), 500);
+}
+
+#[test]
+fn test_pool_cap_single_deposit_at_cap_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_one");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &500);
+    assert_eq!(client.get_pool(&pool_id).unwrap().balance, 500);
+    assert_eq!(client.get_pool_member_headroom(&pool_id, &member), Some(0));
+}
+
+#[test]
+#[should_panic(expected = "deposit exceeds per-member contribution cap")]
+fn test_pool_cap_single_deposit_above_cap_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_over");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &501);
+}
+
+#[test]
+#[should_panic(expected = "deposit exceeds per-member contribution cap")]
+fn test_pool_cap_cumulative_deposit_above_cap_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_cum");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &300);
+    // 300 + 201 = 501 > 500
+    client.pool_deposit(&member, &pool_id, &token, &201);
+}
+
+#[test]
+#[should_panic(expected = "deposit exceeds per-member contribution cap")]
+fn test_pool_cap_deposit_after_reaching_cap_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_full");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &500);
+    client.pool_deposit(&member, &pool_id, &token, &1);
+}
+
+#[test]
+fn test_pool_cap_is_enforced_per_member_independently() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member_a = Address::generate(&env);
+    let member_b = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member_a, &1000);
+    StellarAssetClient::new(&env, &token).mint(&member_b, &1000);
+
+    let pool_id = symbol_short!("cap_ind");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member_a, &pool_id, &token, &500);
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member_a),
+        Some(0)
+    );
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member_b),
+        Some(500)
+    );
+
+    // Member B can still deposit up to the full cap independently of Member A
+    client.pool_deposit(&member_b, &pool_id, &token, &500);
+    assert_eq!(client.get_pool(&pool_id).unwrap().balance, 1000);
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member_b),
+        Some(0)
+    );
+}
+
+#[test]
+fn test_pool_without_cap_behaves_as_before() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let whale = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&whale, &10_000);
+
+    // Created via legacy create_pool
+    let pool_legacy = symbol_short!("nocap1");
+    client.create_pool(
+        &admin,
+        &pool_legacy,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+    );
+    assert_eq!(
+        client
+            .get_pool(&pool_legacy)
+            .unwrap()
+            .max_member_contribution,
+        None
+    );
+    client.pool_deposit(&whale, &pool_legacy, &token, &5_000);
+    let info1 = client.get_pool_for_member(&pool_legacy, &whale).unwrap();
+    assert_eq!(info1.pool.balance, 5_000);
+    assert_eq!(info1.member_contribution, 5_000);
+    assert_eq!(info1.remaining_headroom, None);
+    assert_eq!(client.get_pool_member_headroom(&pool_legacy, &whale), None);
+
+    // Created via create_pool_with_cap(..., None)
+    let pool_none = symbol_short!("nocap2");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_none,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &None,
+    );
+    client.pool_deposit(&whale, &pool_none, &token, &5_000);
+    let info2 = client.get_pool_for_member(&pool_none, &whale).unwrap();
+    assert_eq!(info2.pool.balance, 5_000);
+    assert_eq!(info2.member_contribution, 5_000);
+    assert_eq!(info2.remaining_headroom, None);
+}
+
+#[test]
+fn test_pool_cap_missing_pool_read_returns_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let member = Address::generate(&env);
+    let missing = symbol_short!("missing");
+
+    assert_eq!(client.get_pool_for_member(&missing, &member), None);
+    assert_eq!(client.get_pool_member_headroom(&missing, &member), None);
+    assert_eq!(client.get_pool_member_contribution(&missing, &member), 0);
+}
+
+#[test]
+#[should_panic(expected = "max_member_contribution must be positive")]
+fn test_create_pool_with_cap_zero_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+
+    client.create_pool_with_cap(
+        &admin,
+        &symbol_short!("cap_zero"),
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(0),
+    );
+}
+
+#[test]
+#[should_panic(expected = "max_member_contribution must be positive")]
+fn test_create_pool_with_cap_negative_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+
+    client.create_pool_with_cap(
+        &admin,
+        &symbol_short!("cap_neg"),
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(-100),
+    );
 }

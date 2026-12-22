@@ -12,8 +12,10 @@ mod errors;
 pub mod math;
 mod upgrade_hardening;
 mod validation;
+mod version;
 
 pub use errors::{ContractError, RentError};
+pub use version::{ContractVersion, STORAGE_LAYOUT_REVISION};
 
 use validation::{
     validate_address_list, validate_amount, validate_content, validate_gov_parameter,
@@ -28,14 +30,19 @@ use validation::{
 #[derive(Clone)]
 pub enum StorageKey {
     AuthorLastPost(Address),
-    Post(u64),                          // persistent: post_id -> Post
-    Profile(Address),                   // persistent: user -> Profile
+    Post(u64),                               // persistent: post_id -> Post
+    Profile(Address),                        // persistent: user -> Profile
     Following(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Followers(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Pool(Symbol),       // persistent: pool_id -> Pool
     PoolMember(Symbol, Address), // persistent: (pool_id, member) -> bool
+    PoolMemberContribution(Symbol, Address), // persistent: (pool_id, member) -> i128
     PoolGateToken(Symbol), // persistent: pool_id -> Address
     PoolGateMinBalance(Symbol), // persistent: pool_id -> i128
+    PoolWithdrawalTimelock(Symbol), // persistent: pool_id -> u64 timelock seconds
+    PoolLockedWithdrawal(Symbol), // persistent: pool_id -> i128 total pending withdrawal amount
+    WithdrawalRequestCount, // persistent: next withdrawal request id counter
+    WithdrawalRequest(u64), // persistent: request_id -> WithdrawalRequest
     Like(u64, Address), // persistent: (post_id, user) -> bool
     AuthorPosts(Address), // persistent: author -> Vec<u64> of post IDs
     Blocks(Address),    // persistent: blocker -> Map<Address, ()>
@@ -57,11 +64,13 @@ pub enum StorageKey {
     CredentialEpoch(Address),       // persistent: user -> credential root epoch
     CredentialAuthority, // persistent: Ed25519 pubkey trusted to sign credential root updates
     // ── Governance ────────────────────────────────────────────────────────
-    GovProposal(u64),       // persistent: proposal_id -> GovProposal
-    GovVote(u64, Address),  // persistent: (proposal_id, voter) -> bool (prevents double-voting)
-    GovConfig,              // persistent: governance configuration
-    GovProposalCount,       // persistent: next proposal id counter
-    GovDelegation(Address), // persistent: delegator -> delegate Address (Issue #1664)
+    GovProposal(u64),        // persistent: proposal_id -> GovProposal
+    GovVote(u64, Address),   // persistent: (proposal_id, voter) -> bool (prevents double-voting)
+    GovConfig,               // persistent: governance configuration
+    GovProposalCount,        // persistent: next proposal id counter
+    GovDelegation(Address),  // persistent: delegator -> delegate Address (Issue #1664)
+    GovDepositConfig,        // persistent: governance proposal deposit configuration
+    GovProposalDeposit(u64), // persistent: proposal_id -> ProposalDeposit escrow record
     // ── Analytics Oracle ──────────────────────────────────────────────────
     OracleKey(Symbol), // persistent: oracle_name -> BytesN<32> Ed25519 pubkey
     AttestationNullifier(BytesN<32>), // persistent: sha256(report_cbor) -> bool (replay guard)
@@ -105,6 +114,8 @@ const PROFILE_CREATED_CT: Symbol = symbol_short!("PROF_CT");
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const TREASURY: Symbol = symbol_short!("TREASURY");
 const FEE_BPS: Symbol = symbol_short!("FEE_BPS");
+const PENDING_ADMIN: Symbol = symbol_short!("PEND_ADM");
+const PENDING_ADMIN_EXPIRY: Symbol = symbol_short!("PEND_EXP");
 const INITIALIZED: Symbol = symbol_short!("INIT");
 const TIP_COOLDOWN_WINDOW: Symbol = symbol_short!("TIP_CD_W");
 pub const DEFAULT_MIN_POST_INTERVAL_SECONDS: u64 = 10;
@@ -137,9 +148,18 @@ const LEDGER_THRESHOLD: u32 = 535_000 - 100;
 
 const TIP_COOLDOWN_LEDGERS: u32 = 17_280;
 
+/// How long a proposed two-step admin transfer remains valid before expiring
+/// (~30 days at 5s/ledger). After this window the pending candidate lapses.
+const PENDING_ADMIN_TIMEOUT_LEDGERS: u32 = 518_400;
+
 /// Default timelock for the hardening upgrade ceremony (~1 day).
 const DEFAULT_UPGRADE_TIMELOCK_LEDGERS: u32 = 17_280;
 const MAX_UPGRADE_TIMELOCK_LEDGERS: u32 = MAX_GOV_TIME_LOCK_LEDGERS;
+
+/// Default delay for timelocked pool withdrawals (24 hours in seconds).
+pub const DEFAULT_POOL_WITHDRAWAL_TIMELOCK_SECONDS: u64 = 24 * 60 * 60;
+/// Maximum configurable delay for timelocked pool withdrawals (30 days in seconds).
+pub const MAX_POOL_WITHDRAWAL_TIMELOCK_SECONDS: u64 = 30 * 24 * 60 * 60;
 const MAX_BLOCK_REASON_LEN: u32 = 280;
 
 // ── Pagination Limit ──────────────────────────────────────────────────────────
@@ -152,10 +172,14 @@ const MAX_PAGINATION_LIMIT: u32 = 50;
 /// Maximum number of posts accepted by `batch_create_post` in one call.
 const MAX_BATCH_POST_SIZE: u32 = 10;
 const MAX_BATCH_FOLLOW_SIZE: u32 = 10;
+/// Most recipients a single `batch_tip` call may pay.
+const MAX_BATCH_TIP_SIZE: u32 = 10;
 /// Maximum raw post IDs scanned by `get_recent_posts` in one call.
 const MAX_RECENT_SCAN: u32 = 500;
 /// Default page size for cursor-based global post reads.
 const DEFAULT_RECENT_POST_PAGE_SIZE: u32 = 20;
+/// Maximum number of persistent storage keys accepted by one rent-bump call.
+const MAX_STORAGE_BUMP_BATCH_SIZE: u32 = 50;
 const MAX_CREDENTIAL_PROOF_DEPTH: u32 = 20;
 
 /// Maximum number of graph edges inspected by `get_suggested_follows` in one
@@ -206,12 +230,44 @@ pub struct Profile {
 }
 
 #[contracttype]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pool {
     pub token: Address,
     pub balance: i128,
     pub admins: Vec<Address>,
     pub threshold: u32,
+    pub max_member_contribution: Option<i128>,
+}
+
+/// Pool state paired with a specific member's cumulative contribution and
+/// remaining contribution headroom (if the pool enforces a per-member cap).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolMemberInfo {
+    pub pool: Pool,
+    pub member_contribution: i128,
+    pub remaining_headroom: Option<i128>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WithdrawalRequestStatus {
+    Pending,
+    Executed,
+    Cancelled,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WithdrawalRequest {
+    pub id: u64,
+    pub pool_id: Symbol,
+    pub requester: Address,
+    pub recipient: Address,
+    pub amount: i128,
+    pub requested_at: u64,
+    pub unlock_at: u64,
+    pub status: WithdrawalRequestStatus,
 }
 
 /// Tiered pool-fee parameters, expressed in basis points.
@@ -351,6 +407,25 @@ pub enum GovStatus {
     Executed,
     Vetoed,
     Failed,
+    Withdrawn,
+    Expired,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GovDepositConfig {
+    pub token: Address,
+    pub min_deposit: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProposalDeposit {
+    pub proposal_id: u64,
+    pub proposer: Address,
+    pub token: Address,
+    pub amount: i128,
+    pub refunded: bool,
 }
 
 #[contracttype]
@@ -401,6 +476,32 @@ pub struct GovConfig {
     /// Proposal expiry window in ledgers from creation (Issue #1663).
     /// Prevents proposals from being executed indefinitely.
     pub proposal_expiry_ledgers: u32,
+}
+
+/// Every governance-tunable value in one struct, returned by
+/// `gov_get_all_config` (Issue #2012) so clients can read the whole
+/// configuration in a single RPC call. Each field reads the same storage slot,
+/// with the same default, as the matching individual getter.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct GovSettings {
+    /// `false` until `gov_init_config` runs. While `false`, every field of
+    /// `gov` is zero and `gov_get_config` panics.
+    pub gov_configured: bool,
+    /// Proposal rules, as returned by `gov_get_config`. Holds the
+    /// `GovQuorum`, `GovTimeLock` and `GovVoteWindow` parameters.
+    pub gov: GovConfig,
+    /// Protocol fee in basis points (`get_fee_bps`; `GovParameter::FeeBps`).
+    pub fee_bps: u32,
+    /// Fee recipient (`get_treasury`; `GovParameter::Treasury`).
+    pub treasury: Option<Address>,
+    /// Tip cooldown in ledgers (`get_tip_cooldown_window`;
+    /// `GovParameter::TipCooldownWindow`).
+    pub tip_cooldown_window: u32,
+    /// Share of the author's creator-token balance slashed when moderation
+    /// removes their post, in basis points
+    /// (`GovParameter::ModerationSlashBps`; no individual getter).
+    pub moderation_slash_bps: u32,
 }
 
 #[contracttype]
@@ -672,6 +773,43 @@ pub struct TipEvent {
     pub fee: i128,
 }
 
+/// One recipient and the gross amount they are tipped in a `batch_tip` call.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TipPayout {
+    pub recipient: Address,
+    pub amount: i128,
+}
+
+/// Emitted once per recipient settled by `batch_tip`.
+#[contractevent]
+#[derive(Clone)]
+pub struct BatchTipEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub tipper: Address,
+    #[topic]
+    pub recipient: Address,
+    pub token: Address,
+    pub amount: i128,
+    pub fee: i128,
+}
+
+/// Emitted once per `batch_tip` call after every recipient is paid.
+#[contractevent]
+#[derive(Clone)]
+pub struct BatchTipSummaryEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub tipper: Address,
+    pub token: Address,
+    pub count: u32,
+    pub total: i128,
+    pub fee: i128,
+}
+
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolDepositEvent {
@@ -691,6 +829,56 @@ pub struct PoolWithdrawEvent {
     pub version: u32,
     #[topic]
     pub recipient: Address,
+    #[topic]
+    pub pool_id: Symbol,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["pool_timelock_updated"])]
+#[derive(Clone)]
+pub struct PoolTimelockUpdatedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub pool_id: Symbol,
+    pub timelock_seconds: u64,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct PoolWithdrawalRequestedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub request_id: u64,
+    #[topic]
+    pub pool_id: Symbol,
+    pub recipient: Address,
+    pub amount: i128,
+    pub requested_at: u64,
+    pub unlock_at: u64,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct PoolWithdrawalExecutedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub request_id: u64,
+    #[topic]
+    pub pool_id: Symbol,
+    pub recipient: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct PoolWithdrawalCancelledEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub request_id: u64,
     #[topic]
     pub pool_id: Symbol,
     pub amount: i128,
@@ -976,6 +1164,38 @@ pub struct RoleRevokedEvent {
     pub sender: Address,
 }
 
+// ── Admin transfer events (Issue #2019) ─────────────────────────────────
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminProposedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub proposer: Address,
+    pub proposed_admin: Address,
+    pub expiry_ledger: u32,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminAcceptedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub new_admin: Address,
+    pub sender: Address,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminRevokedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub sender: Address,
+}
+
 #[contractevent]
 #[derive(Clone)]
 pub struct GovProposalCreatedEvent {
@@ -1018,6 +1238,43 @@ pub struct GovProposalVetoedEvent {
     pub version: u32,
     #[topic]
     pub proposal_id: u64,
+}
+
+#[contractevent(topics = ["gov_deposit_escrowed"])]
+#[derive(Clone)]
+pub struct GovDepositEscrowedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub proposal_id: u64,
+    #[topic]
+    pub proposer: Address,
+    pub token: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct GovProposalClosedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub proposal_id: u64,
+    pub status: GovStatus,
+}
+
+#[contractevent(topics = ["gov_deposit_refunded"])]
+#[derive(Clone)]
+pub struct GovDepositRefundedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub proposal_id: u64,
+    #[topic]
+    pub proposer: Address,
+    pub token: Address,
+    pub amount: i128,
+    pub status: GovStatus,
 }
 
 #[contractevent]
@@ -1355,6 +1612,131 @@ impl LinkoraContract {
     pub fn has_role(env: Env, account: Address, role: Role) -> bool {
         validate_non_default_address(&env, &account);
         Self::has_role_internal(&env, &account, role)
+    }
+
+    // ── Admin transfer (two-step, Issue #2019) ────────────────────────────
+
+    /// Returns the current active admin (the `ADMIN` instance slot set at
+    /// `initialize`). Used to assert that proposing a transfer does not by
+    /// itself change the active admin.
+    pub fn get_admin(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get::<Symbol, Address>(&ADMIN)
+            .unwrap_or_else(|| env.current_contract_address())
+    }
+
+    /// Returns the pending admin candidate, if a two-step transfer is
+    /// currently proposed and not yet expired.
+    pub fn get_pending_admin(env: Env) -> Option<Address> {
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        let expiry: u32 = env
+            .storage()
+            .instance()
+            .get(&PENDING_ADMIN_EXPIRY)
+            .unwrap_or(0);
+        match pending {
+            Some(admin) if env.ledger().sequence() <= expiry => Some(admin),
+            _ => None,
+        }
+    }
+
+    /// Propose a new admin (step 1 of a two-step admin transfer).
+    ///
+    /// The caller must hold the Admin role. Proposing records a pending
+    /// candidate plus an expiry, but does NOT change the active admin. The
+    /// pending candidate must call `accept_admin` before the timeout to
+    /// finalize the transfer. A second proposal overwrites the pending
+    /// candidate.
+    pub fn propose_admin(env: Env, admin: Address, proposed_admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, "proposed_admin", &proposed_admin);
+        Self::require_role(&env, &admin, Role::Admin);
+        require_with_error!(
+            &env,
+            proposed_admin != admin,
+            "proposed admin must differ from the current admin"
+        );
+        let expiry_ledger = env.ledger().sequence() + PENDING_ADMIN_TIMEOUT_LEDGERS;
+        env.storage()
+            .instance()
+            .set(&PENDING_ADMIN, &proposed_admin);
+        env.storage()
+            .instance()
+            .set(&PENDING_ADMIN_EXPIRY, &expiry_ledger);
+        AdminProposedEvent {
+            version: EVENT_VERSION,
+            proposer: admin,
+            proposed_admin,
+            expiry_ledger,
+        }
+        .publish(&env);
+    }
+
+    /// Accept a pending admin transfer (step 2). Only the pending admin may
+    /// call this. Finalizes the transfer by installing the pending admin as
+    /// the active admin and clearing the pending state. Rejects when there is
+    /// no pending transfer, the caller is not the pending admin, or the
+    /// transfer has expired.
+    pub fn accept_admin(env: Env, admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        require_with_error!(
+            &env,
+            pending.is_some(),
+            "no pending admin transfer to accept"
+        );
+        let pending = pending.unwrap();
+        require_with_error!(
+            &env,
+            pending == admin,
+            "only the pending admin can accept the transfer"
+        );
+        let expiry: u32 = env
+            .storage()
+            .instance()
+            .get(&PENDING_ADMIN_EXPIRY)
+            .unwrap_or(0);
+        require_with_error!(
+            &env,
+            env.ledger().sequence() <= expiry,
+            "the pending admin transfer has expired"
+        );
+        env.storage().instance().remove(&PENDING_ADMIN);
+        env.storage().instance().remove(&PENDING_ADMIN_EXPIRY);
+        env.storage().instance().set(&ADMIN, &admin);
+        AdminAcceptedEvent {
+            version: EVENT_VERSION,
+            sender: admin.clone(),
+            new_admin: admin,
+        }
+        .publish(&env);
+    }
+
+    /// Revoke (cancel) a pending admin transfer. Only an admin may call this.
+    /// Clears the pending state without changing the active admin.
+    pub fn revoke_admin(env: Env, admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        Self::require_role(&env, &admin, Role::Admin);
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        require_with_error!(
+            &env,
+            pending.is_some(),
+            "no pending admin transfer to revoke"
+        );
+        env.storage().instance().remove(&PENDING_ADMIN);
+        env.storage().instance().remove(&PENDING_ADMIN_EXPIRY);
+        AdminRevokedEvent {
+            version: EVENT_VERSION,
+            sender: admin,
+        }
+        .publish(&env);
     }
 
     // ── Profiles ──────────────────────────────────────────────────────────────
@@ -3237,6 +3619,90 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Tip several recipients in one transaction.
+    ///
+    /// `deposit` is the total the tipper commits; the sum of `payouts`
+    /// amounts must equal it exactly or the call fails with
+    /// [`ContractError::BatchTotalMismatch`] before any funds move. The batch
+    /// holds 1 to `MAX_BATCH_TIP_SIZE` entries. Each amount is split with the
+    /// protocol fee like [`Self::tip`]; recipient shares are paid directly and
+    /// the combined fee goes to the treasury in one transfer. Emits one
+    /// `BatchTipEvent` per recipient and a closing `BatchTipSummaryEvent`.
+    /// Returns the number of recipients paid.
+    pub fn batch_tip(
+        env: Env,
+        tipper: Address,
+        token: Address,
+        deposit: i128,
+        payouts: Vec<TipPayout>,
+    ) -> u32 {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Tips);
+        tipper.require_auth();
+        validate_non_default_address(&env, &tipper);
+        validate_non_default_address(&env, &token);
+        validate_amount(&env, deposit);
+        require_with_error!(
+            &env,
+            !payouts.is_empty() && payouts.len() <= MAX_BATCH_TIP_SIZE,
+            ContractError::InvalidBatchSize
+        );
+
+        // Validate every entry and the total before any transfer.
+        let mut sum: i128 = 0;
+        for payout in payouts.iter() {
+            validate_non_default_address(&env, &payout.recipient);
+            validate_amount(&env, payout.amount);
+            if Self::is_blocked(env.clone(), payout.recipient.clone(), tipper.clone())
+                || Self::is_blocked(env.clone(), tipper.clone(), payout.recipient.clone())
+            {
+                env.panic_with_error(ContractError::Blocked);
+            }
+            sum = math::raise(&env, math::add(sum, payout.amount));
+        }
+        require_with_error!(&env, sum == deposit, ContractError::BatchTotalMismatch);
+
+        let fee_bps = Self::get_fee_bps(env.clone());
+        let token_client = token::Client::new(&env, &token);
+        let mut fee_total: i128 = 0;
+        for payout in payouts.iter() {
+            let (fee_amount, recipient_amount) =
+                math::raise(&env, math::split_fee(payout.amount, fee_bps));
+            fee_total = math::raise(&env, math::add(fee_total, fee_amount));
+            token_client.transfer(&tipper, &payout.recipient, &recipient_amount);
+            BatchTipEvent {
+                version: EVENT_VERSION,
+                tipper: tipper.clone(),
+                recipient: payout.recipient.clone(),
+                token: token.clone(),
+                amount: payout.amount,
+                fee: fee_amount,
+            }
+            .publish(&env);
+        }
+
+        if fee_total > 0 {
+            let treasury: Address = env
+                .storage()
+                .instance()
+                .get(&TREASURY)
+                .unwrap_or_else(|| env.panic_with_error(ContractError::TreasuryNotSet));
+            token_client.transfer(&tipper, &treasury, &fee_total);
+        }
+
+        let count = payouts.len();
+        BatchTipSummaryEvent {
+            version: EVENT_VERSION,
+            tipper,
+            token,
+            count,
+            total: deposit,
+            fee: fee_total,
+        }
+        .publish(&env);
+        count
+    }
+
     // ── Community Pool ────────────────────────────────────────────────────────
 
     /// Create a named pool with an admin set and M-of-N withdrawal threshold.
@@ -3270,6 +3736,31 @@ impl LinkoraContract {
         gate_token: Option<Address>,
         min_balance: i128,
     ) {
+        Self::create_pool_internal(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            gate_token,
+            min_balance,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_pool_internal(
+        env: Env,
+        admin: Address,
+        pool_id: Symbol,
+        token: Address,
+        initial_admins: Vec<Address>,
+        threshold: u32,
+        gate_token: Option<Address>,
+        min_balance: i128,
+        max_member_contribution: Option<i128>,
+    ) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
         admin.require_auth();
@@ -3289,6 +3780,10 @@ impl LinkoraContract {
             threshold > 0 && threshold <= initial_admins.len(),
             ContractError::InvalidThreshold
         );
+
+        if let Some(cap) = max_member_contribution {
+            validate_amount(&env, "max_member_contribution", cap);
+        }
 
         if let Some(ref gt) = gate_token {
             validate_non_default_address(&env, gt);
@@ -3311,6 +3806,7 @@ impl LinkoraContract {
                 balance: 0,
                 admins: initial_admins,
                 threshold,
+                max_member_contribution,
             },
         );
         Self::bump(&env, &key);
@@ -3399,6 +3895,10 @@ impl LinkoraContract {
         pool.balance = math::raise(&env, math::add(pool.balance, amount));
         env.storage().persistent().set(&key, &pool);
         Self::bump(&env, &key);
+        env.storage()
+            .persistent()
+            .set(&contrib_key, &new_contribution);
+        Self::bump(&env, &contrib_key);
 
         token::Client::new(&env, &token).transfer(
             &depositor,
@@ -3509,6 +4009,326 @@ impl LinkoraContract {
             amount,
         }
         .publish(&env);
+    }
+
+    /// Configure the withdrawal timelock delay (in seconds) for a pool.
+    /// Requires `threshold` valid pool admin signatures.
+    pub fn set_pool_withdrawal_timelock(
+        env: Env,
+        signers: Vec<Address>,
+        pool_id: Symbol,
+        timelock_seconds: u64,
+    ) {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Pools);
+        validate_address_list(&env, "signers", &signers);
+        require_with_error!(
+            &env,
+            timelock_seconds > 0 && timelock_seconds <= MAX_POOL_WITHDRAWAL_TIMELOCK_SECONDS,
+            "invalid withdrawal timelock"
+        );
+
+        let key = StorageKey::Pool(pool_id.clone());
+        let pool: Pool = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .expect("pool not found");
+        Self::bump(&env, &key);
+
+        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        let mut seen_signers: Map<Address, ()> = Map::new(&env);
+        for signer in signers.iter() {
+            require_with_error!(
+                &env,
+                !seen_signers.contains_key(signer.clone()),
+                "signers must not contain duplicate addresses"
+            );
+            seen_signers.set(signer.clone(), ());
+        }
+        for signer in signers.iter() {
+            assert!(
+                pool.admins.iter().any(|x| x == signer),
+                "unauthorized signer"
+            );
+            signer.require_auth();
+        }
+
+        let timelock_key = StorageKey::PoolWithdrawalTimelock(pool_id.clone());
+        env.storage()
+            .persistent()
+            .set(&timelock_key, &timelock_seconds);
+        Self::bump(&env, &timelock_key);
+
+        PoolTimelockUpdatedEvent {
+            version: EVENT_VERSION,
+            pool_id,
+            timelock_seconds,
+        }
+        .publish(&env);
+    }
+
+    /// Return the configured withdrawal timelock delay (in seconds) for a pool,
+    /// defaulting to `DEFAULT_POOL_WITHDRAWAL_TIMELOCK_SECONDS`.
+    pub fn get_pool_withdrawal_timelock(env: Env, pool_id: Symbol) -> u64 {
+        let key = StorageKey::PoolWithdrawalTimelock(pool_id);
+        let value: Option<u64> = env.storage().persistent().get(&key);
+        if let Some(seconds) = value {
+            Self::bump(&env, &key);
+            seconds
+        } else {
+            DEFAULT_POOL_WITHDRAWAL_TIMELOCK_SECONDS
+        }
+    }
+
+    /// Queue a timelocked withdrawal request from a pool.
+    ///
+    /// Records the request with the current ledger timestamp and reserves the
+    /// requested amount from the pool's available balance until the request is
+    /// executed after the timelock elapses or cancelled.
+    pub fn request_pool_withdrawal(
+        env: Env,
+        signers: Vec<Address>,
+        pool_id: Symbol,
+        amount: i128,
+        recipient: Address,
+    ) -> u64 {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Pools);
+        validate_address_list(&env, "signers", &signers);
+        validate_non_default_address(&env, "recipient", &recipient);
+        validate_amount(&env, "withdraw amount", amount);
+
+        let key = StorageKey::Pool(pool_id.clone());
+        let pool: Pool = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .expect("pool not found");
+        Self::bump(&env, &key);
+
+        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        let mut seen_signers: Map<Address, ()> = Map::new(&env);
+        for signer in signers.iter() {
+            require_with_error!(
+                &env,
+                !seen_signers.contains_key(signer.clone()),
+                "signers must not contain duplicate addresses"
+            );
+            seen_signers.set(signer.clone(), ());
+        }
+        for signer in signers.iter() {
+            assert!(
+                pool.admins.iter().any(|x| x == signer),
+                "unauthorized signer"
+            );
+            signer.require_auth();
+        }
+
+        let locked_key = StorageKey::PoolLockedWithdrawal(pool_id.clone());
+        let locked: i128 = env.storage().persistent().get(&locked_key).unwrap_or(0);
+        let available = pool.balance.saturating_sub(locked);
+        assert!(available >= amount, "low balance");
+
+        let timelock = Self::get_pool_withdrawal_timelock(env.clone(), pool_id.clone());
+        let requested_at = env.ledger().timestamp();
+        let unlock_at = requested_at
+            .checked_add(timelock)
+            .expect("timelock overflow");
+
+        let count_key = StorageKey::WithdrawalRequestCount;
+        let request_id: u64 = env.storage().persistent().get(&count_key).unwrap_or(0u64) + 1;
+
+        let requester = signers.get(0).expect("insufficient signers");
+        let request = WithdrawalRequest {
+            id: request_id,
+            pool_id: pool_id.clone(),
+            requester,
+            recipient: recipient.clone(),
+            amount,
+            requested_at,
+            unlock_at,
+            status: WithdrawalRequestStatus::Pending,
+        };
+
+        let request_key = StorageKey::WithdrawalRequest(request_id);
+        env.storage().persistent().set(&request_key, &request);
+        Self::bump(&env, &request_key);
+        env.storage().persistent().set(&count_key, &request_id);
+        Self::bump(&env, &count_key);
+
+        let new_locked = locked.checked_add(amount).expect("math overflow");
+        env.storage().persistent().set(&locked_key, &new_locked);
+        Self::bump(&env, &locked_key);
+
+        PoolWithdrawalRequestedEvent {
+            version: EVENT_VERSION,
+            request_id,
+            pool_id,
+            recipient,
+            amount,
+            requested_at,
+            unlock_at,
+        }
+        .publish(&env);
+
+        request_id
+    }
+
+    /// Execute a pending timelocked pool withdrawal once its timelock has elapsed.
+    ///
+    /// Fails with the remaining lock time in the error message if called early.
+    pub fn execute_pool_withdrawal(env: Env, caller: Address, request_id: u64) {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Pools);
+        caller.require_auth();
+        validate_non_default_address(&env, "caller", &caller);
+        require_with_error!(&env, request_id > 0, "request id must be positive");
+
+        let request_key = StorageKey::WithdrawalRequest(request_id);
+        let mut request: WithdrawalRequest = env
+            .storage()
+            .persistent()
+            .get(&request_key)
+            .expect("withdrawal request not found");
+
+        assert!(
+            request.status == WithdrawalRequestStatus::Pending,
+            "withdrawal request not pending"
+        );
+
+        let pool_key = StorageKey::Pool(request.pool_id.clone());
+        let mut pool: Pool = env
+            .storage()
+            .persistent()
+            .get(&pool_key)
+            .expect("pool not found");
+
+        let is_authorized = caller == request.recipient || pool.admins.iter().any(|x| x == caller);
+        assert!(is_authorized, "unauthorized");
+
+        let now = env.ledger().timestamp();
+        if now < request.unlock_at {
+            let remaining = request.unlock_at - now;
+            panic!(
+                "withdrawal timelock not elapsed: {} seconds remaining",
+                remaining
+            );
+        }
+
+        assert!(pool.balance >= request.amount, "low balance");
+
+        pool.balance -= request.amount;
+        env.storage().persistent().set(&pool_key, &pool);
+        Self::bump(&env, &pool_key);
+
+        let locked_key = StorageKey::PoolLockedWithdrawal(request.pool_id.clone());
+        let locked: i128 = env.storage().persistent().get(&locked_key).unwrap_or(0);
+        let new_locked = locked.saturating_sub(request.amount);
+        env.storage().persistent().set(&locked_key, &new_locked);
+        Self::bump(&env, &locked_key);
+
+        request.status = WithdrawalRequestStatus::Executed;
+        env.storage().persistent().set(&request_key, &request);
+        Self::bump(&env, &request_key);
+
+        token::Client::new(&env, &pool.token).transfer(
+            &env.current_contract_address(),
+            &request.recipient,
+            &request.amount,
+        );
+
+        PoolWithdrawalExecutedEvent {
+            version: EVENT_VERSION,
+            request_id,
+            pool_id: request.pool_id.clone(),
+            recipient: request.recipient.clone(),
+            amount: request.amount,
+        }
+        .publish(&env);
+
+        PoolWithdrawEvent {
+            version: EVENT_VERSION,
+            recipient: request.recipient,
+            pool_id: request.pool_id,
+            amount: request.amount,
+        }
+        .publish(&env);
+    }
+
+    /// Cancel a pending timelocked pool withdrawal request and release its
+    /// reserved balance back to the pool.
+    pub fn cancel_pool_withdrawal(env: Env, signers: Vec<Address>, request_id: u64) {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Pools);
+        validate_address_list(&env, "signers", &signers);
+        require_with_error!(&env, request_id > 0, "request id must be positive");
+
+        let request_key = StorageKey::WithdrawalRequest(request_id);
+        let mut request: WithdrawalRequest = env
+            .storage()
+            .persistent()
+            .get(&request_key)
+            .expect("withdrawal request not found");
+
+        assert!(
+            request.status == WithdrawalRequestStatus::Pending,
+            "withdrawal request not pending"
+        );
+
+        let pool_key = StorageKey::Pool(request.pool_id.clone());
+        let pool: Pool = env
+            .storage()
+            .persistent()
+            .get(&pool_key)
+            .expect("pool not found");
+        Self::bump(&env, &pool_key);
+
+        assert!(signers.len() >= pool.threshold, "insufficient signers");
+        let mut seen_signers: Map<Address, ()> = Map::new(&env);
+        for signer in signers.iter() {
+            require_with_error!(
+                &env,
+                !seen_signers.contains_key(signer.clone()),
+                "signers must not contain duplicate addresses"
+            );
+            seen_signers.set(signer.clone(), ());
+        }
+        for signer in signers.iter() {
+            assert!(
+                pool.admins.iter().any(|x| x == signer),
+                "unauthorized signer"
+            );
+            signer.require_auth();
+        }
+
+        let locked_key = StorageKey::PoolLockedWithdrawal(request.pool_id.clone());
+        let locked: i128 = env.storage().persistent().get(&locked_key).unwrap_or(0);
+        let new_locked = locked.saturating_sub(request.amount);
+        env.storage().persistent().set(&locked_key, &new_locked);
+        Self::bump(&env, &locked_key);
+
+        request.status = WithdrawalRequestStatus::Cancelled;
+        env.storage().persistent().set(&request_key, &request);
+        Self::bump(&env, &request_key);
+
+        PoolWithdrawalCancelledEvent {
+            version: EVENT_VERSION,
+            request_id,
+            pool_id: request.pool_id,
+            amount: request.amount,
+        }
+        .publish(&env);
+    }
+
+    /// Fetch a timelocked withdrawal request by ID.
+    pub fn get_withdrawal_request(env: Env, request_id: u64) -> Option<WithdrawalRequest> {
+        let key = StorageKey::WithdrawalRequest(request_id);
+        let result: Option<WithdrawalRequest> = env.storage().persistent().get(&key);
+        if result.is_some() {
+            Self::bump(&env, &key);
+        }
+        result
     }
 
     pub fn get_pool(env: Env, pool_id: Symbol) -> Option<Pool> {
@@ -3791,6 +4611,19 @@ impl LinkoraContract {
             .unwrap_or(DEFAULT_UPGRADE_TIMELOCK_LEDGERS)
     }
 
+    /// Version metadata of the deployed Wasm (Issue #2011).
+    ///
+    /// Returns the crate's semantic version (from `Cargo.toml`) and the
+    /// storage layout revision this build expects. Both are compile-time
+    /// constants: the call reads no storage, needs no auth, and works before
+    /// `initialize`. Clients should compare `layout_revision` with the value
+    /// they were built against and refuse to decode stored data on a
+    /// mismatch. This is distinct from `ContractState.version`, which counts
+    /// upgrades performed on this instance.
+    pub fn get_contract_version(env: Env) -> ContractVersion {
+        ContractVersion::current(&env)
+    }
+
     // ── Governance ────────────────────────────────────────────────────────────
 
     pub fn gov_init_config(
@@ -3852,6 +4685,40 @@ impl LinkoraContract {
             .unwrap_or_else(|| env.panic_with_error(ContractError::GovernanceNotConfigured));
         Self::bump(&env, &key);
         config
+    }
+
+    /// Every governance-tunable value in one call (Issue #2012).
+    ///
+    /// Read-only and unauthenticated. Unlike `gov_get_config` it does not
+    /// panic before `gov_init_config`: `gov_configured` is `false` and `gov`
+    /// is all zeros instead. The individual getters are unchanged and return
+    /// the same values as the matching fields here.
+    pub fn gov_get_all_config(env: Env) -> GovSettings {
+        let key = StorageKey::GovConfig;
+        let stored: Option<GovConfig> = env.storage().persistent().get(&key);
+        let gov_configured = stored.is_some();
+        if gov_configured {
+            Self::bump(&env, &key);
+        }
+        GovSettings {
+            gov_configured,
+            gov: stored.unwrap_or(GovConfig {
+                quorum: 0,
+                time_lock_ledgers: 0,
+                vote_window_ledgers: 0,
+                quorum_decay_rate_bps: 0,
+                quorum_floor: 0,
+                proposal_expiry_ledgers: 0,
+            }),
+            fee_bps: Self::get_fee_bps(env.clone()),
+            treasury: Self::get_treasury(env.clone()),
+            tip_cooldown_window: Self::get_tip_cooldown_window(env.clone()),
+            moderation_slash_bps: env
+                .storage()
+                .instance()
+                .get(&MODERATION_SLASH_BPS)
+                .unwrap_or(0u32),
+        }
     }
 
     pub fn gov_propose(
@@ -3976,6 +4843,41 @@ impl LinkoraContract {
         Self::bump(&env, &proposal_key);
         env.storage().persistent().set(&count_key, &id);
         Self::bump(&env, &count_key);
+
+        let deposit_cfg_key = StorageKey::GovDepositConfig;
+        if let Some(deposit_cfg) = env
+            .storage()
+            .persistent()
+            .get::<_, GovDepositConfig>(&deposit_cfg_key)
+        {
+            Self::bump(&env, &deposit_cfg_key);
+            if deposit_cfg.min_deposit > 0 {
+                token::Client::new(&env, &deposit_cfg.token).transfer(
+                    &proposer,
+                    env.current_contract_address(),
+                    &deposit_cfg.min_deposit,
+                );
+                let deposit = ProposalDeposit {
+                    proposal_id: id,
+                    proposer: proposer.clone(),
+                    token: deposit_cfg.token.clone(),
+                    amount: deposit_cfg.min_deposit,
+                    refunded: false,
+                };
+                let deposit_key = StorageKey::GovProposalDeposit(id);
+                env.storage().persistent().set(&deposit_key, &deposit);
+                Self::bump(&env, &deposit_key);
+
+                GovDepositEscrowedEvent {
+                    version: EVENT_VERSION,
+                    proposal_id: id,
+                    proposer: proposer.clone(),
+                    token: deposit_cfg.token,
+                    amount: deposit_cfg.min_deposit,
+                }
+                .publish(&env);
+            }
+        }
 
         GovProposalCreatedEvent {
             version: EVENT_VERSION,
@@ -4341,6 +5243,230 @@ impl LinkoraContract {
             .unwrap_or_else(|| env.panic_with_error(ContractError::ProposalNotFound));
         Self::bump(&env, &key);
         proposal
+    }
+
+    /// Configure the governance proposal submission deposit token and amount.
+    /// Setting `min_deposit` to `0` disables mandatory deposits. Admin only.
+    pub fn gov_set_deposit_config(env: Env, admin: Address, token: Address, min_deposit: i128) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, "token", &token);
+        Self::require_role(&env, &admin, Role::Admin);
+        require_with_error!(&env, min_deposit >= 0, "deposit must be non-negative");
+
+        let key = StorageKey::GovDepositConfig;
+        let cfg = GovDepositConfig { token, min_deposit };
+        env.storage().persistent().set(&key, &cfg);
+        Self::bump(&env, &key);
+    }
+
+    /// Get the current governance proposal deposit configuration, if set.
+    pub fn gov_get_deposit_config(env: Env) -> Option<GovDepositConfig> {
+        let key = StorageKey::GovDepositConfig;
+        let cfg: Option<GovDepositConfig> = env.storage().persistent().get(&key);
+        if cfg.is_some() {
+            Self::bump(&env, &key);
+        }
+        cfg
+    }
+
+    /// Configure the proposal expiry window in ledgers. Admin only.
+    /// Setting `expiry_ledgers` to `0` disables proposal expiry.
+    pub fn gov_set_expiry_ledgers(env: Env, admin: Address, expiry_ledgers: u32) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        Self::require_role(&env, &admin, Role::Admin);
+
+        let config_key = StorageKey::GovConfig;
+        let mut config: GovConfig = env
+            .storage()
+            .persistent()
+            .get(&config_key)
+            .expect("governance not configured");
+        config.proposal_expiry_ledgers = expiry_ledgers;
+        env.storage().persistent().set(&config_key, &config);
+        Self::bump(&env, &config_key);
+    }
+
+    /// Get the escrowed deposit record for a governance proposal, if any.
+    pub fn gov_get_proposal_deposit(env: Env, proposal_id: u64) -> Option<ProposalDeposit> {
+        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+        let key = StorageKey::GovProposalDeposit(proposal_id);
+        let deposit: Option<ProposalDeposit> = env.storage().persistent().get(&key);
+        if deposit.is_some() {
+            Self::bump(&env, &key);
+        }
+        deposit
+    }
+
+    /// Withdraw an active governance proposal by its proposer, closing it and
+    /// refunding any escrowed deposit immediately.
+    pub fn gov_withdraw_proposal(env: Env, proposer: Address, proposal_id: u64) {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Governance);
+        proposer.require_auth();
+        validate_non_default_address(&env, "proposer", &proposer);
+        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+
+        let proposal_key = StorageKey::GovProposal(proposal_id);
+        let mut proposal: GovProposal = env
+            .storage()
+            .persistent()
+            .get(&proposal_key)
+            .expect("proposal not found");
+
+        assert!(proposal.proposer == proposer, "unauthorized");
+        assert!(proposal.status == GovStatus::Active, "proposal not active");
+
+        proposal.status = GovStatus::Withdrawn;
+        env.storage().persistent().set(&proposal_key, &proposal);
+        Self::bump(&env, &proposal_key);
+
+        GovProposalClosedEvent {
+            version: EVENT_VERSION,
+            proposal_id,
+            status: GovStatus::Withdrawn,
+        }
+        .publish(&env);
+
+        let deposit_key = StorageKey::GovProposalDeposit(proposal_id);
+        if let Some(mut deposit) = env
+            .storage()
+            .persistent()
+            .get::<_, ProposalDeposit>(&deposit_key)
+        {
+            if !deposit.refunded {
+                deposit.refunded = true;
+                env.storage().persistent().set(&deposit_key, &deposit);
+                Self::bump(&env, &deposit_key);
+
+                token::Client::new(&env, &deposit.token).transfer(
+                    &env.current_contract_address(),
+                    &deposit.proposer,
+                    &deposit.amount,
+                );
+
+                GovDepositRefundedEvent {
+                    version: EVENT_VERSION,
+                    proposal_id,
+                    proposer: deposit.proposer,
+                    token: deposit.token,
+                    amount: deposit.amount,
+                    status: GovStatus::Withdrawn,
+                }
+                .publish(&env);
+            }
+        }
+    }
+
+    /// Close an active governance proposal that has expired or failed to meet
+    /// quorum after its voting window closed, transitioning it to `Expired` or
+    /// `Failed` so the proposer can claim their escrowed deposit refund.
+    pub fn gov_close_proposal(env: Env, proposal_id: u64) -> GovStatus {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Governance);
+        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+
+        let proposal_key = StorageKey::GovProposal(proposal_id);
+        let mut proposal: GovProposal = env
+            .storage()
+            .persistent()
+            .get(&proposal_key)
+            .expect("proposal not found");
+
+        assert!(proposal.status == GovStatus::Active, "proposal not active");
+
+        let current_ledger = env.ledger().sequence() as u64;
+        let is_expired = proposal.expiry_ledgers > 0
+            && current_ledger >= proposal.created_ledger as u64 + proposal.expiry_ledgers as u64;
+
+        let new_status = if is_expired {
+            GovStatus::Expired
+        } else {
+            let vote_deadline =
+                proposal.created_ledger as u64 + proposal.vote_window_ledgers as u64;
+            assert!(current_ledger > vote_deadline, "proposal still active");
+
+            let total_votes = proposal.votes_for + proposal.votes_against;
+            let eff_quorum = Self::effective_quorum(env.clone(), proposal_id) as u64;
+            let passed = total_votes > 0
+                && (proposal.votes_for as u64 * 100) / total_votes as u64 >= eff_quorum;
+            assert!(!passed, "proposal still active");
+
+            GovStatus::Failed
+        };
+
+        proposal.status = new_status.clone();
+        env.storage().persistent().set(&proposal_key, &proposal);
+        Self::bump(&env, &proposal_key);
+
+        GovProposalClosedEvent {
+            version: EVENT_VERSION,
+            proposal_id,
+            status: new_status.clone(),
+        }
+        .publish(&env);
+
+        new_status
+    }
+
+    /// Claim the escrowed submission deposit for a closed governance proposal.
+    ///
+    /// Fails while the proposal is still `Active`, if called by anyone other
+    /// than the original proposer, or if the deposit has already been refunded.
+    pub fn gov_claim_deposit_refund(env: Env, proposer: Address, proposal_id: u64) -> i128 {
+        Self::bump_instance(&env);
+        Self::require_not_paused(&env, PauseModule::Governance);
+        proposer.require_auth();
+        validate_non_default_address(&env, "proposer", &proposer);
+        require_with_error!(&env, proposal_id > 0, "proposal id must be positive");
+
+        let proposal_key = StorageKey::GovProposal(proposal_id);
+        let proposal: GovProposal = env
+            .storage()
+            .persistent()
+            .get(&proposal_key)
+            .expect("proposal not found");
+        Self::bump(&env, &proposal_key);
+
+        assert!(proposal.proposer == proposer, "unauthorized");
+        assert!(
+            proposal.status != GovStatus::Active,
+            "proposal is still active"
+        );
+
+        let deposit_key = StorageKey::GovProposalDeposit(proposal_id);
+        let mut deposit: ProposalDeposit = env
+            .storage()
+            .persistent()
+            .get(&deposit_key)
+            .expect("no deposit for proposal");
+
+        assert!(!deposit.refunded, "deposit already refunded");
+
+        deposit.refunded = true;
+        env.storage().persistent().set(&deposit_key, &deposit);
+        Self::bump(&env, &deposit_key);
+
+        token::Client::new(&env, &deposit.token).transfer(
+            &env.current_contract_address(),
+            &deposit.proposer,
+            &deposit.amount,
+        );
+
+        GovDepositRefundedEvent {
+            version: EVENT_VERSION,
+            proposal_id,
+            proposer: deposit.proposer,
+            token: deposit.token,
+            amount: deposit.amount,
+            status: proposal.status,
+        }
+        .publish(&env);
+
+        deposit.amount
     }
 
     // ── Analytics Oracle ──────────────────────────────────────────────────────
@@ -5966,6 +7092,34 @@ impl LinkoraContract {
             (Self::get_pause_mask(env) & pause_bit(module)) == 0,
             ContractError::ContractPaused
         );
+    }
+
+    /// Extend the TTL of a bounded batch of persistent storage entries.
+    ///
+    /// Returns one boolean per input key, in input order: `true` means the
+    /// persistent entry existed and its TTL was extended; `false` means it
+    /// was absent (or is not in persistent storage) and was skipped. This is
+    /// permissionless and charges no application-level fee; callers pay only the
+    /// network's intrinsic transaction costs.
+    ///
+    /// Empty batches are a no-op. Batches larger than 50 keys are rejected.
+    pub fn bump_storage_entries(env: Env, keys: Vec<StorageKey>) -> Vec<bool> {
+        Self::bump_instance(&env);
+        Self::bump_instance(&env);
+        assert!(
+            keys.len() <= MAX_STORAGE_BUMP_BATCH_SIZE,
+            "batch size must not exceed 50"
+        );
+
+        let mut results = Vec::new(&env);
+        for key in keys.iter() {
+            let exists = env.storage().persistent().has(&key);
+            if exists {
+                Self::bump(&env, &key);
+            }
+            results.push_back(exists);
+        }
+        results
     }
 
     /// Extend the TTL of a persistent entry after every write and on every

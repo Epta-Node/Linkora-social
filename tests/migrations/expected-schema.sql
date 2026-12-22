@@ -10,6 +10,39 @@ CREATE FUNCTION public.add_pool_admin(p_pool_id text, p_admin text, p_ledger int
            updated_ledger = p_ledger
     WHERE  pool_id = p_pool_id;
 $$;
+CREATE FUNCTION public.maintain_materialized_follow_graph() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO followers (followee, follower, created_at)
+        VALUES (NEW.followee, NEW.follower, NEW.created_at)
+        ON CONFLICT (followee, follower) DO UPDATE SET created_at = EXCLUDED.created_at;
+
+        INSERT INTO following (follower, followee, created_at)
+        VALUES (NEW.follower, NEW.followee, NEW.created_at)
+        ON CONFLICT (follower, followee) DO UPDATE SET created_at = EXCLUDED.created_at;
+
+        UPDATE profiles SET following_count = following_count + 1
+        WHERE address = NEW.follower;
+        UPDATE profiles SET follower_count = follower_count + 1
+        WHERE address = NEW.followee;
+        RETURN NEW;
+    ELSIF TG_OP = 'DELETE' THEN
+        DELETE FROM followers
+        WHERE followee = OLD.followee AND follower = OLD.follower;
+        DELETE FROM following
+        WHERE follower = OLD.follower AND followee = OLD.followee;
+
+        UPDATE profiles SET following_count = GREATEST(following_count - 1, 0)
+        WHERE address = OLD.follower;
+        UPDATE profiles SET follower_count = GREATEST(follower_count - 1, 0)
+        WHERE address = OLD.followee;
+        RETURN OLD;
+    END IF;
+    RETURN NULL;
+END;
+$$;
 CREATE FUNCTION public.reconcile_follow_counts() RETURNS integer
     LANGUAGE plpgsql
     AS $$
@@ -132,6 +165,16 @@ CREATE TABLE public.follow_counts (
     followers_count integer DEFAULT 0 NOT NULL,
     following_count integer DEFAULT 0 NOT NULL
 );
+CREATE TABLE public.followers (
+    followee text NOT NULL,
+    follower text NOT NULL,
+    created_at integer NOT NULL
+);
+CREATE TABLE public.following (
+    follower text NOT NULL,
+    followee text NOT NULL,
+    created_at integer NOT NULL
+);
 CREATE TABLE public.follows (
     follower text NOT NULL,
     followee text NOT NULL,
@@ -235,7 +278,9 @@ CREATE TABLE public.profiles (
     address text NOT NULL,
     username text NOT NULL,
     creator_token text DEFAULT ''::text NOT NULL,
-    updated_ledger integer DEFAULT 0 NOT NULL
+    updated_ledger integer DEFAULT 0 NOT NULL,
+    follower_count integer DEFAULT 0 NOT NULL,
+    following_count integer DEFAULT 0 NOT NULL
 );
 CREATE TABLE public.raw_events (
     id bigint NOT NULL,
@@ -465,6 +510,10 @@ ALTER TABLE ONLY public.dm_keys
     ADD CONSTRAINT dm_keys_pkey PRIMARY KEY (address);
 ALTER TABLE ONLY public.follow_counts
     ADD CONSTRAINT follow_counts_pkey PRIMARY KEY (user_address);
+ALTER TABLE ONLY public.followers
+    ADD CONSTRAINT followers_pkey PRIMARY KEY (followee, follower);
+ALTER TABLE ONLY public.following
+    ADD CONSTRAINT following_pkey PRIMARY KEY (follower, followee);
 ALTER TABLE ONLY public.follows
     ADD CONSTRAINT follows_pkey PRIMARY KEY (follower, followee);
 ALTER TABLE ONLY public.governance_proposals
@@ -536,6 +585,8 @@ CREATE INDEX idx_blocks_blocker ON public.blocks USING btree (blocker);
 CREATE INDEX idx_dead_letter_failed_at ON public.dead_letter_events USING btree (failed_at DESC);
 CREATE INDEX idx_dead_letter_ledger ON public.dead_letter_events USING btree (ledger_sequence);
 CREATE INDEX idx_device_tokens_address_updated ON public.device_tokens USING btree (address, updated_at DESC);
+CREATE INDEX idx_followers_page ON public.followers USING btree (followee, created_at DESC, follower);
+CREATE INDEX idx_following_page ON public.following USING btree (follower, created_at DESC, followee);
 CREATE INDEX idx_follows_followee ON public.follows USING btree (followee);
 CREATE INDEX idx_follows_follower ON public.follows USING btree (follower);
 CREATE INDEX idx_governance_proposals_proposer ON public.governance_proposals USING btree (proposer);
@@ -673,6 +724,7 @@ ALTER INDEX public.idx_raw_events_id1 ATTACH PARTITION public.raw_events_p900000
 ALTER INDEX public.idx_raw_events_unprocessed ATTACH PARTITION public.raw_events_p9000000_10000000_ledger_sequence_event_index_idx;
 ALTER INDEX public.idx_raw_events_ledger1 ATTACH PARTITION public.raw_events_p9000000_10000000_ledger_sequence_idx;
 ALTER INDEX public.raw_events_pkey1 ATTACH PARTITION public.raw_events_p9000000_10000000_pkey;
+CREATE TRIGGER maintain_materialized_follow_graph_trigger AFTER INSERT OR DELETE ON public.follows FOR EACH ROW EXECUTE FUNCTION public.maintain_materialized_follow_graph();
 CREATE TRIGGER reports_updated_at_trigger BEFORE UPDATE ON public.reports FOR EACH ROW EXECUTE FUNCTION public.update_reports_updated_at();
 CREATE TRIGGER update_follow_counts_trigger AFTER INSERT OR DELETE ON public.follows FOR EACH ROW EXECUTE FUNCTION public.sync_follow_counts();
 ALTER TABLE ONLY public.likes
