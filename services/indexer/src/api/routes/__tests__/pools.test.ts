@@ -92,12 +92,12 @@ describe("GET /pools", () => {
     expect(body(res).has_more).toBe(true);
   });
 
-  it("rejects limit > 100 with 400", async () => {
-    const db = makeDb();
-    const app = buildApp(db);
-
+  it("clamps oversized limit requests to max page size", async () => {
+    const listPoolsCursor = jest.fn().mockResolvedValue({ pools: [], nextCursor: null });
+    const app = buildApp(makeDb({ listPoolsCursor }));
     const res = await request(app).get("/pools?limit=200");
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
+    expect(listPoolsCursor).toHaveBeenCalledWith(expect.objectContaining({ limit: 100 }));
   });
 
   it("rejects a non-base64 cursor with 400", async () => {

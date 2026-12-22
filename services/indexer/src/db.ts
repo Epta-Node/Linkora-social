@@ -147,6 +147,12 @@ export interface Database {
 
   // Tips
   insertTip(tip: Tip): Promise<void>;
+  listTipsCursor(filters: {
+    limit: number;
+    cursor?: string;
+    post_id?: bigint;
+    tipper?: string;
+  }): Promise<{ tips: Tip[]; nextCursor: string | null }>;
 
   // Reports
   insertReport(report: Report): Promise<void>;

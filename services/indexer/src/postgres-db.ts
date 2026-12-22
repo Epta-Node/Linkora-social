@@ -846,6 +846,84 @@ export class PostgresDatabase implements Database {
 
   // ───────────────────────────────── Tips ─────────────────────────────────────
 
+
+  /**
+   * Cursor-based tips list sorted by (created_at DESC, id DESC).
+   * Cursor encodes "isoTimestamp|id".
+   */
+  async listTipsCursor(filters: {
+    limit: number;
+    cursor?: string;
+    post_id?: bigint;
+    tipper?: string;
+  }): Promise<{ tips: import("./db").Tip[]; nextCursor: string | null }> {
+    const { limit, cursor, post_id, tipper } = filters;
+    const params: unknown[] = [];
+    const conditions: string[] = [];
+
+    if (post_id !== undefined) {
+      params.push(post_id.toString());
+      conditions.push(`post_id = $${params.length}::bigint`);
+    }
+    if (tipper !== undefined) {
+      params.push(tipper);
+      conditions.push(`tipper = $${params.length}`);
+    }
+
+    if (cursor !== undefined) {
+      let decoded: string;
+      try {
+        decoded = Buffer.from(cursor, "base64").toString("utf-8");
+      } catch {
+        decoded = "";
+      }
+      const sep = decoded.lastIndexOf("|");
+      if (sep > 0 && sep < decoded.length - 1) {
+        const tsValue = decoded.slice(0, sep);
+        const idValue = decoded.slice(sep + 1);
+        const tsDate = new Date(tsValue);
+        if (!Number.isNaN(tsDate.getTime()) && /^\d+$/.test(idValue)) {
+          params.push(tsDate.toISOString(), idValue);
+          conditions.push(`(created_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::int)`);
+        }
+      }
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    params.push(limit + 1);
+    const limitParam = `$${params.length}`;
+
+    const res = await this.pool.query(
+      `
+      SELECT id, post_id, tipper, amount, fee, created_at, tx_hash
+      FROM tips
+      ${whereClause}
+      ORDER BY created_at DESC, id DESC
+      LIMIT ${limitParam}
+      `,
+      params
+    );
+
+    const hasMore = res.rows.length > limit;
+    const rows = hasMore ? res.rows.slice(0, limit) : res.rows;
+    const tips = rows.map((row) => ({
+      id: Number(row.id),
+      post_id: BigInt(row.post_id),
+      tipper: row.tipper,
+      amount: BigInt(row.amount),
+      fee: BigInt(row.fee),
+      ledger: 0,
+      tx_hash: row.tx_hash,
+    }));
+
+    let nextCursor: string | null = null;
+    if (hasMore && rows.length > 0) {
+      const last = rows[rows.length - 1];
+      const ts = last.created_at instanceof Date ? last.created_at.toISOString() : String(last.created_at);
+      nextCursor = Buffer.from(`${ts}|${last.id}`, "utf-8").toString("base64");
+    }
+    return { tips, nextCursor };
+  }
   async insertTip(tip: Tip): Promise<void> {
     await this.pool.query(
       `

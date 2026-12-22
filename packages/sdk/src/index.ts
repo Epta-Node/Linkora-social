@@ -31,3 +31,4 @@ export * from "./validate.js";
 export * from "./fee-estimator.js";
 export * from "./offline-queue.js";
 export * from "./signers/walletconnect.js";
+export * from "./wallet/index.js";
