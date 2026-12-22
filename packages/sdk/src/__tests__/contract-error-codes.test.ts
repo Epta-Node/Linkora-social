@@ -7,6 +7,7 @@ import {
   NotFoundError,
   ValidationError,
   contractErrorCodeOf,
+  inspectContractError,
   mapError,
 } from "../errors";
 import { ContractError as BindingContractError } from "../generated/contracts/linkora";
@@ -59,7 +60,13 @@ describe("mapError with stable contract codes", () => {
     const err = mapError(new Error("HostError: Error(Contract, #143)"));
     expect(err).toBeInstanceOf(ValidationError);
     expect(err.message).toBe("arithmetic overflow");
-    expect(err.details).toEqual({ contractErrorCode: 143, contractError: "MathOverflow" });
+    expect(err.details).toEqual({
+      contractErrorCode: 143,
+      contractError: "MathOverflow",
+      raw: "HostError: Error(Contract, #143)",
+    });
+    expect((err as any).contractCode).toBe(143);
+    expect((err as any).contractErrorName).toBe("MathOverflow");
   });
 
   it("maps new codes to their typed error classes", () => {
@@ -69,8 +76,38 @@ describe("mapError with stable contract codes", () => {
     expect(mapError("Error(Contract, #211)")).toBeInstanceOf(ContractError);
   });
 
-  it("falls back to message heuristics for unknown codes", () => {
-    const err = mapError("HostError: Error(Contract, #6) panic!('blocked')");
-    expect(err.message).toContain("blocked");
+  it("falls back to a generic contract error carrying raw data for unknown codes", () => {
+    const raw = "HostError: Error(Contract, #6) panic!('blocked')";
+    const err = mapError(raw);
+    expect(err).toBeInstanceOf(ContractError);
+    expect(err.message).toContain("unknown error code #6");
+    expect((err as any).contractCode).toBe(6);
+    expect(err.details?.contractErrorCode).toBe(6);
+    expect(err.details?.raw).toBe(raw);
+    expect(err.details?.unmapped).toBe(true);
+  });
+});
+
+describe("inspectContractError", () => {
+  it("returns structured info for mapped and unmapped contract codes", () => {
+    expect(inspectContractError(new Error("HostError: Error(Contract, #143)"))).toEqual({
+      code: 143,
+      name: "MathOverflow",
+      message: "arithmetic overflow",
+      raw: "HostError: Error(Contract, #143)",
+    });
+
+    const unknown = inspectContractError("Error(Contract, #999)");
+    expect(unknown.code).toBe(999);
+    expect(unknown.name).toBeUndefined();
+    expect(unknown.message).toBeUndefined();
+    expect(unknown.raw).toBe("Error(Contract, #999)");
+  });
+
+  it("returns null code when no contract code is present", () => {
+    expect(inspectContractError(new Error("network down"))).toEqual({
+      code: null,
+      raw: "network down",
+    });
   });
 });

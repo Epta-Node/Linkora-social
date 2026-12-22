@@ -27,6 +27,8 @@ export * from "./classic.js";
 export * from "./submit.js";
 export * from "./signed-transaction.js";
 export * from "./state.js";
+export * from "./utils/amount.js";
+export * from "./token-gate.js";
 export * from "./validate.js";
 export * from "./fee-estimator.js";
 export * from "./offline-queue.js";
