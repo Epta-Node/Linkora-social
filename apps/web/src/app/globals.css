@@ -95,6 +95,46 @@
   color-scheme: light;
 }
 
+/**
+ * Explicit light-theme override — mirrors :root so toggling back from dark
+ * works correctly without relying solely on cascade ordering (#2052).
+ */
+[data-theme="light"] {
+  --bg-primary: #f8fafc;
+  --bg-secondary: #ffffff;
+  --bg-card: #ffffff;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --accent-primary: #2563eb;
+  --accent-secondary: #4f46e5;
+  --border: #e2e8f0;
+
+  --color-bg: #ffffff;
+  --color-surface-1: #f9fafb;
+  --color-surface-2: #f3f4f6;
+  --color-border: #e5e7eb;
+  --color-border-strong: #d1d5db;
+  --color-text-primary: #111827;
+  --color-text-secondary: #6b7280;
+  --color-text-disabled: #9ca3af;
+  --color-text-inverse: #111827;
+
+  --color-success-light: #d1fae5;
+  --color-success-text: #065f46;
+  --color-error-light: #fee2e2;
+  --color-error-text: #991b1b;
+  --color-info-light: #dbeafe;
+  --color-info-text: #1e40af;
+
+  --background: var(--color-bg);
+  --foreground: var(--color-text-primary);
+  --muted: var(--color-surface-1);
+  --bg-tertiary: var(--color-surface-2);
+  --text-muted: var(--color-text-secondary);
+  --glass: rgba(249, 250, 251, 0.8);
+  color-scheme: light;
+}
+
 [data-theme="dark"] {
   --bg-primary: #0b1120;
   --bg-secondary: #1e293b;
@@ -134,6 +174,43 @@
   --text-muted: var(--color-text-secondary);
   --glass: rgba(30, 41, 59, 0.8);
   color-scheme: dark;
+}
+
+/**
+ * System-preference fallback for dark mode (#2052).
+ * When no data-theme attribute has been set by the JS bootstrap (e.g. very
+ * first render before the inline script fires), honour the OS preference so
+ * there is no flash of the wrong theme.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-primary: #0b1120;
+    --bg-secondary: #1e293b;
+    --bg-card: #1e293b;
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --accent-primary: #60a5fa;
+    --accent-secondary: #818cf8;
+    --border: #334155;
+
+    --color-bg: #0f172a;
+    --color-surface-1: #1e293b;
+    --color-surface-2: #334155;
+    --color-border: #334155;
+    --color-border-strong: #475569;
+    --color-text-primary: #f9fafb;
+    --color-text-secondary: #9ca3af;
+    --color-text-disabled: #4b5563;
+    --color-text-inverse: #111827;
+
+    --background: var(--color-bg);
+    --foreground: var(--color-text-primary);
+    --muted: var(--color-surface-1);
+    --bg-tertiary: var(--color-surface-2);
+    --text-muted: var(--color-text-secondary);
+    --glass: rgba(30, 41, 59, 0.8);
+    color-scheme: dark;
+  }
 }
 
 @keyframes slideInRight {
