@@ -49,11 +49,14 @@ jobs:
       - name: Run JS/TS tests
         run: pnpm test
 
-      - name: Check SDK bundle-size budget and tree-shaking
-        run: pnpm check:bundle
-
       - name: Build all packages
         run: pnpm build
+
+      - name: Check per-route bundle size budgets (#2063)
+        # Runs after build so .next/ is available.
+        # Budgets are configured in apps/web/bundle-budgets.mjs.
+        # To override a limit, edit that file and open a PR — do not skip this step.
+        run: pnpm check:bundle
 
   lint:
     name: Lint TypeScript Packages
