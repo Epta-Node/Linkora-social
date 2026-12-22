@@ -15,7 +15,6 @@
           "action": "VIEW",
           "autoVerify": true,
           "data": [
-            { "scheme": "linkora" },
             { "scheme": "https", "host": "linkora.social", "pathPrefix": "/post" },
             { "scheme": "https", "host": "linkora.social", "pathPrefix": "/profile" },
             { "scheme": "https", "host": "linkora.social", "pathPrefix": "/pool" },

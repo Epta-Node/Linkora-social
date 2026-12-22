@@ -276,7 +276,8 @@ export async function fetchAuthorPosts(
 export async function fetchPostById(id: string): Promise<Post | null> {
   const indexerUrl = getIndexerBaseUrl();
   const res = await fetch(`${indexerUrl}/api/posts/${encodeURIComponent(id)}`);
-  if (res.status === 404) return null;
+  // 400: the id is not one the indexer could ever have issued (#2066).
+  if (res.status === 404 || res.status === 400) return null;
   if (!res.ok) {
     throw new Error(`Failed to fetch post ${id} from indexer (status ${res.status})`);
   }

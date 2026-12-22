@@ -326,6 +326,15 @@ describe("resolvePostWithFallback — deep-link cache miss (#1544)", () => {
     expect(mockedReconcilePosts).not.toHaveBeenCalled();
   });
 
+  it("treats an id the indexer rejects as a missing post, not a network error (#2066)", async () => {
+    mockedGetCachedPostById.mockResolvedValue(null);
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue({ ok: false, status: 400 }) as unknown as typeof fetch;
+
+    await expect(resolvePostWithFallback("not-a-number")).resolves.toBeNull();
+  });
+
   it("throws on a transport failure so the screen can distinguish it from a missing post", async () => {
     mockedGetCachedPostById.mockResolvedValue(null);
     global.fetch = jest.fn().mockResolvedValue({
