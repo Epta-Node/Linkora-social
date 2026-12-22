@@ -86,6 +86,16 @@ pnpm --filter contracts test
 bash tests/migrations/test-migrations.sh
 ```
 
+### Contract coverage
+
+From `packages/contracts`, generate an LCOV artifact or a terminal summary:
+
+```bash
+cd packages/contracts
+cargo llvm-cov --workspace --lcov --output-path coverage/lcov.info
+cargo llvm-cov --workspace --summary-only
+```
+
 See [`services/indexer/migrations/README.md`](./services/indexer/migrations/README.md)
 for the migration authoring rules, reversibility policy, and how to refresh the
 schema snapshot after an intentional change.

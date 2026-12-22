@@ -43,6 +43,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-pnpm-
+
       - name: Type-check all TypeScript packages
         run: pnpm typecheck
 
@@ -59,8 +66,29 @@ jobs:
         run: pnpm check:bundle
 
   lint:
-    name: Lint TypeScript Packages
+    name: Lint all packages
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: contracts
+            command: cd packages/contracts && cargo fmt --check && cargo clippy -- -D warnings
+          - package: sdk
+            command: pnpm --filter linkora-sdk lint
+          - package: web
+            command: pnpm --filter apps-web lint
+          - package: mobile
+            command: pnpm --filter @linkora/mobile lint
+          - package: indexer
+            command: pnpm --filter @linkora/indexer lint
+          - package: dm-relay
+            command: pnpm --filter linkora-dm-relay lint
+          - package: analytics-oracle
+            command: pnpm --filter @linkora/analytics-oracle lint
+          - package: types
+            command: pnpm --filter @linkora/types lint
 
     steps:
       - name: Checkout repository
@@ -80,8 +108,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run linter
-        run: pnpm lint
+      - name: Lint ${{ matrix.package }}
+        run: ${{ matrix.command }}
+
+      - name: Add package result to summary
+        if: always()
+        run: echo "- ${{ matrix.package }}: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Storybook (validates skeleton stories)
         run: pnpm --filter apps-web build-storybook
@@ -214,6 +246,25 @@ jobs:
 
       - name: Run unit tests
         run: cargo test
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Generate contract coverage
+        run: cargo llvm-cov --workspace --lcov --output-path coverage/lcov.info
+
+      - name: Upload contract coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-coverage
+          path: packages/contracts/coverage/lcov.info
+
+      - name: Summarize contract coverage
+        run: |
+          echo '### Contract coverage' >> "$GITHUB_STEP_SUMMARY"
+          cargo llvm-cov --workspace --summary-only >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run fuzz / invariant property tests
         run: |
