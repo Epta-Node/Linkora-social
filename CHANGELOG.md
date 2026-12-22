@@ -35,9 +35,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Web: "Copy profile link" in the profile header. Copying a post or profile link
   uses the async clipboard API with a `document.execCommand` fallback, and a toast
   confirms it and dismisses itself (#2057)
+- DM relay: per-connection token bucket for WebSocket frames, with a `throttled`
+  control frame and limits that reload from a file without a restart (#2078)
+- DM relay: messages for offline recipients are buffered in Redis, capped per
+  conversation, and delivered in order on reconnect. Senders get a
+  `message_dropped` frame when the oldest is evicted (#2079)
+- DM relay: `typing_start` and `typing_stop` control frames (#2080)
+
+### Changed
+
+- DM relay: **breaking** — WebSocket clients must sign a single-use nonce
+  challenge after connecting. The `timestamp` and `signature` query parameters
+  are no longer accepted (#2077)
 
 ### Fixed
 
+- DM relay: `src/server.ts` compiles again. The shared Redis rate limiter that had
+  been overwritten is restored, and a block duplicated by a merge is removed
 - Web: the copied post link pointed at `/post/<id>`, which had no page; it now
   redirects to `/posts/<id>`, so the same link opens the post on the web and in
   the mobile app (#2057)

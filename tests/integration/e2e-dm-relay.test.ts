@@ -12,13 +12,15 @@
  * All state assertions use retry loops, not hardcoded sleeps.
  */
 
-import { Keypair } from "@stellar/stellar-sdk";
+/* The SDK is loaded with require() inside try/catch so the test can fall back without it. */
+/* eslint-disable @typescript-eslint/no-var-requires */
+
 import {
   bootstrap,
   teardown,
   submitContractTx,
   createRelayMessageSignature,
-  createAddressOwnershipSignature,
+  signWsChallenge,
   createSdkClient,
   scvAddress,
   scvBytes,
@@ -28,14 +30,12 @@ import {
 } from "./setup";
 
 let accounts: Awaited<ReturnType<typeof bootstrap>>["accounts"];
-let contracts: Awaited<ReturnType<typeof bootstrap>>["contracts"];
 let sdk: ReturnType<typeof createSdkClient>;
 let cfgDir: string = "";
 
 beforeAll(async () => {
   const ctx = await bootstrap();
   accounts = ctx.accounts;
-  contracts = ctx.contracts;
   sdk = ctx.sdk;
   cfgDir = process.env.E2E_CFG_DIR || "";
 }, 300_000);
@@ -48,20 +48,8 @@ function addr(kp: { publicKey(): string }): string {
   return kp.publicKey();
 }
 
-// We import the DM crypto functions inline since they use ESM imports.
-// In tests compiled with ts-jest/commonjs, we use require().
-const dmCrypto: any = (() => {
-  try {
-    return require("@linkora/sdk").dm;
-  } catch {
-    // Fallback inline import path
-    return null;
-  }
-})();
-
 describe("DM Relay E2E", () => {
   test("Encrypted DM flow (publish keys → encrypt → relay → WebSocket delivery)", async () => {
-    const cid = contracts.contractId;
     const relayUrl = TEST_CONFIG.relayUrl;
     const aliceAddr = addr(accounts.alice);
     const bobAddr = addr(accounts.bob);
@@ -214,9 +202,10 @@ describe("DM Relay E2E", () => {
     await pollContractState(
       () =>
         fetch(`${relayUrl}/messages/${bobAddr}?limit=10`, { method: "GET" }).then(
-          (r) => (r.ok ? r.json() : null) as Promise<{ messages: Array<Record<string, unknown>> } | null>
+          (r) =>
+            (r.ok ? r.json() : null) as Promise<{ messages: Array<Record<string, unknown>> } | null>
         ),
-      (data) => !!data?.messages?.some((m: any) => m.sender === aliceAddr),
+      (data) => !!data?.messages?.some((m) => m.sender === aliceAddr),
       { label: "message-retrieval", maxAttempts: 10 }
     );
 
@@ -239,10 +228,9 @@ describe("DM Relay E2E", () => {
 
     // ── 8. Verify conversation-based retrieval ─────────────────────────────────
     console.log("[dm] 8: Verifying conversation-based retrieval...");
-    const convResp = await fetch(
-      `${relayUrl}/messages/conversation/${conversationId}?limit=10`,
-      { method: "GET" }
-    );
+    const convResp = await fetch(`${relayUrl}/messages/conversation/${conversationId}?limit=10`, {
+      method: "GET",
+    });
     expect(convResp.ok).toBe(true);
     const convData = (await convResp.json()) as {
       messages: Array<Record<string, unknown>>;
@@ -252,10 +240,7 @@ describe("DM Relay E2E", () => {
 
     // ── 9. Verify WebSocket delivery ───────────────────────────────────────────
     console.log("[dm] 9: Verifying WebSocket delivery...");
-    const wsTimestamp = Math.floor(Date.now() / 1000);
-    const wsSignature = createAddressOwnershipSignature(accounts.bob, bobAddr, wsTimestamp);
-    const wsUrl = `${relayUrl.replace(/^http/, "ws")}/ws` +
-      `?address=${bobAddr}&timestamp=${wsTimestamp}&signature=${wsSignature}`;
+    const wsUrl = `${relayUrl.replace(/^http/, "ws")}/ws?address=${bobAddr}`;
 
     const wsDelivery = new Promise<boolean>((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
@@ -264,8 +249,8 @@ describe("DM Relay E2E", () => {
         reject(new Error("WebSocket delivery timeout"));
       }, 10000);
 
-      ws.onopen = () => {
-        console.log("    WebSocket connected");
+      const sendSecondMessage = () => {
+        console.log("    WebSocket authenticated");
         // Send a second message to trigger a push
         const nextTimestamp = Math.floor(Date.now() / 1000);
         const sig2 = createRelayMessageSignature(
@@ -293,6 +278,18 @@ describe("DM Relay E2E", () => {
       };
 
       ws.onmessage = (event) => {
+        const frame = JSON.parse(event.data);
+        if (frame.type === "auth_challenge") {
+          const signature = signWsChallenge(accounts.bob, frame.challenge);
+          ws.send(JSON.stringify({ type: "auth_response", signature }));
+          return;
+        }
+        if (frame.type === "auth_ok") {
+          sendSecondMessage();
+          return;
+        }
+        if (frame.type !== "new_message") return;
+
         clearTimeout(timeout);
         ws.close();
         console.log("    WebSocket message received:", event.data.substring(0, 100));

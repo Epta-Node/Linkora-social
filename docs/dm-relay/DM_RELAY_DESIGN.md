@@ -11,10 +11,6 @@ message envelope and receipts), see [`PROTOCOL.md`](./PROTOCOL.md). For the
 multi-device model, see [`MULTI-DEVICE.md`](./MULTI-DEVICE.md). This document
 covers the service itself.
 
-> **Status.** The design below is the intended behavior. Parts of it are not
-> yet compiled into a working `main` build. See section 9, "Current status of
-> the implementation", before relying on a particular feature.
-
 ---
 
 ## 1. Goals and non-goals
@@ -23,6 +19,7 @@ covers the service itself.
 
 - Relay end-to-end encrypted direct messages between Stellar accounts.
 - Deliver messages in real time to recipients who are online, over WebSocket.
+- Buffer messages for offline recipients and deliver them on reconnect.
 - Keep messages available for a bounded retention period so offline recipients
   can fetch them over HTTP.
 - Make client retries safe, so a retried send never creates a duplicate.
@@ -35,8 +32,8 @@ covers the service itself.
   values.
 - The server does not keep a permanent archive. Messages are deleted after the
   retention period.
-- The server does not replay missed real-time pushes. Clients catch up over
-  HTTP.
+- The offline buffer is not the system of record. It is capped, and clients can
+  always catch up over HTTP.
 
 **Trust model in one line.** The relay can see metadata (sender, recipient,
 conversation ID, `message_index`, timestamp, ciphertext size, and when things
@@ -49,7 +46,14 @@ happen). It cannot see plaintext or session keys.
 | Module                          | Responsibility                                                                |
 | ------------------------------- | ----------------------------------------------------------------------------- |
 | `src/server.ts`                 | HTTP and WebSocket server, graceful shutdown, mounts routes                   |
-| `src/routes.ts`                 | REST routes, WebSocket frame handling, push fan-out, receipts                 |
+| `src/routes.ts`                 | REST routes, WebSocket frame handling                                         |
+| `src/ws-connection.ts`          | WebSocket challenge, verification, and binding to an inbox                    |
+| `src/ws-registry.ts`            | Open sockets by address, frame sending                                        |
+| `src/ws-message-limits.ts`      | Per-connection token bucket and its live-reloaded limits                      |
+| `src/message-delivery.ts`       | Real-time push, or buffering and ordered flush for offline recipients         |
+| `src/offline-queue.ts`          | Redis and in-memory offline buffers                                           |
+| `src/typing-session.ts`         | Typing indicator state per connection                                         |
+| `src/receipts.ts`               | Routes delivery and read receipts back to senders                             |
 | `src/routes/health.ts`          | `/health`, `/health/live`, `/health/ready`, `/health/startup`                 |
 | `src/auth.ts`                   | Signature verification, replay cache, challenge helpers                       |
 | `src/middleware/auth.ts`        | Per-route auth: message signature, address ownership, conversation membership |
@@ -66,7 +70,7 @@ happen). It cannot see plaintext or session keys.
 
 ## 3. Authentication
 
-Three signed payloads are used. Each is an Ed25519 signature made with the
+Three kinds of signed payload are used. Each is an Ed25519 signature made with the
 account's Stellar secret key and verified against the `G...` public key. In
 every case the signature is over the SHA-256 digest of a text string, not the
 raw string.
@@ -91,7 +95,7 @@ The `ciphertext_b64` hash binds the signature to the payload. A relay operator o
 a middlebox cannot swap the ciphertext on a captured request and keep the
 original sender's signature.
 
-### 3.2 Address ownership (REST reads and WebSocket handshake)
+### 3.2 Address ownership (REST reads)
 
 ```text
 signed string = "{address}:{timestamp}"
@@ -101,8 +105,16 @@ signature     = Ed25519.sign(SHA-256(signed string)), hex
 - REST reads send it in the header
   `Authorization: Stellar <address> <signature> <timestamp>`. The parser requires
   exactly four space-separated parts.
-- The WebSocket handshake sends the same three values as query parameters:
-  `address`, `timestamp`, and `signature`.
+
+### 3.2.1 WebSocket challenge
+
+```text
+signed string = "ws_challenge:{address}:{uuid}:{timestamp}"
+signature     = Ed25519.sign(SHA-256(signed string)), hex
+```
+
+The server generates the string and sends it after the client connects. The
+client signs it exactly as received. Section 6.1 describes the exchange.
 
 ### 3.3 Freshness and replay
 
@@ -112,6 +124,8 @@ signature     = Ed25519.sign(SHA-256(signed string)), hex
   until its skew window passes. A second use of the same signature is rejected
   with `Replayed signature`. This applies to both message submission and
   address-ownership proofs.
+- **WebSocket nonces** need no cache. A nonce belongs to one connection and the
+  first answer spends it, valid or not, so it cannot be used again anywhere.
 - **Limitation.** The replay cache is per process. With several replicas, a
   captured request can be replayed once against each replica within the skew
   window. A shared store (Redis) would close that gap. Until one is wired in,
@@ -195,8 +209,9 @@ Side effects on `201`:
 2. The message is tracked so receipts can be routed back to the sender for up to
    24 hours (in memory).
 3. An `ack` frame goes to the sender's open WebSocket connections, if any.
-4. A `new_message` frame goes to the recipient's open WebSocket connections, if
-   any. It contains the ciphertext.
+4. A `new_message` frame with the ciphertext goes to the recipient's open
+   WebSocket connections. If there are none, the message is buffered (section
+   5.5).
 
 ### 4.2 Inbox
 
@@ -312,6 +327,27 @@ A second purge job exists in `src/jobs/purgeTtl.ts` and is started by the
 prototype `src/index.ts`. It deletes from the legacy `messages` table, not
 `dm_messages`, so it does not apply retention to production data.
 
+### 5.5 Offline buffer
+
+When the recipient has no open socket, the message is also buffered in Redis and
+delivered, oldest first, when they next connect.
+
+- **Cap.** Each conversation holds up to `OFFLINE_QUEUE_MAX_PER_CONVERSATION`
+  messages (default `100`) per recipient. Beyond that the oldest is evicted and
+  its sender gets a `message_dropped` frame if they are connected.
+- **TTL.** A buffered message expires after its `ttl_seconds` when it has one, and
+  after `MESSAGE_TTL_DAYS` at the latest. Redis expires the ciphertext itself, and
+  a `ttl_seconds` of `0` is never buffered.
+- **Order.** Delivery to one recipient is serialized, so a message sent during a
+  flush cannot overtake the buffered ones. If the socket drops mid-flush, the
+  unsent messages go back in their original position.
+- **Not the only copy.** Every message is in `dm_messages` first. An evicted
+  message, or one lost with Redis, is still available over REST until retention
+  removes it. Clients should deduplicate by `id`.
+- **Several devices.** The buffer is delivered once, to the sockets open at that
+  moment. A device that connects later catches up over REST.
+- **Without Redis** the buffer lives in process memory and is lost on restart.
+
 ---
 
 ## 6. WebSocket protocol
@@ -319,25 +355,33 @@ prototype `src/index.ts`. It deletes from the legacy `messages` table, not
 ### 6.1 Connecting
 
 ```text
-wss://<host>/ws?address=<G...>&timestamp=<unix seconds>&signature=<128 hex>
+client → wss://<host>/ws?address=<G...>
+server → { "type": "auth_challenge", "challenge": "...", "expires_in_ms": 10000 }
+client → { "type": "auth_response", "signature": "<128 hex>" }
+server → { "type": "auth_ok", "address": "G..." }
 ```
 
-The server rejects the handshake in this order, each with a close code:
+The signature covers the challenge as described in section 3.2.1. Until
+`auth_ok`, the socket is not bound to the inbox and receives nothing else. Wait
+for `auth_ok` before sending other frames.
 
-| Check                                              | Close code | Reason                                    |
-| -------------------------------------------------- | ---------- | ----------------------------------------- |
-| Per-IP rate limit exceeded                         | `1008`     | `Rate limit exceeded`                     |
-| Any of `address`, `timestamp`, `signature` missing | `1008`     | `Missing required query params...`        |
-| Per-address reconnect rate limit exceeded          | `1008`     | `Reconnect rate limit exceeded...`        |
-| `timestamp` not numeric                            | `1008`     | `Invalid timestamp`                       |
-| Address ownership proof fails (section 3.2)        | `1008`     | `Authentication failed`                   |
-| Already 5 open connections for this address        | `1008`     | `Maximum connections per address reached` |
+The server closes the connection with code `1008` when a check fails, in this
+order:
 
-The per-IP and per-address reconnect limits are part of the design. Section 9
-explains their current status.
+| Check                                             | Reason                                    |
+| ------------------------------------------------- | ----------------------------------------- |
+| Per-IP rate limit exceeded                        | `Rate limit exceeded`                     |
+| `address` missing                                 | `Missing required query param: address`   |
+| `address` is not a Stellar public key             | `Invalid address`                         |
+| First frame is not a valid signed `auth_response` | `Authentication failed`                   |
+| No answer within `WS_AUTH_TIMEOUT_MS`             | `Authentication timeout`                  |
+| Per-address reconnect rate limit exceeded         | `Reconnect rate limit exceeded...`        |
+| Already 5 open connections for this address       | `Maximum connections per address reached` |
 
-After a successful handshake, the socket is registered under the address. An
-address may hold up to 5 connections at once. The counts are per process.
+The per-address limit is checked only after the signature, so nobody can use up
+another account's reconnect budget. After `auth_ok` the socket is registered
+under the address and any buffered messages follow. An address may hold up to 5
+connections at once, counted per process.
 
 The client IP is read from the first entry of `X-Forwarded-For` when present, so
 the server must sit behind a proxy that overwrites that header.
@@ -349,17 +393,20 @@ Frames larger than `MAX_MESSAGE_BYTES` are rejected with close code `1009`
 
 ### 6.3 Server to client
 
-| `type`          | Sent to   | Payload                                                    |
-| --------------- | --------- | ---------------------------------------------------------- |
-| `new_message`   | Recipient | `{ id, sender, ciphertext_b64, message_index, timestamp }` |
-| `ack`           | Sender    | `{ messageId }`. Sent right after the message is stored.   |
-| `delivered`     | Sender    | `{ messageId }`. Forwarded from the recipient.             |
-| `read`          | Sender    | `{ messageId, readAt }`. Forwarded from the recipient.     |
-| `typing_status` | Recipient | `{ sender }`                                               |
+| `type`            | Sent to   | Payload                                                                             |
+| ----------------- | --------- | ----------------------------------------------------------------------------------- |
+| `new_message`     | Recipient | `{ id, sender, ciphertext_b64, message_index, timestamp }`                          |
+| `ack`             | Sender    | `{ messageId }`. Sent right after the message is stored.                            |
+| `delivered`       | Sender    | `{ messageId }`. Forwarded from the recipient.                                      |
+| `read`            | Sender    | `{ messageId, readAt }`. Forwarded from the recipient.                              |
+| `message_dropped` | Sender    | `{ messageId, recipient, conversation_id, reason }`. Evicted from the buffer (5.5). |
+| `typing_start`    | Recipient | `{ sender }`                                                                        |
+| `typing_stop`     | Recipient | `{ sender }`                                                                        |
+| `typing_status`   | Recipient | `{ sender }`. Legacy, has no matching stop.                                         |
+| `throttled`       | Client    | `{ retry_after_ms, limit: { rate_per_sec, burst } }`. See section 7.2.              |
 
-Pushes are best effort. They go only to sockets that are open at the moment of
-the send. A push is never stored or replayed. A client that was offline, or
-whose socket dropped, must fetch missed messages over REST.
+Only `new_message` is buffered for offline recipients. Every other frame goes
+only to sockets that are open at that moment and is never replayed.
 
 ### 6.4 Client to server
 
@@ -367,7 +414,9 @@ whose socket dropped, must fetch missed messages over REST.
 | --------------- | ----------------------------------- | ------------------------------------------------------- |
 | `delivered`     | `messageId`                         | Forwarded to the original sender as a `delivered` frame |
 | `read`          | `messageId`, optional `readAt` (ms) | Forwarded as `read`. `readAt` defaults to server time   |
-| `typing_status` | `recipient`, optional `sender`      | Pushed to the recipient as `typing_status`              |
+| `typing_start`  | `recipient`, optional `sender`      | Shows the indicator to that peer                        |
+| `typing_stop`   | `recipient`, optional `sender`      | Clears it                                               |
+| `typing_status` | `recipient`, optional `sender`      | Legacy. Pushed to the recipient as `typing_status`      |
 
 Rules:
 
@@ -375,10 +424,14 @@ Rules:
   frame is dropped and a warning is logged.
 - Receipts are routed by the in-memory `messageId → sender` map. A receipt for an
   unknown ID, or for a sender who is not connected, is dropped silently.
-- `typing_status` may include `sender`, but it must equal the authenticated
+- Typing frames may include `sender`, but it must equal the authenticated
   address. A mismatch is dropped and logged as possible abuse. The recipient
   must be a valid Stellar address.
-- Typing notifications are throttled to one per `(sender, recipient)` pair every
+- A connection types to one peer at a time. Starting with another peer, going 6
+  seconds without a new `typing_start`, or disconnecting sends `typing_stop` to
+  the previous one. Clients should repeat `typing_start` every 3 to 5 seconds
+  while the user types.
+- `typing_start` and `typing_status` are throttled to one per `(sender, recipient)` pair every
   3 seconds. The throttle map is capped at 50,000 pairs.
 - Frames that are not valid JSON are ignored without a response.
 
@@ -406,12 +459,22 @@ The sender limit is checked first. A `429` from it returns code
 
 The limiter runs after auth, so it keys on the verified sender. The defaults and
 env vars above are the ones configured in the prototype `src/index.ts`. The
-production route wiring for this limiter is missing from `main`; see section 9.
+production routes do not use this limiter. They apply `rateLimitMiddleware`: 300
+requests per minute per signed address (`RATE_LIMIT_AUTH_RPM`), or 100 per IP
+(`RATE_LIMIT_ANON_RPM`).
 
 ### 7.2 WebSocket
 
 - Per-IP and per-address reconnect limits (section 6.1), backed by the same
   store as the HTTP limiters.
+- Per-connection token bucket: `WS_MESSAGE_RATE_PER_SEC` (default 20) sustained
+  and `WS_MESSAGE_BURST` (default 120) at once. Excess frames are dropped, not
+  queued. The client gets one `throttled` frame per throttled spell and the
+  connection stays open. It covers frames sent over the socket; `POST
+/api/messages` has its own limits.
+- To change the bucket limits without a restart, set `WS_MESSAGE_LIMITS_FILE` to a
+  JSON file such as `{"rate_per_sec": 20, "burst": 120}`. Edits reach open
+  connections within about 2 seconds. An invalid file is logged and ignored.
 - Typing throttle (section 6.4).
 
 ### 7.3 Shared store
@@ -421,7 +484,7 @@ production route wiring for this limiter is missing from `main`; see section 9.
 separately, so the effective limit is the configured limit times the number of
 replicas. The check runs through `resolveRateLimitEnv` in `@linkora/types`.
 
-The in-memory limiter in `middleware/rateLimit.ts` is process local.
+The per-conversation limiter in `middleware/rateLimit.ts` is process local.
 
 ---
 
@@ -430,9 +493,8 @@ The in-memory limiter in `middleware/rateLimit.ts` is process local.
 `SIGTERM` or `SIGINT` starts a graceful shutdown with these steps:
 
 1. Stop accepting new HTTP connections.
-2. Wait for in-flight database writes that were started from WebSocket frames
-   (currently, typing notifications, which are counted by `InflightCounter`), up
-   to `SHUTDOWN_DRAIN_TIMEOUT_MS` (default 30 s).
+2. Wait for in-flight real-time work counted by `InflightCounter` (typing
+   notifications, message delivery, and offline buffering), up to `SHUTDOWN_DRAIN_TIMEOUT_MS` (default 30 s).
 3. Send close code `1001` to every WebSocket client and wait for the server to
    close.
 4. Stop the cleanup cron, close the rate limiters, close the database pool, and
@@ -448,34 +510,11 @@ is therefore bounded.
 This section records what does and does not work on `main` as of this writing.
 Check it before you rely on the sections above.
 
-**Does not compile.** `npx tsc --noEmit` in `services/dm-relay` fails:
-
-- `src/routes.ts` declares `CLOSE_MESSAGE_TOO_LARGE`, `TYPING_RATE_LIMIT_*`,
-  `wsClients`, `typingRateLimitMap`, and `getTypingRateLimitMapSizeForTests`
-  twice. The second block is a copy of the first.
-- `src/routes.ts` imports `rateLimitMiddleware` from `./middleware/rateLimit`,
-  which does not export it. The file exports only `buildRateLimitMiddleware`.
-- `src/server.ts` imports `initRateLimiters`, `closeRateLimiters`,
-  `isWsIpRateLimited`, and `isWsAddressRateLimited` from the same module. None of
-  them exist there.
-- `src/routes/health.ts` imports `getRateLimitStoreStatus` from it as well.
-
 **Two entrypoints.** `Dockerfile` runs `src/server.ts`. `package.json` `dev` and
 `main` point at `src/index.ts`, a small prototype that writes to the legacy
 `messages` table, applies its own rate limiter, and has no WebSocket server.
 Keep the two separate. Production behavior is described by `server.ts` and
 `routes.ts`.
-
-**Missing rate-limit wiring.** The WebSocket limiters and the shared-store
-initialization are not present in the module the code imports from, so the
-design in section 7 is not yet enforced by the production build.
-
-**Unused helpers.** `AuthService.createWsChallenge` and `verifyWsChallenge`
-implement a nonce-based challenge. The live handshake uses the timestamp-based
-proof in section 3.2 instead.
-
-Fixing these is tracked separately from this document. This document describes
-the intended design.
 
 ---
 
@@ -485,7 +524,11 @@ the intended design.
 | ------------------------------------------------------------------------------------------------------ | -------------------------- | ---------------------------------------------------- |
 | `PORT`                                                                                                 | `3001`                     | HTTP and WebSocket port                              |
 | `DATABASE_URL`                                                                                         | required                   | PostgreSQL connection string                         |
-| `REDIS_URL`                                                                                            | unset                      | Shared rate-limit store. Required in production      |
+| `REDIS_URL`                                                                                            | unset                      | Rate limits, offline buffer. Required in production  |
+| `WS_AUTH_TIMEOUT_MS`                                                                                   | `10000`                    | Time to answer the WebSocket challenge               |
+| `WS_MESSAGE_RATE_PER_SEC`, `WS_MESSAGE_BURST`                                                          | `20`, `120`                | Per-connection WebSocket limit                       |
+| `WS_MESSAGE_LIMITS_FILE`                                                                               | unset                      | JSON file overriding that limit, reloaded live       |
+| `OFFLINE_QUEUE_MAX_PER_CONVERSATION`                                                                   | `100`                      | Offline buffer cap                                   |
 | `ALLOW_IN_MEMORY_RATE_LIMIT`                                                                           | unset                      | Explicit opt-out for single-replica production       |
 | `CORS_ORIGIN`                                                                                          | `http://localhost:3000`    | Comma-separated allowed origins                      |
 | `MESSAGE_TTL_DAYS`                                                                                     | `7`                        | Retention for stored messages                        |
@@ -505,8 +548,9 @@ Source of truth: `services/dm-relay/src/config.ts` and `.env.example`.
 ## 11. Known limitations
 
 - **Replay cache is per process** (section 3.3).
-- **Pushes are not durable.** A recipient offline at send time gets the message
-  only through REST (section 6.3).
+- **Real-time delivery is per process.** A recipient connected to another replica
+  counts as offline here, so the message is buffered until they reconnect. A
+  shared pub/sub channel would close that gap.
 - **Metadata is visible to the relay**: who talks to whom, when, how often, and
   how large the messages are.
 - **Idempotency caches error responses too.** The idempotency layer stores
