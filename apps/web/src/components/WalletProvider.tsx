@@ -9,6 +9,8 @@ export const FREIGHTER_INSTALL_URL = "https://freighter.app";
 const LS_KEY = "linkora_wallet_address";
 const LS_PUBLIC_KEY = "linkora_wallet_public_key";
 const LS_NETWORK_KEY = "linkora_wallet_network";
+/** Stores only the adapter identifier (e.g. "freighter"), never key material. */
+const LS_ADAPTER_KEY = "linkora_wallet_adapter";
 
 // ---------------------------------------------------------------------------
 // Typed connect-failure reasons (#1582)
@@ -88,11 +90,12 @@ export function WalletProvider({
   const [isRetrying, setIsRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const persistWallet = useCallback((pub: string, net?: string | null) => {
+  const persistWallet = useCallback((pub: string, net?: string | null, adapter = "freighter") => {
     setAddress(pub);
     setNetwork(net ?? null);
     localStorage.setItem(LS_KEY, pub);
     localStorage.setItem(LS_PUBLIC_KEY, pub);
+    localStorage.setItem(LS_ADAPTER_KEY, adapter);
     if (net) localStorage.setItem(LS_NETWORK_KEY, net);
   }, []);
 
@@ -234,6 +237,7 @@ export function WalletProvider({
     localStorage.removeItem(LS_KEY);
     localStorage.removeItem(LS_PUBLIC_KEY);
     localStorage.removeItem(LS_NETWORK_KEY);
+    localStorage.removeItem(LS_ADAPTER_KEY);
   }, []);
 
   return (
