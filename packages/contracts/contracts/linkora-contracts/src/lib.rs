@@ -30,12 +30,13 @@ use validation::{
 #[derive(Clone)]
 pub enum StorageKey {
     AuthorLastPost(Address),
-    Post(u64),                          // persistent: post_id -> Post
-    Profile(Address),                   // persistent: user -> Profile
+    Post(u64),                               // persistent: post_id -> Post
+    Profile(Address),                        // persistent: user -> Profile
     Following(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Followers(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Pool(Symbol),       // persistent: pool_id -> Pool
     PoolMember(Symbol, Address), // persistent: (pool_id, member) -> bool
+    PoolMemberContribution(Symbol, Address), // persistent: (pool_id, member) -> i128
     PoolGateToken(Symbol), // persistent: pool_id -> Address
     PoolGateMinBalance(Symbol), // persistent: pool_id -> i128
     PoolWithdrawalTimelock(Symbol), // persistent: pool_id -> u64 timelock seconds
@@ -217,12 +218,23 @@ pub struct Profile {
 }
 
 #[contracttype]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pool {
     pub token: Address,
     pub balance: i128,
     pub admins: Vec<Address>,
     pub threshold: u32,
+    pub max_member_contribution: Option<i128>,
+}
+
+/// Pool state paired with a specific member's cumulative contribution and
+/// remaining contribution headroom (if the pool enforces a per-member cap).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolMemberInfo {
+    pub pool: Pool,
+    pub member_contribution: i128,
+    pub remaining_headroom: Option<i128>,
 }
 
 #[contracttype]
@@ -3390,6 +3402,31 @@ impl LinkoraContract {
         gate_token: Option<Address>,
         min_balance: i128,
     ) {
+        Self::create_pool_internal(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            gate_token,
+            min_balance,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_pool_internal(
+        env: Env,
+        admin: Address,
+        pool_id: Symbol,
+        token: Address,
+        initial_admins: Vec<Address>,
+        threshold: u32,
+        gate_token: Option<Address>,
+        min_balance: i128,
+        max_member_contribution: Option<i128>,
+    ) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
         admin.require_auth();
@@ -3409,6 +3446,10 @@ impl LinkoraContract {
             threshold > 0 && threshold <= initial_admins.len(),
             ContractError::InvalidThreshold
         );
+
+        if let Some(cap) = max_member_contribution {
+            validate_amount(&env, "max_member_contribution", cap);
+        }
 
         if let Some(ref gt) = gate_token {
             validate_non_default_address(&env, gt);
@@ -3431,6 +3472,7 @@ impl LinkoraContract {
                 balance: 0,
                 admins: initial_admins,
                 threshold,
+                max_member_contribution,
             },
         );
         Self::bump(&env, &key);
@@ -3519,6 +3561,10 @@ impl LinkoraContract {
         pool.balance = math::raise(&env, math::add(pool.balance, amount));
         env.storage().persistent().set(&key, &pool);
         Self::bump(&env, &key);
+        env.storage()
+            .persistent()
+            .set(&contrib_key, &new_contribution);
+        Self::bump(&env, &contrib_key);
 
         token::Client::new(&env, &token).transfer(
             &depositor,
