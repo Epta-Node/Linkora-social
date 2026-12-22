@@ -69,7 +69,7 @@ describe("attachPoolMonitoring", () => {
 
     expect(() => pool.emit("error", new Error("Connection terminated unexpectedly"))).not.toThrow();
     expect(logger.calls.error).toHaveLength(1);
-    const [logged, message] = logger.calls.error[0];
+    const [logged, message] = logger.calls.error[0]!;
     expect(message).toMatch(/idle client/);
     expect((logged as { service: string }).service).toBe("test-service");
   });
@@ -83,8 +83,8 @@ describe("attachPoolMonitoring", () => {
     pool.emit("remove");
 
     expect(logger.calls.info).toHaveLength(2);
-    expect(logger.calls.info[0][1]).toMatch(/connected/);
-    expect(logger.calls.info[1][1]).toMatch(/removed/);
+    expect(logger.calls.info[0]![1]).toMatch(/connected/);
+    expect(logger.calls.info[1]![1]).toMatch(/removed/);
   });
 
   it("does not start a stats timer by default", () => {
@@ -111,7 +111,7 @@ describe("attachPoolMonitoring", () => {
 
       jest.advanceTimersByTime(3500);
       expect(logger.calls.info).toHaveLength(3);
-      expect(logger.calls.info[0][1]).toMatch(/pool stats/);
+      expect(logger.calls.info[0]![1]).toMatch(/pool stats/);
 
       stop();
       jest.advanceTimersByTime(10_000);

@@ -1,28 +1,24 @@
-import express, { Request, Response, NextFunction } from "express";
-import helmet from "helmet";
 import { Pool } from "pg";
 import { Keypair, rpc as StellarRpc } from "@stellar/stellar-sdk";
 import * as ed from "@noble/ed25519";
 import { sha512 } from "@noble/hashes/sha512";
-import { randomUUID } from "crypto";
 import { encodeReport } from "./codec.js";
 import { Signer } from "./signer.js";
-import { fetchCreatorStats } from "./db.js";
+import { fetchCreatorStats, fetchDailyCreatorTips } from "./db.js";
 import { submitAttestation } from "./submitter.js";
 import { AnalyticsReport, SignedAttestation } from "./types.js";
 import { logger } from "./logger.js";
-import { rateLimiter, initRateLimiter } from "./middleware/rate-limiter.js";
-import { loadRateLimitConfig, dbPoolConfig } from "./config.js";
+import { initRateLimiter } from "./middleware/rate-limiter.js";
+import { loadRateLimitConfig, dbPoolConfig, oracleCronConfig } from "./config.js";
 import { attachPoolMonitoring } from "./db-pool-monitor.js";
-import { createHealthRouter } from "./routes/health.js";
-import { createAdminRouter } from "./routes/admin.js";
-import { createEarningsRouter } from "./routes/earnings.js";
-import { createLeaderboardRouter } from "./routes/leaderboard.js";
-import { validateParams } from "./middleware/validate.js";
 import { AttestationCache } from "./attestation-cache.js";
 import { createKeystore, Keystore } from "./secrets.js";
-import { z } from "zod";
-import { notFoundError, isAppError } from "@linkora/types/src/errors.js";
+import { createOracleApp } from "./app.js";
+import {
+  CronRecoveryScheduler,
+  CronWindow,
+  PostgresCronRunStateStore,
+} from "./cron-recovery.js";
 
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 
@@ -103,10 +99,6 @@ oracleSigner.onRotate((fingerprint) => {
 });
 
 let lastWindowEnd = BigInt(0);
-
-function generateRequestId(): string {
-  return randomUUID();
-}
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -337,10 +329,6 @@ async function scheduleLoop(currentLedger: bigint): Promise<void> {
   }
 }
 
-const app = express();
-app.use(helmet());
-app.use(express.json());
-app.set("trust proxy", 1); // trust first proxy
 const startTime = Date.now();
 
 let started = false;
@@ -353,111 +341,17 @@ function markStarted(): void {
   startedAt = new Date().toISOString();
 }
 
-function requestIdMiddleware(req: Request, _res: Response, next: NextFunction): void {
-  const existing = req.headers["x-request-id"];
-  const raw = Array.isArray(existing) ? existing[0] : existing;
-  const id = (typeof raw === "string" ? raw : null) ?? generateRequestId();
-  req.requestId = id;
-  next();
-}
-
-// ── Health endpoints ──────────────────────────────────────────────────────────
-// Liveness / readiness / startup probes — see routes/health.ts for details.
-
-app.use(requestIdMiddleware);
-
-app.use(
-  createHealthRouter({
-    db,
-    rpcUrl: SOROBAN_RPC_URL,
-    startTime,
-    isStarted: () => started,
-    startedAt: () => startedAt,
-    isShuttingDown: () => shuttingDown,
-  })
-);
-
-// Per-IP rate limiting applied to attestation-serving endpoints. See
-// services/analytics-oracle/src/middleware/rate-limiter.ts and config.ts.
-app.use(rateLimiter);
-
-const creatorParamsSchema = z.object({
-  creator: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar address format"),
-});
-
-app.get("/attestations/:creator", validateParams(creatorParamsSchema), (req, res) => {
-  const { creator } = req.params;
-  const att = attestationCache.get(creator as string);
-  if (!att) {
-    const err = notFoundError("no attestation found for this creator");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    res.status(err.statusCode).json(err.toJSON((req as any).requestId));
-    return;
-  }
-
-  res.json({
-    oracleName: att.oracleName,
-    signerKey: att.signerKey,
-    keyVersion: att.keyVersion,
-    rotationEpoch: att.rotationEpoch,
-    reportHash: att.reportHash,
-    reportCbor: att.reportCbor.toString("hex"),
-    signature: att.signature.toString("hex"),
-    txHash: att.txHash,
-    submittedAt: att.submittedAt,
-    report: {
-      version: att.report.version,
-      creator: Buffer.from(att.report.creator).toString("hex"),
-      windowStart: att.report.windowStart.toString(),
-      windowEnd: att.report.windowEnd.toString(),
-      totalTips: att.report.totalTips.toString(),
-      postCount: att.report.postCount.toString(),
-      followerDelta: att.report.followerDelta.toString(),
-      uniqueTippers: att.report.uniqueTippers,
-    },
-  });
-});
-
-app.get("/metrics/cache", (_req, res) => {
-  res.json(attestationCache.getStats());
-});
-
-// ── Creator earnings dashboard ────────────────────────────────────────────────
-// GET /analytics/creators/:accountId/earnings — see routes/earnings.ts
-
-app.use("/analytics", createEarningsRouter(db));
-app.use("/analytics", createLeaderboardRouter(db));
-
-// ── Admin endpoints ───────────────────────────────────────────────────────────
-// Authenticated key-rotation API. Only reachable with a valid ADMIN_SECRET.
-
-app.use(
-  createAdminRouter({
-    signer: oracleSigner,
-    keystore,
-    invalidateCache: (fingerprint) => attestationCache.setSignerId(fingerprint),
-    isReady: () => started,
-    submitManualAttestation,
-  })
-);
-
-// ── Bootstrap ─────────────────────────────────────────────────────────────────
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
-app.use((err: Error, req: any, res: Response, _next: NextFunction): void => {
-  logger.error({ requestId: req.requestId, err }, "Unhandled error");
-
-  const statusCode = isAppError(err) ? err.statusCode : 500;
-  const code = isAppError(err) ? err.code : "INTERNAL_ERROR";
-  const message = process.env.NODE_ENV === "development" ? err.message : "Internal server error";
-
-  res.status(statusCode).json({
-    error: {
-      code,
-      message,
-      requestId: req.requestId,
-    },
-  });
+const app = createOracleApp({
+  db,
+  rpcUrl: SOROBAN_RPC_URL,
+  startTime,
+  isStarted: () => started,
+  startedAt: () => startedAt,
+  isShuttingDown: () => shuttingDown,
+  attestationCache,
+  signer: oracleSigner,
+  keystore,
+  submitManualAttestation,
 });
 
 async function main(): Promise<void> {
@@ -484,6 +378,7 @@ async function main(): Promise<void> {
   });
 
   let pollInterval: ReturnType<typeof setInterval> | null = null;
+  let dailyStatsInterval: ReturnType<typeof setInterval> | null = null;
   // Promise for the window tick currently in flight, so shutdown can wait for
   // in-progress attestation submissions to complete before closing resources.
   let currentTick: Promise<void> = Promise.resolve();
@@ -507,11 +402,15 @@ async function main(): Promise<void> {
     forceExitTimer.unref();
 
     try {
-      // 1. Stop scheduling new window ticks and cache stats logging.
+      // 1. Stop scheduling new window ticks, daily cron ticks, and cache stats logging.
       attestationCache.stopStatsLogging();
       if (pollInterval !== null) {
         clearInterval(pollInterval);
         pollInterval = null;
+      }
+      if (dailyStatsInterval !== null) {
+        clearInterval(dailyStatsInterval);
+        dailyStatsInterval = null;
       }
 
       // 2. Stop accepting new HTTP connections and drain existing ones.
@@ -581,6 +480,46 @@ async function main(): Promise<void> {
 
   await runTick();
   pollInterval = setInterval(() => void runTick(), pollMs);
+
+  // Start daily creator stats cron with missed-run recovery (#2089).
+  if (isCronEnabled()) {
+    const cron = getCronExpression();
+    const dailyStatsStore = new PostgresCronRunStateStore(db);
+    const dailyStatsScheduler = new CronRecoveryScheduler({
+      jobName: "daily-creator-stats",
+      intervalMs: oracleCronConfig.intervalMs,
+      maxCatchUpDepth: oracleCronConfig.maxCatchUpDepth,
+      store: dailyStatsStore,
+      executeWindow: runDailyStatsWindow,
+    });
+
+    logger.info(
+      {
+        cron,
+        intervalMs: oracleCronConfig.intervalMs,
+        maxCatchUpDepth: oracleCronConfig.maxCatchUpDepth,
+      },
+      "Daily stats job enabled; checking for missed runs on startup"
+    );
+
+    try {
+      const recovery = await dailyStatsScheduler.recoverOnStartup();
+      if (recovery.executed.length === 0 && (await dailyStatsStore.getLastSuccessfulRun("daily-creator-stats")) === null) {
+        await dailyStatsScheduler.runScheduledTick();
+      }
+    } catch (err) {
+      logger.error({ err }, "Daily stats startup recovery failed");
+    }
+
+    dailyStatsInterval = setInterval(() => {
+      void dailyStatsScheduler.runScheduledTick().catch((innerErr) => {
+        logger.error({ err: innerErr }, "Daily stats job iteration failed");
+      });
+    }, oracleCronConfig.intervalMs);
+    dailyStatsInterval.unref();
+  } else {
+    logger.info("Daily stats job disabled (DAILY_STATS_CRON set to 'off')");
+  }
 }
 
 main().catch((err) => {
@@ -592,13 +531,16 @@ main().catch((err) => {
 
 // ── Daily creator stats job ───────────────────────────────────────────────
 //
-// Runs once per day (configurable cron schedule, default 00:00 UTC) to
-// aggregate tips from the past 24 hours per creator and submit a
-// Soroban `update_creator_stats` transaction.
+// Runs on a configurable interval/cron (default 24h) to aggregate tips per
+// creator over contiguous [windowStartMs, windowEndMs) windows and submit
+// attestations on chain. On startup, CronRecoveryScheduler detects any missed
+// windows since `oracle_cron_state.last_successful_run_at` and executes
+// bounded catch-up runs up to ORACLE_MAX_CATCHUP_RUNS (#2089).
 //
 // Environment variables:
-//   DAILY_STATS_CRON — cron expression (e.g. "0 0 * * *") or "off" to disable.
-//   DAILY_STATS_INTERVAL_MS — polling interval in ms when not using cron.
+//   DAILY_STATS_CRON        — cron expression (e.g. "0 0 * * *") or "off" to disable.
+//   DAILY_STATS_INTERVAL_MS — window / tick interval in ms (default 24h).
+//   ORACLE_MAX_CATCHUP_RUNS — max missed runs to catch up on startup (default 7).
 
 function isCronEnabled(): boolean {
   const cron = process.env["DAILY_STATS_CRON"] ?? "0 0 * * *";
@@ -609,72 +551,41 @@ function getCronExpression(): string {
   return process.env["DAILY_STATS_CRON"] ?? "0 0 * * *";
 }
 
-async function runDailyStatsJob(): Promise<void> {
-  const cron = getCronExpression();
-  if (cron === "off") {
-    logger.info("Daily stats job is disabled via DAILY_STATS_CRON=off");
-    return;
-  }
-  logger.info({ cron }, "Running daily creator stats job");
+async function runDailyStatsWindow(window: CronWindow): Promise<void> {
+  const windowStartDate = new Date(window.windowStartMs);
+  const windowEndDate = new Date(window.windowEndMs);
 
-  try {
-    // Fetch all creators from the posts table
-    const { rows: allCreators } = await db.query<
-      { author: string; post_count: number }
-    >(`SELECT DISTINCT author FROM posts WHERE deleted_at IS NULL`);
+  logger.info(
+    {
+      cron: getCronExpression(),
+      windowStart: windowStartDate.toISOString(),
+      windowEnd: windowEndDate.toISOString(),
+      isCatchUp: window.isCatchUp,
+    },
+    "Running daily creator stats window"
+  );
 
-  const creatorAddresses: string[] = allCreators.map((r) => r.author);
-
-  // For each creator, aggregate tips from the past 24 hours
-  const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-  const creatorUpdates: Array<{
-    creatorAddress: string;
-    tipsReceived: string;
-    tipCount: number;
-  }> = [];
-
-  for (const creatorAddress of creatorAddresses) {
-    const { rows } = await db.query<
-      { total: string; count: string }
-    >(
-      `SELECT
-         COALESCE(SUM(t.amount), 0) AS total,
-         COUNT(t.id) AS count
-       FROM tips t
-       JOIN posts p ON p.id = t.post_id
-       WHERE p.author = $1
-         AND p.deleted_at IS NULL
-         AND t.created_at >= $2`,
-      [creatorAddress, twentyFourHoursAgo]
-    );
-
-    const totalTips = rows[0]?.total ?? "0";
-    const tipCount = Number(rows[0]?.count ?? "0");
-
-    creatorUpdates.push({
-      creatorAddress,
-      tipsReceived: totalTips,
-      tipCount,
-    });
-  }
+  const creatorUpdates = await fetchDailyCreatorTips(db, windowStartDate, windowEndDate);
 
   // Submit daily stats for each creator via Soroban
+  const windowStartBig = BigInt(window.windowStartMs);
+  const windowEndBig = BigInt(window.windowEndMs);
+
   for (const update of creatorUpdates) {
     try {
       const report: AnalyticsReport = {
         version: 1,
         creator: Keypair.fromPublicKey(update.creatorAddress).rawPublicKey(),
-        windowStart: BigInt(0), // daily stats use windowStart=0
-        windowEnd: BigInt(0),
+        windowStart: windowStartBig,
+        windowEnd: windowEndBig,
         totalTips: update.tipsReceived,
-        postCount: 0,
+        postCount: BigInt(0),
         followerDelta: BigInt(0),
-        uniqueTippers: BigInt(0),
+        uniqueTippers: update.tipCount,
       };
 
       const reportCbor = encodeReport(report);
-      const { signature, reportHash } = oracleSigner.signReport(reportCbor);
+      const { signature } = oracleSigner.signReport(reportCbor);
 
       const txHash = await submitAttestation(
         rpcServer,
@@ -685,15 +596,16 @@ async function runDailyStatsJob(): Promise<void> {
         signature,
         oracleSigner.keypair(),
         update.creatorAddress,
-        BigInt(0),
-        BigInt(0)
+        windowStartBig,
+        windowEndBig
       );
 
       logger.info(
         {
           creatorAddress: update.creatorAddress,
           txHash,
-          tipsReceived: update.tipsReceived,
+          tipsReceived: update.tipsReceived.toString(),
+          isCatchUp: window.isCatchUp,
         },
         "Daily creator stats attestation submitted"
       );
@@ -708,31 +620,12 @@ async function runDailyStatsJob(): Promise<void> {
     }
   }
 
-  logger.info("Daily creator stats job completed");
-} catch (err) {
-  logger.error({ err }, "Daily creator stats job failed");
-}
-
-// ── Start daily stats job on server boot ──────────────────────────────────
-if (isCronEnabled()) {
-  const cron = getCronExpression();
-  logger.info({ cron }, "Daily stats job enabled; will run on schedule");
-
-  // Simple polling-based scheduler when cron is used as a expression for
-  // next-run calculation (full cron libraries would require additional deps).
-  // For now, run immediately then re-queue based on the cron expression.
-  await runDailyStatsJob();
-
-  // Set up interval: 24h in ms, adjusted if a specific cron is provided.
-  // A proper cron parser would go here; 24h is the fallback.
-  const intervalMs = 24 * 60 * 60 * 1000;
-  const dailyStatsInterval = setInterval(async () => {
-    try {
-      await runDailyStatsJob();
-    } catch (innerErr) {
-      logger.error({ err: innerErr }, "Daily stats job iteration failed");
-    }
-  }, intervalMs);
-} else {
-  logger.info("Daily stats job disabled (DAILY_STATS_CRON not set or set to 'off')");
+  logger.info(
+    {
+      windowStart: windowStartDate.toISOString(),
+      windowEnd: windowEndDate.toISOString(),
+      isCatchUp: window.isCatchUp,
+    },
+    "Daily creator stats window completed"
+  );
 }
