@@ -5,10 +5,12 @@ import { useRouter } from "expo-router";
 import { MiniAppIcon, MiniApp } from "../../components/MiniAppIcon";
 import { EmptyState } from "../../components/EmptyState";
 import { useInstalledApps } from "../../mini-apps/store";
+import { useI18n } from "../../i18n";
 
 export default function MiniAppsScreen() {
   const router = useRouter();
   const { apps, uninstall } = useInstalledApps();
+  const { t } = useI18n();
 
   const handlePress = useCallback(
     (app: MiniApp) => {
@@ -21,16 +23,20 @@ export default function MiniAppsScreen() {
 
   const handleLongPress = useCallback(
     (app: MiniApp) => {
-      Alert.alert(`Uninstall ${app.name}?`, "This will remove the mini app from your launcher.", [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Uninstall",
-          style: "destructive",
-          onPress: () => uninstall(app.id),
-        },
-      ]);
+      Alert.alert(
+        t("miniApps.uninstallTitle", { name: app.name }),
+        t("miniApps.uninstallMessage"),
+        [
+          { text: t("common.cancel"), style: "cancel" },
+          {
+            text: t("miniApps.uninstall"),
+            style: "destructive",
+            onPress: () => uninstall(app.id),
+          },
+        ]
+      );
     },
-    [uninstall]
+    [uninstall, t]
   );
 
   return (
@@ -46,9 +52,9 @@ export default function MiniAppsScreen() {
       )}
       ListEmptyComponent={
         <EmptyState
-          title="No Mini Apps"
-          description="Discover and install mini apps to enhance your Linkora experience."
-          actionText="Browse Discovery"
+          title={t("miniApps.emptyTitle")}
+          description={t("miniApps.emptyDescription")}
+          actionText={t("miniApps.emptyAction")}
           onActionPress={() => router.push("/(tabs)/explore" as Parameters<typeof router.push>[0])}
         />
       }

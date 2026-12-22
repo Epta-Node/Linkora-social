@@ -12,8 +12,10 @@ mod errors;
 pub mod math;
 mod upgrade_hardening;
 mod validation;
+mod version;
 
 pub use errors::{ContractError, RentError};
+pub use version::{ContractVersion, STORAGE_LAYOUT_REVISION};
 
 use validation::{
     validate_address_list, validate_amount, validate_content, validate_gov_parameter,
@@ -28,12 +30,13 @@ use validation::{
 #[derive(Clone)]
 pub enum StorageKey {
     AuthorLastPost(Address),
-    Post(u64),                          // persistent: post_id -> Post
-    Profile(Address),                   // persistent: user -> Profile
+    Post(u64),                               // persistent: post_id -> Post
+    Profile(Address),                        // persistent: user -> Profile
     Following(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Followers(Address), // persistent: user -> Vec<Address> (LEGACY — kept for migration)
     Pool(Symbol),       // persistent: pool_id -> Pool
     PoolMember(Symbol, Address), // persistent: (pool_id, member) -> bool
+    PoolMemberContribution(Symbol, Address), // persistent: (pool_id, member) -> i128
     PoolGateToken(Symbol), // persistent: pool_id -> Address
     PoolGateMinBalance(Symbol), // persistent: pool_id -> i128
     PoolWithdrawalTimelock(Symbol), // persistent: pool_id -> u64 timelock seconds
@@ -111,6 +114,8 @@ const PROFILE_CREATED_CT: Symbol = symbol_short!("PROF_CT");
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const TREASURY: Symbol = symbol_short!("TREASURY");
 const FEE_BPS: Symbol = symbol_short!("FEE_BPS");
+const PENDING_ADMIN: Symbol = symbol_short!("PEND_ADM");
+const PENDING_ADMIN_EXPIRY: Symbol = symbol_short!("PEND_EXP");
 const INITIALIZED: Symbol = symbol_short!("INIT");
 const TIP_COOLDOWN_WINDOW: Symbol = symbol_short!("TIP_CD_W");
 pub const DEFAULT_MIN_POST_INTERVAL_SECONDS: u64 = 10;
@@ -143,6 +148,10 @@ const LEDGER_THRESHOLD: u32 = 535_000 - 100;
 
 const TIP_COOLDOWN_LEDGERS: u32 = 17_280;
 
+/// How long a proposed two-step admin transfer remains valid before expiring
+/// (~30 days at 5s/ledger). After this window the pending candidate lapses.
+const PENDING_ADMIN_TIMEOUT_LEDGERS: u32 = 518_400;
+
 /// Default timelock for the hardening upgrade ceremony (~1 day).
 const DEFAULT_UPGRADE_TIMELOCK_LEDGERS: u32 = 17_280;
 const MAX_UPGRADE_TIMELOCK_LEDGERS: u32 = MAX_GOV_TIME_LOCK_LEDGERS;
@@ -167,6 +176,8 @@ const MAX_BATCH_FOLLOW_SIZE: u32 = 10;
 const MAX_BATCH_TIP_SIZE: u32 = 10;
 /// Maximum raw post IDs scanned by `get_recent_posts` in one call.
 const MAX_RECENT_SCAN: u32 = 500;
+/// Maximum number of persistent storage keys accepted by one rent-bump call.
+const MAX_STORAGE_BUMP_BATCH_SIZE: u32 = 50;
 const MAX_CREDENTIAL_PROOF_DEPTH: u32 = 20;
 
 /// Maximum number of graph edges inspected by `get_suggested_follows` in one
@@ -217,12 +228,23 @@ pub struct Profile {
 }
 
 #[contracttype]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pool {
     pub token: Address,
     pub balance: i128,
     pub admins: Vec<Address>,
     pub threshold: u32,
+    pub max_member_contribution: Option<i128>,
+}
+
+/// Pool state paired with a specific member's cumulative contribution and
+/// remaining contribution headroom (if the pool enforces a per-member cap).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolMemberInfo {
+    pub pool: Pool,
+    pub member_contribution: i128,
+    pub remaining_headroom: Option<i128>,
 }
 
 #[contracttype]
@@ -452,6 +474,32 @@ pub struct GovConfig {
     /// Proposal expiry window in ledgers from creation (Issue #1663).
     /// Prevents proposals from being executed indefinitely.
     pub proposal_expiry_ledgers: u32,
+}
+
+/// Every governance-tunable value in one struct, returned by
+/// `gov_get_all_config` (Issue #2012) so clients can read the whole
+/// configuration in a single RPC call. Each field reads the same storage slot,
+/// with the same default, as the matching individual getter.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct GovSettings {
+    /// `false` until `gov_init_config` runs. While `false`, every field of
+    /// `gov` is zero and `gov_get_config` panics.
+    pub gov_configured: bool,
+    /// Proposal rules, as returned by `gov_get_config`. Holds the
+    /// `GovQuorum`, `GovTimeLock` and `GovVoteWindow` parameters.
+    pub gov: GovConfig,
+    /// Protocol fee in basis points (`get_fee_bps`; `GovParameter::FeeBps`).
+    pub fee_bps: u32,
+    /// Fee recipient (`get_treasury`; `GovParameter::Treasury`).
+    pub treasury: Option<Address>,
+    /// Tip cooldown in ledgers (`get_tip_cooldown_window`;
+    /// `GovParameter::TipCooldownWindow`).
+    pub tip_cooldown_window: u32,
+    /// Share of the author's creator-token balance slashed when moderation
+    /// removes their post, in basis points
+    /// (`GovParameter::ModerationSlashBps`; no individual getter).
+    pub moderation_slash_bps: u32,
 }
 
 #[contracttype]
@@ -1114,6 +1162,38 @@ pub struct RoleRevokedEvent {
     pub sender: Address,
 }
 
+// ── Admin transfer events (Issue #2019) ─────────────────────────────────
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminProposedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub proposer: Address,
+    pub proposed_admin: Address,
+    pub expiry_ledger: u32,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminAcceptedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub new_admin: Address,
+    pub sender: Address,
+}
+
+#[contractevent]
+#[derive(Clone)]
+pub struct AdminRevokedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub sender: Address,
+}
+
 #[contractevent]
 #[derive(Clone)]
 pub struct GovProposalCreatedEvent {
@@ -1530,6 +1610,131 @@ impl LinkoraContract {
     pub fn has_role(env: Env, account: Address, role: Role) -> bool {
         validate_non_default_address(&env, &account);
         Self::has_role_internal(&env, &account, role)
+    }
+
+    // ── Admin transfer (two-step, Issue #2019) ────────────────────────────
+
+    /// Returns the current active admin (the `ADMIN` instance slot set at
+    /// `initialize`). Used to assert that proposing a transfer does not by
+    /// itself change the active admin.
+    pub fn get_admin(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get::<Symbol, Address>(&ADMIN)
+            .unwrap_or_else(|| env.current_contract_address())
+    }
+
+    /// Returns the pending admin candidate, if a two-step transfer is
+    /// currently proposed and not yet expired.
+    pub fn get_pending_admin(env: Env) -> Option<Address> {
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        let expiry: u32 = env
+            .storage()
+            .instance()
+            .get(&PENDING_ADMIN_EXPIRY)
+            .unwrap_or(0);
+        match pending {
+            Some(admin) if env.ledger().sequence() <= expiry => Some(admin),
+            _ => None,
+        }
+    }
+
+    /// Propose a new admin (step 1 of a two-step admin transfer).
+    ///
+    /// The caller must hold the Admin role. Proposing records a pending
+    /// candidate plus an expiry, but does NOT change the active admin. The
+    /// pending candidate must call `accept_admin` before the timeout to
+    /// finalize the transfer. A second proposal overwrites the pending
+    /// candidate.
+    pub fn propose_admin(env: Env, admin: Address, proposed_admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        validate_non_default_address(&env, "proposed_admin", &proposed_admin);
+        Self::require_role(&env, &admin, Role::Admin);
+        require_with_error!(
+            &env,
+            proposed_admin != admin,
+            "proposed admin must differ from the current admin"
+        );
+        let expiry_ledger = env.ledger().sequence() + PENDING_ADMIN_TIMEOUT_LEDGERS;
+        env.storage()
+            .instance()
+            .set(&PENDING_ADMIN, &proposed_admin);
+        env.storage()
+            .instance()
+            .set(&PENDING_ADMIN_EXPIRY, &expiry_ledger);
+        AdminProposedEvent {
+            version: EVENT_VERSION,
+            proposer: admin,
+            proposed_admin,
+            expiry_ledger,
+        }
+        .publish(&env);
+    }
+
+    /// Accept a pending admin transfer (step 2). Only the pending admin may
+    /// call this. Finalizes the transfer by installing the pending admin as
+    /// the active admin and clearing the pending state. Rejects when there is
+    /// no pending transfer, the caller is not the pending admin, or the
+    /// transfer has expired.
+    pub fn accept_admin(env: Env, admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        require_with_error!(
+            &env,
+            pending.is_some(),
+            "no pending admin transfer to accept"
+        );
+        let pending = pending.unwrap();
+        require_with_error!(
+            &env,
+            pending == admin,
+            "only the pending admin can accept the transfer"
+        );
+        let expiry: u32 = env
+            .storage()
+            .instance()
+            .get(&PENDING_ADMIN_EXPIRY)
+            .unwrap_or(0);
+        require_with_error!(
+            &env,
+            env.ledger().sequence() <= expiry,
+            "the pending admin transfer has expired"
+        );
+        env.storage().instance().remove(&PENDING_ADMIN);
+        env.storage().instance().remove(&PENDING_ADMIN_EXPIRY);
+        env.storage().instance().set(&ADMIN, &admin);
+        AdminAcceptedEvent {
+            version: EVENT_VERSION,
+            sender: admin.clone(),
+            new_admin: admin,
+        }
+        .publish(&env);
+    }
+
+    /// Revoke (cancel) a pending admin transfer. Only an admin may call this.
+    /// Clears the pending state without changing the active admin.
+    pub fn revoke_admin(env: Env, admin: Address) {
+        Self::bump_instance(&env);
+        admin.require_auth();
+        validate_non_default_address(&env, "admin", &admin);
+        Self::require_role(&env, &admin, Role::Admin);
+        let pending: Option<Address> = env.storage().instance().get::<_, Address>(&PENDING_ADMIN);
+        require_with_error!(
+            &env,
+            pending.is_some(),
+            "no pending admin transfer to revoke"
+        );
+        env.storage().instance().remove(&PENDING_ADMIN);
+        env.storage().instance().remove(&PENDING_ADMIN_EXPIRY);
+        AdminRevokedEvent {
+            version: EVENT_VERSION,
+            sender: admin,
+        }
+        .publish(&env);
     }
 
     // ── Profiles ──────────────────────────────────────────────────────────────
@@ -3485,6 +3690,31 @@ impl LinkoraContract {
         gate_token: Option<Address>,
         min_balance: i128,
     ) {
+        Self::create_pool_internal(
+            env,
+            admin,
+            pool_id,
+            token,
+            initial_admins,
+            threshold,
+            gate_token,
+            min_balance,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_pool_internal(
+        env: Env,
+        admin: Address,
+        pool_id: Symbol,
+        token: Address,
+        initial_admins: Vec<Address>,
+        threshold: u32,
+        gate_token: Option<Address>,
+        min_balance: i128,
+        max_member_contribution: Option<i128>,
+    ) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
         admin.require_auth();
@@ -3504,6 +3734,10 @@ impl LinkoraContract {
             threshold > 0 && threshold <= initial_admins.len(),
             ContractError::InvalidThreshold
         );
+
+        if let Some(cap) = max_member_contribution {
+            validate_amount(&env, "max_member_contribution", cap);
+        }
 
         if let Some(ref gt) = gate_token {
             validate_non_default_address(&env, gt);
@@ -3526,6 +3760,7 @@ impl LinkoraContract {
                 balance: 0,
                 admins: initial_admins,
                 threshold,
+                max_member_contribution,
             },
         );
         Self::bump(&env, &key);
@@ -3614,6 +3849,10 @@ impl LinkoraContract {
         pool.balance = math::raise(&env, math::add(pool.balance, amount));
         env.storage().persistent().set(&key, &pool);
         Self::bump(&env, &key);
+        env.storage()
+            .persistent()
+            .set(&contrib_key, &new_contribution);
+        Self::bump(&env, &contrib_key);
 
         token::Client::new(&env, &token).transfer(
             &depositor,
@@ -4326,6 +4565,19 @@ impl LinkoraContract {
             .unwrap_or(DEFAULT_UPGRADE_TIMELOCK_LEDGERS)
     }
 
+    /// Version metadata of the deployed Wasm (Issue #2011).
+    ///
+    /// Returns the crate's semantic version (from `Cargo.toml`) and the
+    /// storage layout revision this build expects. Both are compile-time
+    /// constants: the call reads no storage, needs no auth, and works before
+    /// `initialize`. Clients should compare `layout_revision` with the value
+    /// they were built against and refuse to decode stored data on a
+    /// mismatch. This is distinct from `ContractState.version`, which counts
+    /// upgrades performed on this instance.
+    pub fn get_contract_version(env: Env) -> ContractVersion {
+        ContractVersion::current(&env)
+    }
+
     // ── Governance ────────────────────────────────────────────────────────────
 
     pub fn gov_init_config(
@@ -4387,6 +4639,40 @@ impl LinkoraContract {
             .unwrap_or_else(|| env.panic_with_error(ContractError::GovernanceNotConfigured));
         Self::bump(&env, &key);
         config
+    }
+
+    /// Every governance-tunable value in one call (Issue #2012).
+    ///
+    /// Read-only and unauthenticated. Unlike `gov_get_config` it does not
+    /// panic before `gov_init_config`: `gov_configured` is `false` and `gov`
+    /// is all zeros instead. The individual getters are unchanged and return
+    /// the same values as the matching fields here.
+    pub fn gov_get_all_config(env: Env) -> GovSettings {
+        let key = StorageKey::GovConfig;
+        let stored: Option<GovConfig> = env.storage().persistent().get(&key);
+        let gov_configured = stored.is_some();
+        if gov_configured {
+            Self::bump(&env, &key);
+        }
+        GovSettings {
+            gov_configured,
+            gov: stored.unwrap_or(GovConfig {
+                quorum: 0,
+                time_lock_ledgers: 0,
+                vote_window_ledgers: 0,
+                quorum_decay_rate_bps: 0,
+                quorum_floor: 0,
+                proposal_expiry_ledgers: 0,
+            }),
+            fee_bps: Self::get_fee_bps(env.clone()),
+            treasury: Self::get_treasury(env.clone()),
+            tip_cooldown_window: Self::get_tip_cooldown_window(env.clone()),
+            moderation_slash_bps: env
+                .storage()
+                .instance()
+                .get(&MODERATION_SLASH_BPS)
+                .unwrap_or(0u32),
+        }
     }
 
     pub fn gov_propose(
@@ -6760,6 +7046,34 @@ impl LinkoraContract {
             (Self::get_pause_mask(env) & pause_bit(module)) == 0,
             ContractError::ContractPaused
         );
+    }
+
+    /// Extend the TTL of a bounded batch of persistent storage entries.
+    ///
+    /// Returns one boolean per input key, in input order: `true` means the
+    /// persistent entry existed and its TTL was extended; `false` means it
+    /// was absent (or is not in persistent storage) and was skipped. This is
+    /// permissionless and charges no application-level fee; callers pay only the
+    /// network's intrinsic transaction costs.
+    ///
+    /// Empty batches are a no-op. Batches larger than 50 keys are rejected.
+    pub fn bump_storage_entries(env: Env, keys: Vec<StorageKey>) -> Vec<bool> {
+        Self::bump_instance(&env);
+        Self::bump_instance(&env);
+        assert!(
+            keys.len() <= MAX_STORAGE_BUMP_BATCH_SIZE,
+            "batch size must not exceed 50"
+        );
+
+        let mut results = Vec::new(&env);
+        for key in keys.iter() {
+            let exists = env.storage().persistent().has(&key);
+            if exists {
+                Self::bump(&env, &key);
+            }
+            results.push_back(exists);
+        }
+        results
     }
 
     /// Extend the TTL of a persistent entry after every write and on every

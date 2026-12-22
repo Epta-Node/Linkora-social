@@ -14,6 +14,7 @@ import { useWallet } from "../hooks/useWallet";
 import { parseDeepLink } from "../utils/deepLinks";
 import { HeaderActions } from "./(tabs)/_layout";
 import { ThemeProvider, useTheme } from "../theme/useTheme";
+import { I18nProvider, useI18n } from "../i18n";
 
 /**
  * Expo Router / React Navigation linking configuration.
@@ -69,6 +70,7 @@ function RootNavigator() {
   const { address, connected } = useWallet();
   const { isOffline } = useNetwork();
   const { theme } = useTheme();
+  const { t } = useI18n();
 
   useEffect(() => {
     let isMounted = true;
@@ -134,14 +136,19 @@ function RootNavigator() {
       >
         {/* The tab navigator renders its own headers. */}
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        {/* First-launch walkthrough (#2075): full screen, no swipe-back. */}
+        <Stack.Screen
+          name="onboarding"
+          options={{ headerShown: false, gestureEnabled: false, animation: "fade" }}
+        />
         {/* Detail screens — pushed on top of the tabs, with a back button. */}
-        <Stack.Screen name="connect" options={{ title: "Connect Wallet" }} />
-        <Stack.Screen name="wallet/scan" options={{ title: "Scan WalletConnect QR" }} />
-        <Stack.Screen name="wallet/qr" options={{ title: "WalletConnect QR" }} />
+        <Stack.Screen name="connect" options={{ title: t("screens.connect") }} />
+        <Stack.Screen name="wallet/scan" options={{ title: t("screens.walletScan") }} />
+        <Stack.Screen name="wallet/qr" options={{ title: t("screens.walletQr") }} />
         <Stack.Screen
           name="post/[id]"
           options={{
-            title: "Post",
+            title: t("screens.post"),
             gestureEnabled: true,
             gestureDirection: "horizontal",
             fullScreenGestureEnabled: false,
@@ -149,13 +156,13 @@ function RootNavigator() {
             animationDuration: 250,
           }}
         />
-        <Stack.Screen name="mini-app/[id]" options={{ title: "Mini App" }} />
-        <Stack.Screen name="mini-app/create-post" options={{ title: "Create Post" }} />
-        <Stack.Screen name="profile/[address]" options={{ title: "Profile" }} />
-        <Stack.Screen name="pool/[id]" options={{ title: "Pool" }} />
-        <Stack.Screen name="pools/[id]" options={{ title: "Pool" }} />
-        <Stack.Screen name="dm/[address]" options={{ title: "Direct Message" }} />
-        <Stack.Screen name="dm/index" options={{ title: "Messages" }} />
+        <Stack.Screen name="mini-app/[id]" options={{ title: t("screens.miniApp") }} />
+        <Stack.Screen name="mini-app/create-post" options={{ title: t("screens.createPost") }} />
+        <Stack.Screen name="profile/[address]" options={{ title: t("screens.profile") }} />
+        <Stack.Screen name="pool/[id]" options={{ title: t("screens.pool") }} />
+        <Stack.Screen name="pools/[id]" options={{ title: t("screens.pool") }} />
+        <Stack.Screen name="dm/[address]" options={{ title: t("screens.directMessage") }} />
+        <Stack.Screen name="dm/index" options={{ title: t("screens.messages") }} />
       </Stack>
     </>
   );
@@ -164,13 +171,15 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <ThemeProvider>
-      <NetworkProvider>
-        <WalletProvider>
-          <ToastProvider>
-            <RootNavigator />
-          </ToastProvider>
-        </WalletProvider>
-      </NetworkProvider>
+      <I18nProvider>
+        <NetworkProvider>
+          <WalletProvider>
+            <ToastProvider>
+              <RootNavigator />
+            </ToastProvider>
+          </WalletProvider>
+        </NetworkProvider>
+      </I18nProvider>
     </ThemeProvider>
   );
 }
