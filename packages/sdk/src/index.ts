@@ -20,6 +20,8 @@ export * from "./dm/index.js";
 export * from "./signers/freighter.js";
 export * from "./events/parser.js";
 export * from "./tx-builder.js";
+export * from "./tx-fees.js";
+export * from "./queue-storage.js";
 export * from "./queue.js";
 export * from "./classic.js";
 export * from "./submit.js";

@@ -278,6 +278,10 @@ export interface TransactionQueueConfig {
    * unconfirmed transactions.
    */
   persistence?: QueuePersistence;
+  /** When true (default with persistence), load persisted pending entries on construction. */
+  rehydrate?: boolean;
+  /** Max age for restored entries (ms). Older snapshots are ignored by storage; this is an extra guard. */
+  maxAgeMs?: number;
 }
 
 /**
@@ -321,6 +325,8 @@ export class TransactionQueue {
   private readonly logger?: RetryLogger;
   private readonly random: () => number;
   private readonly persistence?: QueuePersistence;
+  private readonly maxAgeMs: number;
+  private restorePromise: Promise<void> | null = null;
 
   /** Hashes of every successfully submitted (and confirmed) transaction, in step order. */
   private _submittedHashes: string[] = [];
@@ -345,6 +351,10 @@ export class TransactionQueue {
     this.logger = config.logger;
     this.random = config.random ?? Math.random;
     this.persistence = config.persistence;
+    this.maxAgeMs = config.maxAgeMs ?? 24 * 60 * 60 * 1000;
+    if (this.persistence && config.rehydrate !== false) {
+      this.restorePromise = this.restorePendingFromPersistence();
+    }
   }
 
   /** Current circuit-breaker state — `true` once the failure threshold is hit. */
@@ -400,8 +410,41 @@ export class TransactionQueue {
   enqueue(xdr: string, rollback?: QueueStep["rollback"], stepTimeoutMs?: number): this {
     this.steps.push({ xdr, rollback, stepTimeoutMs });
     this.stepStates.push({ xdr, status: "pending", stepTimeoutMs });
-    this.persistSnapshot();
+    void this.persistSnapshot();
     return this;
+  }
+
+  /** Pending queue entries (including restored ones) with their last known status. */
+  getPendingEntries(): ReadonlyArray<PersistedQueueStep> {
+    return this.stepStates.map((s) => ({ ...s }));
+  }
+
+  /** Wait for constructor-time rehydration to complete (when persistence is configured). */
+  async ready(): Promise<void> {
+    if (this.restorePromise) await this.restorePromise;
+  }
+
+  private async restorePendingFromPersistence(): Promise<void> {
+    if (!this.persistence) return;
+    try {
+      const state = await this.persistence.load();
+      if (!state || !Array.isArray(state.steps)) return;
+      const age = Date.now() - Number(state.savedAt ?? 0);
+      if (!Number.isFinite(age) || age > this.maxAgeMs) {
+        await this.persistence.clear().catch(() => undefined);
+        return;
+      }
+      // Restore only entries that were never submitted/confirmed; submitted ones need resume() reconciliation.
+      const restored = state.steps.filter((s) => s && (s.status === "pending" || s.status === "simulated"));
+      if (restored.length === 0) return;
+      for (const s of restored) {
+        this.steps.push({ xdr: s.xdr, stepTimeoutMs: s.stepTimeoutMs });
+        this.stepStates.push({ xdr: s.xdr, status: s.status ?? "pending", resourceFee: s.resourceFee, stepTimeoutMs: s.stepTimeoutMs });
+      }
+      await this.persistSnapshot();
+    } catch {
+      // ignore restore errors
+    }
   }
 
   /**
@@ -575,6 +618,7 @@ export class TransactionQueue {
    * ```
    */
   async run(opts: RunOptions = {}): Promise<void> {
+    await this.ready();
     const isDryRun = opts.dryRun ?? this.defaultDryRun;
     const skipSimulation = opts.skipSimulation ?? false;
     const runTimeoutMs = opts.stepTimeoutMs ?? this.defaultStepTimeoutMs;

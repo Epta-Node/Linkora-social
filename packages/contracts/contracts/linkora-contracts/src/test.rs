@@ -1009,6 +1009,19 @@ fn test_follow_and_unfollow() {
 }
 
 #[test]
+fn test_self_follow_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let alice = Address::generate(&env);
+
+    assert!(client.try_follow(&alice, &alice).is_err());
+    assert_eq!(client.get_following(&alice, &0, &10).len(), 0);
+    assert_eq!(client.get_followers(&alice, &0, &10).len(), 0);
+}
+
+#[test]
 fn test_block_prevents_follow() {
     let env = Env::default();
     env.mock_all_auths();
