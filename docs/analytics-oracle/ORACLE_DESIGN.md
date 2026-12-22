@@ -218,15 +218,17 @@ window, or `502` if submission fails.
 
 ## 4. HTTP API
 
-| Method | Path                                      | Auth                                | Purpose                                                            |
-| ------ | ----------------------------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| Method | Path                                      | Auth                                              | Purpose                                                            |
+| ------ | ----------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------ |
 | `GET`  | `/attestations/:creator`                  | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Latest cached attestation for a creator                            |
 | `GET`  | `/analytics/creators/:accountId/earnings` | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Creator earnings view from the database (see `routes/earnings.ts`) |
 | `GET`  | `/analytics/leaderboard/weekly`           | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Weekly top tippers leaderboard (see `routes/leaderboard.ts`)       |
+| `GET`  | `/analytics/leaderboard/creators/weekly`  | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Creators ranked by tips received in a UTC week (section 4.2)       |
+| `GET`  | `/analytics/leaderboard/creators/monthly` | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Creators ranked by tips received in a UTC month (section 4.2)      |
 | `GET`  | `/metrics/cache`                          | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Cache hit, miss and eviction counters                              |
-| `POST` | `/admin/rotate-key`                       | `ADMIN_SECRET`                      | Rotate the signing key (section 3.3)                               |
-| `POST` | `/admin/attest`                           | `ADMIN_SECRET`                      | Submit one attestation (section 3.4)                               |
-| `GET`  | `/health`, `/health/*`                    | None                                | Liveness, readiness and startup probes; not rate limited           |
+| `POST` | `/admin/rotate-key`                       | `ADMIN_SECRET`                                    | Rotate the signing key (section 3.3)                               |
+| `POST` | `/admin/attest`                           | `ADMIN_SECRET`                                    | Submit one attestation (section 3.4)                               |
+| `GET`  | `/health`, `/health/*`                    | None                                              | Liveness, readiness and startup probes; not rate limited           |
 
 ### 4.1 Read endpoint bearer token authentication
 
@@ -320,6 +322,47 @@ against `signerKey`. It should also confirm `signerKey` against the key the
 contract has registered, and that `txHash` is a successful on-chain transaction.
 An unknown creator, or one with no attestation in the current cache, returns `404`.
 
+### 4.2 Creator leaderboards
+
+`GET /analytics/leaderboard/creators/weekly` and `.../monthly` rank creators by
+the tips their posts received. Tips on deleted posts are not counted.
+
+| Query param | Default | Meaning                                                    |
+| ----------- | ------- | ---------------------------------------------------------- |
+| `limit`     | `20`    | Page size, 1–100                                           |
+| `offset`    | `0`     | Number of creators to skip                                 |
+| `date`      | today   | Any UTC day (`YYYY-MM-DD`) inside the wanted week or month |
+
+```json
+{
+  "period": "weekly",
+  "window_start": "2026-12-14T00:00:00.000Z",
+  "window_end": "2026-12-21T00:00:00.000Z",
+  "creators": [
+    {
+      "rank": 1,
+      "address": "G...",
+      "handle": "alice",
+      "total_tips": "3000000000",
+      "tip_count": 2,
+      "unique_tippers": 2
+    }
+  ],
+  "total": 1,
+  "limit": 20,
+  "offset": 0,
+  "has_more": false
+}
+```
+
+- **Windows** are UTC calendar periods. Weeks start on Monday and months on the
+  1st, both at 00:00. `window_start` is inclusive and `window_end` is exclusive.
+- **Order** is total tips, then tip count, then address, so equal creators keep
+  their place between pages. `rank` counts across all pages.
+- **`total_tips`** is in the token's smallest unit, as a decimal string.
+- **Empty periods** return `200` with `"creators": []` and `"total": 0`. Invalid
+  parameters return `400`.
+
 ---
 
 ## 5. Submission retries
@@ -386,8 +429,12 @@ limits staleness in normal operation.
 Each entry stores the signature, report bytes, report hash, transaction hash and
 the key fingerprint, so a cache hit returns the same material the chain accepted.
 
+Creator leaderboard pages use a second instance of the same cache class, with at
+most 500 pages and a 60-second TTL. Its key includes the window start, so a new
+week or month never serves the previous period's page.
+
 `GET /metrics/cache` reports hits, misses, evictions, size and the configured
-limits. The stats are also logged every 5 minutes.
+limits of the attestation cache. The stats are also logged every 5 minutes.
 
 Creators with no attestation in the current window get `404`, even if an earlier
 attestation exists on chain. Clients that need history should read the chain or a
@@ -432,29 +479,29 @@ see whether limits are shared.
 
 ## 8. Configuration
 
-| Variable                                                                                               | Default                      | Purpose                                                                         |
-| ------------------------------------------------------------------------------------------------------ | ---------------------------- | ------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                                                         | required                     | Source of creator statistics                                                    |
-| `SOROBAN_RPC_URL`                                                                                      | required                     | Ledger polling and transaction submission                                       |
-| `CONTRACT_ID`                                                                                          | required                     | Linkora contract address                                                        |
-| `ORACLE_NAME`                                                                                          | `default`                    | Symbol the contract stores the key under. Must match the `register_oracle` name |
-| `NETWORK_PASSPHRASE`                                                                                   | Test SDF Network             | Must match the RPC network                                                      |
-| `WINDOW_LEDGERS`                                                                                       | `1000`                       | Ledgers per window, and tick interval (× 5 s)                                   |
-| `DAILY_STATS_CRON`                                                                                     | `0 0 * * *`                  | Cron expression for daily creator stats job (`off` to disable)                  |
-| `DAILY_STATS_INTERVAL_MS`                                                                              | `86400000` (24 h)            | Window / tick interval for the daily creator stats job                          |
-| `ORACLE_MAX_CATCHUP_RUNS`                                                                              | `7`                          | Maximum missed cron runs to catch up on startup before warning and skipping     |
-| `PORT`                                                                                                 | `4000`                       | HTTP port                                                                       |
-| `SECRETS`                                                                                              | `env:ORACLE_PRIVATE_KEY_HEX` | Keystore source (section 3.1)                                                   |
-| `ADMIN_SECRET`                                                                                         | unset                        | Bearer token for admin routes. Admin disabled if unset                          |
+| Variable                                                                                               | Default                      | Purpose                                                                                                    |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                                         | required                     | Source of creator statistics                                                                               |
+| `SOROBAN_RPC_URL`                                                                                      | required                     | Ledger polling and transaction submission                                                                  |
+| `CONTRACT_ID`                                                                                          | required                     | Linkora contract address                                                                                   |
+| `ORACLE_NAME`                                                                                          | `default`                    | Symbol the contract stores the key under. Must match the `register_oracle` name                            |
+| `NETWORK_PASSPHRASE`                                                                                   | Test SDF Network             | Must match the RPC network                                                                                 |
+| `WINDOW_LEDGERS`                                                                                       | `1000`                       | Ledgers per window, and tick interval (× 5 s)                                                              |
+| `DAILY_STATS_CRON`                                                                                     | `0 0 * * *`                  | Cron expression for daily creator stats job (`off` to disable)                                             |
+| `DAILY_STATS_INTERVAL_MS`                                                                              | `86400000` (24 h)            | Window / tick interval for the daily creator stats job                                                     |
+| `ORACLE_MAX_CATCHUP_RUNS`                                                                              | `7`                          | Maximum missed cron runs to catch up on startup before warning and skipping                                |
+| `PORT`                                                                                                 | `4000`                       | HTTP port                                                                                                  |
+| `SECRETS`                                                                                              | `env:ORACLE_PRIVATE_KEY_HEX` | Keystore source (section 3.1)                                                                              |
+| `ADMIN_SECRET`                                                                                         | unset                        | Bearer token for admin routes. Admin disabled if unset                                                     |
 | `ORACLE_API_TOKENS`                                                                                    | unset                        | Comma-separated bearer tokens for oracle read endpoints (supports overlap + optional `@<ISO-8601>` expiry) |
-| `ORACLE_API_TOKEN`, `ORACLE_API_PREVIOUS_TOKEN`                                                        | unset                        | Primary and overlapping previous bearer tokens for oracle read endpoints        |
-| `ORACLE_API_TOKENS_FILE`                                                                               | unset                        | Mounted secret file of bearer tokens (auto-reloads on mtime change)             |
-| `REDIS_URL`                                                                                            | unset                        | Shared rate-limit store                                                         |
-| `ALLOW_IN_MEMORY_RATE_LIMIT`                                                                           | unset                        | Opt-out for single-replica production                                           |
-| `TRUSTED_PROXIES`                                                                                      | loopback and RFC 1918        | Proxy ranges allowed to set `X-Forwarded-For`                                   |
-| `SHUTDOWN_DRAIN_TIMEOUT_MS`                                                                            | `30000`                      | Drain window before forced exit                                                 |
-| `DB_POOL_MAX`, `DB_POOL_IDLE_TIMEOUT_MS`, `DB_POOL_CONNECTION_TIMEOUT_MS`, `DB_POOL_STATS_INTERVAL_MS` | `20`, `10000`, `5000`, `0`   | PostgreSQL pool                                                                 |
-| Cache and rate-limit variables                                                                         | see sections 5 and 7         |                                                                                 |
+| `ORACLE_API_TOKEN`, `ORACLE_API_PREVIOUS_TOKEN`                                                        | unset                        | Primary and overlapping previous bearer tokens for oracle read endpoints                                   |
+| `ORACLE_API_TOKENS_FILE`                                                                               | unset                        | Mounted secret file of bearer tokens (auto-reloads on mtime change)                                        |
+| `REDIS_URL`                                                                                            | unset                        | Shared rate-limit store                                                                                    |
+| `ALLOW_IN_MEMORY_RATE_LIMIT`                                                                           | unset                        | Opt-out for single-replica production                                                                      |
+| `TRUSTED_PROXIES`                                                                                      | loopback and RFC 1918        | Proxy ranges allowed to set `X-Forwarded-For`                                                              |
+| `SHUTDOWN_DRAIN_TIMEOUT_MS`                                                                            | `30000`                      | Drain window before forced exit                                                                            |
+| `DB_POOL_MAX`, `DB_POOL_IDLE_TIMEOUT_MS`, `DB_POOL_CONNECTION_TIMEOUT_MS`, `DB_POOL_STATS_INTERVAL_MS` | `20`, `10000`, `5000`, `0`   | PostgreSQL pool                                                                                            |
+| Cache and rate-limit variables                                                                         | see sections 5 and 7         |                                                                                                            |
 
 Source of truth: `services/analytics-oracle/src/config.ts`, `src/index.ts`, and
 `.env.example`.
