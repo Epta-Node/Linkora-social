@@ -232,6 +232,6 @@ the moment the indexer is upgraded, every client still signing the two-field mes
 receiving `401`, and every client already signing the six-field message starts working.
 
 Plan your cutover accordingly, and read
-[§9 Known Limitations](./CONTRACT_API.md#9-known-limitations-of-v1) before you build on
+[§9 Known Limitations](./CONTRACT_API.md#10-known-limitations-of-v1) before you build on
 `v1` — particularly the absence of a nonce, which leaves identical replay possible inside
 the tolerance window.

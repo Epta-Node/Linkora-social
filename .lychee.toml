@@ -1,0 +1,11 @@
+# .lychee.toml — lychee link checker configuration
+
+[params]
+# Skip URLs that require authentication or are known to return 403/404
+exclude = [
+  'https://www.npmjs.com',
+  'https://vercel.com/dashboard',
+  # Exclude localhost links — these are intentionally non-live in docs
+  'http://localhost',
+  'https://localhost',
+]

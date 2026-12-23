@@ -69,6 +69,8 @@ git remote add upstream https://github.com/Epta-Node/Linkora-social.git
 
 ---
 
+<a name="automated-setup-scripts-setupsh"></a>
+
 ## Automated Setup (`./scripts/setup.sh`)
 
 The repository includes a **one-command setup script** that:
@@ -647,7 +649,7 @@ git push origin feat/your-feature-name
 | 💬 **Telegram**            | [t.me/+13csp8G4ccRhY2Zk](https://t.me/+13csp8G4ccRhY2Zk) — real-time chat, coordinate before PRs               |
 | 🐛 **GitHub Issues**       | [Epta-Node/Linkora-social/issues](https://github.com/Epta-Node/Linkora-social/issues) — bugs, feature requests |
 | 🔒 **Security**            | See [`SECURITY.md`](../SECURITY.md) for private vulnerability reporting                                        |
-| 📖 **Documentation Index** | [`README.md`](../README.md#documentation) — master table of contents for the main developer docs                  |
+| 📖 **Documentation Index** | [`README.md`](../README.md#documentation) — master table of contents for the main developer docs               |
 
 > **Pro tip:** Join Telegram and say hi! Maintainers and contributors hang out there and can unblock you quickly.
 
