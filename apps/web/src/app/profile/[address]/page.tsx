@@ -32,6 +32,7 @@ import { addToBlockedList, removeFromBlockedList } from "@/lib/blockedStore";
 import { getProfileAvatar, getProfileCover } from "@/lib/profileMedia";
 import { trackProfileViewed } from "@/lib/gtag";
 import { copyLinkWithToast, getProfileUrl } from "@/lib/share";
+import { WEB_STRINGS } from "@/content/strings";
 
 const CONTRACT_ID = process.env.NEXT_PUBLIC_CONTRACT_ID || "CDUMMY";
 const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://soroban-testnet.stellar.org";
@@ -275,7 +276,7 @@ export default function ProfilePage() {
         className="flex h-screen items-center justify-center bg-[var(--bg-primary)] text-[var(--error)]"
         role="alert"
       >
-        Failed to load profile: {state.error.message}
+        {WEB_STRINGS.profile.failedToLoadPrefix}{state.error.message}
       </div>
     );
   }
@@ -283,7 +284,7 @@ export default function ProfilePage() {
   if (state.status === "not-found") {
     return (
       <div className="flex h-screen items-center justify-center bg-[var(--bg-primary)] text-[var(--text-muted)]">
-        Profile not found
+        {WEB_STRINGS.profile.notFound}
       </div>
     );
   }
@@ -312,13 +313,13 @@ export default function ProfilePage() {
         {/* ── Profile header ───────────────────────────────────────────── */}
         <section
           id="profile-header"
-          aria-label="Profile header"
+          aria-label={WEB_STRINGS.profile.profileHeaderAria}
           className="flex flex-col md:flex-row items-start md:items-center gap-4 md:gap-6 bg-[var(--bg-secondary)] p-4 md:p-6 rounded-2xl border border-[var(--bg-tertiary)]"
         >
           {/* Avatar */}
           <ResponsiveImage
             src={avatarUrl ?? blockieUrl(address)}
-            alt={`${profile.username}'s avatar`}
+            alt={WEB_STRINGS.profile.avatarAlt(profile.username)}
             width={96}
             height={96}
             priority
@@ -346,11 +347,11 @@ export default function ProfilePage() {
               <span id="profile-address">{truncate(address)}</span>
               <button
                 onClick={handleCopy}
-                aria-label="Copy address to clipboard"
+                aria-label={WEB_STRINGS.profile.copyAddressAria}
                 className="hover:text-[var(--accent-teal)] transition-colors"
                 id="copy-address-btn"
               >
-                {copyFeedback ? "✓ Copied" : "📋 Copy"}
+                {copyFeedback ? WEB_STRINGS.profile.copied : WEB_STRINGS.profile.copy}
               </button>
               <button
                 type="button"
@@ -368,25 +369,25 @@ export default function ProfilePage() {
               <Link
                 href={`/profile/${address}/followers`}
                 className="hover:text-[var(--accent-teal)] transition-colors"
-                aria-label={`View ${followState.followersCount} followers`}
+                aria-label={WEB_STRINGS.profile.viewFollowersAria(followState.followersCount)}
                 id="followers-btn"
               >
                 <span className="font-bold" id="followers-count">
                   {followState.followersCount}
                 </span>{" "}
-                <span className="text-[var(--text-muted)]">Followers</span>
+                <span className="text-[var(--text-muted)]">{WEB_STRINGS.profile.followersLabel}</span>
               </Link>
 
               <Link
                 href={`/profile/${address}/following`}
                 className="hover:text-[var(--accent-teal)] transition-colors"
-                aria-label={`View ${followState.followingCount} following`}
+                aria-label={WEB_STRINGS.profile.viewFollowingAria(followState.followingCount)}
                 id="following-btn"
               >
                 <span className="font-bold" id="following-count">
                   {followState.followingCount}
                 </span>{" "}
-                <span className="text-[var(--text-muted)]">Following</span>
+                <span className="text-[var(--text-muted)]">{WEB_STRINGS.profile.followingLabel}</span>
               </Link>
             </div>
           </div>
