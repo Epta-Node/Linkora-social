@@ -9,6 +9,8 @@ Thank you for contributing to Linkora! This document covers everything you need 
 
 > 🚀 **New contributors:** Start with the **[Getting Started Guide](./docs/GETTING_STARTED.md)** for a complete walkthrough from clone to first PR.
 
+For naming, layout, error handling, typing, imports, and test conventions, see [Code Style](#code-style).
+
 ---
 
 ## Prerequisites
@@ -81,6 +83,28 @@ pnpm install
 pnpm build:contracts
 pnpm codegen
 ```
+
+---
+
+## Code Style
+
+Follow nearby code when adding a module or feature. CI enforces formatting, lint, and type checks; run the relevant commands before opening a PR.
+
+### Rust contracts
+
+- **Naming:** use `snake_case` for modules, functions, and variables; `UpperCamelCase` for types and traits; and `SCREAMING_SNAKE_CASE` for constants. These are Rust's standard naming conventions, checked by [`cargo clippy`](https://doc.rust-lang.org/clippy/) and the Rust compiler.
+- **Module layout:** keep contract entry points and shared types in the crate's `src/lib.rs`; place focused unit tests in `src/tests/` and register test modules from `src/tests/mod.rs`. Put integration or property tests under `tests/`. Follow existing modules such as `src/tests/batch_tip.rs` for fixture and assertion patterns.
+- **Error handling:** use the contract's typed `ContractError` codes for expected contract failures and `require_with_error!` for preconditions. Use `env.panic_with_error` for aborting contract calls, rather than string panics, so callers receive stable error codes. For off-chain Rust helpers, return `Result` when callers can handle failure.
+- **Formatting and checks:** use `cargo fmt` (enforced by `cargo fmt --check`) and fix all Clippy warnings (`cargo clippy -- -D warnings`). The contract lint job in [CI](./.github/workflows/ci.yml) runs both checks.
+
+### TypeScript packages
+
+- **Naming:** use `camelCase` for values and functions, `PascalCase` for types, interfaces, classes, and React components, and `UPPER_SNAKE_CASE` for true module-level constants. ESLint's recommended rules and `@typescript-eslint` catch unsafe or unused patterns; naming style is reviewed consistently with the surrounding package.
+- **Module layout:** keep package code under `src/`, with tests beside the code or in the package's established test directory. Separate transport, domain logic, and UI concerns along the existing package structure; keep public exports in that package's entry point or established barrel file.
+- **Typing:** prefer explicit domain types and narrow unions at package boundaries. Avoid `any`; use `unknown` and narrow it when the input is not known. The shared ESLint config extends `plugin:@typescript-eslint/recommended`, and package `typecheck` scripts enforce each package's TypeScript configuration.
+- **Imports:** use `import type` for type-only dependencies where supported, and keep imports grouped by external package, workspace package, then relative module. Remove unused imports; `@typescript-eslint/no-unused-vars` is an error. Import sorting is not currently enforced, so follow the file's existing grouping.
+- **Testing:** use Jest tests named `*.test.ts` or `*.test.tsx`, colocated with the implementation or in the package's established test folder. Mock network, RPC, filesystem, and database boundaries in unit tests; assert observable outcomes and failure cases. Run the package's `test`, `typecheck`, and `lint` scripts through pnpm.
+- **Formatting and checks:** use Prettier for consistent formatting and the package ESLint configuration for lint rules. The CI lint matrix runs `pnpm lint` for each package; the root `pnpm typecheck` runs package type checks.
 
 ---
 
