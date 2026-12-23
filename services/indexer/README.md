@@ -4,6 +4,25 @@ Off-chain indexer service for Linkora contract events. It ingests Soroban events
 
 For full request/response details, see [`docs/indexer/API_REFERENCE.md`](../../docs/indexer/API_REFERENCE.md) and the OpenAPI contract at [`docs/api/indexer.openapi.yaml`](../../docs/api/indexer.openapi.yaml).
 
+## Scripts
+
+Run scripts from `services/indexer` (or via workspace filtering, e.g. `pnpm --filter @linkora/indexer <script>`).
+
+| Script | Command (`package.json`) | When to use |
+| --- | --- | --- |
+| `dev` | `ts-node src/index.ts` | Run the indexer API/worker locally in TypeScript (no build step). Use during development with a configured `.env`/database/RPC. |
+| `build` | `tsc` | Compile TypeScript sources to `dist/` for production or local Node runs. |
+| `start` | `node dist/index.js` | Run the compiled indexer from `dist/` (after `build`). |
+| `typecheck` | `tsc --noEmit` | Type-check the package without emitting build output. |
+| `lint` | `eslint . --ext .ts,.tsx` | Lint indexer source files. |
+| `format` | `prettier --write "src/**/*.{ts,tsx}"` | Format indexer source files in place. |
+| `test` | `jest` | Run the indexer Jest test suite. |
+
+Migration commands (SQL migrations are applied by the app on startup; there is no separate package migration script):
+
+- `pnpm --filter @linkora/indexer dev` applies pending SQL migrations from `services/indexer/migrations` during startup when a database is configured.
+- For containerized local setup, use `docker-compose.migrations.yml` / project Docker workflows to run the indexer with PostgreSQL.
+
 ## Endpoint summary
 
 | Method | Path | Purpose | Auth |
