@@ -262,6 +262,7 @@ from the enum.
 | 210  | `InvalidVoteWindow`         | vote window must be positive                                                       | Configure a governance vote window of `0` ledgers.                                                                                        |
 | 211  | `IndexCorrupted`            | storage index entry missing                                                        | Internal invariant: a follow-graph index entry is missing during removal.                                                                 |
 | 212  | `BatchTotalMismatch`        | batch amounts must sum to the deposit                                              | Call `batch_tip` with payout amounts whose sum differs from `deposit`.                                                                    |
+| 213  | `PostNotEditable`           | post cannot be edited                                                              | Call `edit_post` on a post removed by moderation, or on a committed post before `reveal_post`.                                           |
 
 `RentError::Expired` (code `1`) is reserved for the storage-rent guard path when an entry's
 TTL lapsed before it could be bumped.

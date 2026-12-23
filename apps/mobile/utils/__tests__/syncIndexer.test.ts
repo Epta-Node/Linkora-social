@@ -225,6 +225,26 @@ describe("fetchAndCachePosts timestamps (#1543)", () => {
   });
 });
 
+describe("fetchAndCachePosts terminal cursor (#2065)", () => {
+  const respondWith = (body: Record<string, unknown>) => {
+    mockedGetCachedPostsByIds.mockResolvedValue(new Map());
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ posts: [], ...body }),
+    }) as unknown as typeof fetch;
+  };
+
+  it("ends the feed at a null cursor, even when has_more says otherwise", async () => {
+    respondWith({ next_cursor: null, has_more: true });
+    expect((await fetchAndCachePosts(10, 0)).hasMore).toBe(false);
+  });
+
+  it("still trusts has_more from a backend without cursors", async () => {
+    respondWith({ has_more: true });
+    expect((await fetchAndCachePosts(10, 0)).hasMore).toBe(true);
+  });
+});
+
 describe("resolvePostWithFallback — deep-link cache miss (#1544)", () => {
   const indexerPost = {
     id: "77",
@@ -304,6 +324,15 @@ describe("resolvePostWithFallback — deep-link cache miss (#1544)", () => {
 
     await expect(resolvePostWithFallback("77")).resolves.toBeNull();
     expect(mockedReconcilePosts).not.toHaveBeenCalled();
+  });
+
+  it("treats an id the indexer rejects as a missing post, not a network error (#2066)", async () => {
+    mockedGetCachedPostById.mockResolvedValue(null);
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue({ ok: false, status: 400 }) as unknown as typeof fetch;
+
+    await expect(resolvePostWithFallback("not-a-number")).resolves.toBeNull();
   });
 
   it("throws on a transport failure so the screen can distinguish it from a missing post", async () => {

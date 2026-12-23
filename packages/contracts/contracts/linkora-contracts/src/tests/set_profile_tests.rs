@@ -3,6 +3,15 @@
 use super::*;
 
 #[test]
+fn get_profile_for_unregistered_user_returns_none() {
+    let env = Env::default();
+    let (client, _, _) = setup_contract(&env);
+    let user = Address::generate(&env);
+
+    assert_eq!(client.get_profile(&user), None);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #103)")]
 fn test_set_profile_username_too_short_panics() {
     let env = Env::default();
