@@ -12,6 +12,17 @@
  *                               in production. Only safe for single-replica
  *                               deployments.
  *
+ * WebSocket (#2077, #2078, #2079)
+ * ───────────────────────────────
+ * WS_AUTH_TIMEOUT_MS          — How long a client has to answer the signed
+ *                               challenge before it is disconnected.
+ * WS_MESSAGE_RATE_PER_SEC     — Sustained frames per second per connection.
+ * WS_MESSAGE_BURST            — Frames one connection may send at once.
+ * WS_MESSAGE_LIMITS_FILE      — Optional JSON file overriding the two limits
+ *                               above; changes apply without a restart.
+ * OFFLINE_QUEUE_MAX_PER_CONVERSATION — Messages buffered per conversation for
+ *                               an offline recipient.
+ *
  * Connection pool settings (issue #888)
  * ──────────────────────────────────────
  * DB_POOL_MAX                 — Maximum PostgreSQL pool connections (default 20).
@@ -39,6 +50,12 @@ export function optionalInt(name: string, defaultValue: number): number {
   return parsed;
 }
 
+function positiveInt(name: string, defaultValue: number): number {
+  const value = optionalInt(name, defaultValue);
+  if (value < 1) throw new Error(`${name} must be at least 1, got ${value}`);
+  return value;
+}
+
 export function loadConfig() {
   // Throws when NODE_ENV=production and no shared rate-limit store is
   // configured, so a deployment can never silently run with per-replica limits.
@@ -55,5 +72,13 @@ export function loadConfig() {
     maxMessageBytes: optionalInt("MAX_MESSAGE_BYTES", 64 * 1024),
     stellarNetwork: process.env.STELLAR_NETWORK || "Testnet",
     idempotencyTtlHours: optionalInt("IDEMPOTENCY_TTL_HOURS", 24),
+    wsAuthTimeoutMs: positiveInt("WS_AUTH_TIMEOUT_MS", 10_000),
+    wsMessageLimits: {
+      ratePerSec: positiveInt("WS_MESSAGE_RATE_PER_SEC", 20),
+      // Above the offline queue cap, so receipts for a full flush fit at once.
+      burst: positiveInt("WS_MESSAGE_BURST", 120),
+    },
+    wsMessageLimitsFile: process.env.WS_MESSAGE_LIMITS_FILE || undefined,
+    offlineQueueMaxPerConversation: positiveInt("OFFLINE_QUEUE_MAX_PER_CONVERSATION", 100),
   };
 }

@@ -1,22 +1,36 @@
 {
   "cli": {
-    "version": ">= 9.0.0"
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
   },
   "build": {
+    "base": {
+      "node": "20.19.0",
+      "pnpm": "9.15.9"
+    },
     "development": {
+      "extends": "base",
+      "channel": "development",
+      "environment": "development",
       "developmentClient": true,
       "distribution": "internal"
     },
     "preview": {
+      "extends": "base",
+      "channel": "preview",
+      "environment": "preview",
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      },
-      "ios": {
-        "distribution": "internal"
       }
     },
-    "production": {}
+    "production": {
+      "extends": "base",
+      "channel": "production",
+      "environment": "production",
+      "distribution": "store",
+      "autoIncrement": true
+    }
   },
   "submit": {
     "production": {}

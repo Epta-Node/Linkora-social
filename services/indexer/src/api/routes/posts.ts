@@ -8,10 +8,12 @@ import { z } from "zod";
 import { cursorPaginationSchema, numericIdStringSchema } from "@linkora/types/src/schemas";
 import { notFoundError, internalError } from "@linkora/types/src/errors";
 import { MediaUploadConfig } from "../../config";
+import { logger } from "../../logger";
 import { Database } from "../../db";
 
 const listPostsQuerySchema = cursorPaginationSchema.extend({
   author: z.string().optional(),
+  q: z.string().optional(),
 });
 
 const postIdParamsSchema = z.object({
@@ -260,7 +262,7 @@ export function createPostsRouter(
         stream.end(file.content);
       });
     } catch (error) {
-      console.error("Failed to persist media upload:", error);
+      logger.error({ err: error }, "Failed to persist media upload");
       const err = internalError("Failed to persist media upload");
       res.status(err.statusCode).json(err.toJSON(req.context?.requestId));
       return;
@@ -280,21 +282,22 @@ export function createPostsRouter(
     "/",
     validateQuery(listPostsQuerySchema),
     async (req: Request, res: Response): Promise<void> => {
-      const { author, limit, cursor } = req.query as unknown as z.infer<
+      const { author, limit, cursor, q } = req.query as unknown as z.infer<
         typeof listPostsQuerySchema
       >;
 
-      const { posts, total, hasMore } = await db.listPostsCursor({
+      const { posts, nextCursor } = await db.listPostsCursor({
         author: author || undefined,
         limit,
         cursor: cursor || undefined,
+        q: q || undefined,
       });
       res.json({
         posts,
-        total,
         limit,
         cursor: cursor ?? null,
-        has_more: hasMore,
+        next_cursor: nextCursor,
+        has_more: nextCursor !== null,
       });
     }
   );
@@ -310,7 +313,17 @@ export function createPostsRouter(
         res.status(err.statusCode).json(err.toJSON(req.context?.requestId));
         return;
       }
-      res.json(post);
+      const tipTotal = post.tip_total.toString();
+      const tipCount = await db.getPostTipCount(postId);
+      res.json({
+        ...post,
+        id: post.id.toString(),
+        tip_total: tipTotal,
+        stats: {
+          tip_count: tipCount,
+          tip_total: tipTotal,
+        },
+      });
     }
   );
 
@@ -328,7 +341,7 @@ export function createPostsRouter(
           total: reports.length,
         });
       } catch (error) {
-        console.error(`Error fetching reports for post ${postId}:`, error);
+        logger.error({ postId: postId.toString(), err: error }, "Failed to fetch reports");
         const err = internalError("Failed to fetch reports");
         res.status(err.statusCode).json(err.toJSON(req.context?.requestId));
       }

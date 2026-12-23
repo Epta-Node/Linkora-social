@@ -34,6 +34,16 @@
         "types": "./dist/cjs/index.d.ts",
         "default": "./dist/cjs/index.js"
       }
+    },
+    "./contracts": {
+      "import": {
+        "types": "./dist/esm/generated/contracts/index.d.ts",
+        "default": "./dist/esm/generated/contracts/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/generated/contracts/index.d.ts",
+        "default": "./dist/cjs/generated/contracts/index.js"
+      }
     }
   },
   "files": [
@@ -45,7 +55,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx}\"",
     "build": "tsc -p tsconfig.cjs.json && tsc -p tsconfig.esm.json",
     "typecheck": "tsc --noEmit",
-    "docs": "typedoc --out docs src/index.ts --tsconfig tsconfig.json",
+    "docs": "typedoc --options typedoc.json",
     "test": "jest",
     "test:e2e": "jest --config jest.e2e.config.js",
     "check:bundle": "jest --testPathPattern bundle-size"
@@ -57,13 +67,15 @@
     "@noble/hashes": "^1.8.0",
     "@stellar/stellar-base": "^15.0.0",
     "@stellar/stellar-sdk": "^15.1.0",
-    "ajv": "^8.17.1"
+    "ajv": "^8.17.1",
+    "buffer": "^6.0.3"
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
     "jest": "^29.7.0",
     "ts-jest": "^29.4.11",
     "typedoc": "^0.27.9",
+    "typedoc-plugin-markdown": "~4.4.2",
     "typescript": "^5.8.3"
   },
   "peerDependencies": {

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import "./globals.css";
 import { WalletProvider } from "@/components/WalletProvider";
 import { NavBar } from "@/components/NavBar";
@@ -14,7 +15,10 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { ResourceHints, ThirdPartyScripts } from "@/components/ThirdPartyScripts";
 import { ConsentBanner } from "@/components/ConsentBanner";
-import { InstallPromptProvider, InstallPromptBanner } from "@/contexts/InstallPromptContext";
+import { QueryProvider } from "@/contexts/QueryProvider";
+import { Toaster } from "@/components/ui/Toaster";
+import { InstallPromptProvider } from "@/contexts/InstallPromptContext";
+import { InstallPromptBanner } from "@/components/InstallPromptBanner";
 
 export const metadata: Metadata = {
   title: "Linkora",
@@ -48,31 +52,36 @@ export const metadata: Metadata = {
  */
 export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
-    <ThemeProvider>
-      <WalletProvider>
-        {/* KeyboardShortcutsProvider reads the wallet via useWallet, so it must
+    <QueryProvider>
+      <ThemeProvider>
+        <WalletProvider>
+          {/* KeyboardShortcutsProvider reads the wallet via useWallet, so it must
             sit inside WalletProvider. NavBar and KeyboardShortcutsModal consume
             its context, so both must sit inside this provider. */}
-        <KeyboardShortcutsProvider>
-          <OnboardingProvider>
-            <GuidedTourProvider>
-              <NotificationsProvider>
-                <InstallPromptProvider>
-                  <NavBar />
-                  <main id="main-content" tabIndex={-1} className="pb-safe md:pb-0">
-                    {children}
-                  </main>
-                  <GuidedTour />
-                  <KeyboardShortcutsModal />
-                  <CommandPalette />
-                  <InstallPromptBanner />
-                </InstallPromptProvider>
-              </NotificationsProvider>
-            </GuidedTourProvider>
-          </OnboardingProvider>
-        </KeyboardShortcutsProvider>
-      </WalletProvider>
-    </ThemeProvider>
+          <KeyboardShortcutsProvider>
+            <OnboardingProvider>
+              <GuidedTourProvider>
+                <NotificationsProvider>
+                  <InstallPromptProvider>
+                    <NavBar />
+                    <main id="main-content" tabIndex={-1} className="pb-safe md:pb-0">
+                      {children}
+                    </main>
+                    <GuidedTour />
+                    <KeyboardShortcutsModal />
+                    <CommandPalette />
+                    <InstallPromptBanner />
+                    {/* Rollback toasts for optimistic mutations (follow, like,
+                      delete, pool deposits) are rendered above page content. */}
+                    <Toaster />
+                  </InstallPromptProvider>
+                </NotificationsProvider>
+              </GuidedTourProvider>
+            </OnboardingProvider>
+          </KeyboardShortcutsProvider>
+        </WalletProvider>
+      </ThemeProvider>
+    </QueryProvider>
   );
 }
 
@@ -80,12 +89,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* Inline script reads localStorage before React mounts to prevent FOUC */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('linkora_theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='light';}})();`,
-          }}
-        />
+        {/*
+          Runs before React hydrates so the persisted preference (including
+          "system") paints the correct theme on the very first frame, avoiding
+          a flash of unstyled content.
+        */}
+        <Script id="theme-bootstrap" strategy="beforeInteractive">
+          {`(function(){try{var p=localStorage.getItem('linkora_theme');if(p!=='light'&&p!=='dark'&&p!=='system'){p='system';}var t=p;if(p==='system'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}var r=document.documentElement;r.dataset.theme=t;r.dataset.themePreference=p;r.style.colorScheme=t;}catch(e){document.documentElement.dataset.theme='light';}})();`}
+        </Script>
         {/*
           Consent Mode v2 bootstrap — MUST run before the GA4 script loads.
 

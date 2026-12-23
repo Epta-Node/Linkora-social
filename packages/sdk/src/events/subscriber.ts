@@ -2,10 +2,12 @@ import { createDefaultCursorStore, CursorStore } from "./cursor.js";
 import { LinkoraEvent, parseContractEvent, SorobanEvent } from "./types.js";
 import { fetchWithTimeout } from "../utils/fetch.js";
 
+/** Map of event `type` to a handler that receives the matching narrowed {@link LinkoraEvent}. */
 export type LinkoraEventHandlers = {
   [T in LinkoraEvent["type"]]?: (event: Extract<LinkoraEvent, { type: T }>) => void | Promise<void>;
 };
 
+/** Configuration for {@link LinkoraEventSubscriber}: RPC/contract to watch, cursor storage, polling and optional WebSocket. */
 export interface LinkoraEventSubscriberConfig {
   rpcUrl: string;
   contractId: string;
@@ -35,6 +37,7 @@ interface LinkoraWebSocket {
   close(): void;
 }
 
+/** Factory that opens a WebSocket-like connection to the given URL. */
 export type WebSocketFactory = (url: string) => LinkoraWebSocket;
 
 const DEFAULT_PAGE_LIMIT = 100;
@@ -42,6 +45,7 @@ const DEFAULT_START_LEDGER = 0;
 const DEFAULT_MIN_POLL_INTERVAL_MS = 100;
 const DEFAULT_MAX_POLL_INTERVAL_MS = 5_000;
 
+/** Streams typed Linkora contract events by polling RPC `getEvents` (or a WebSocket), persisting the cursor between runs. */
 export class LinkoraEventSubscriber {
   private readonly cursorStore: CursorStore;
   private handlers: LinkoraEventHandlers = {};
@@ -252,6 +256,25 @@ export class LinkoraEventSubscriber {
       try {
         await this.connectWebSocket();
         this.pollIntervalMs = this.config.minPollIntervalMs ?? DEFAULT_MIN_POLL_INTERVAL_MS;
+        if (this.stopRequested) return;
+        // Connected then closed: fall back to polling to keep delivery transparent.
+        await this.pollingFallbackLoop();
+        return;
+      } catch (_err) {
+        // WebSocket upgrade/connect failed; fall back to polling transport transparently.
+        await this.pollingFallbackLoop();
+        return;
+      }
+    }
+  }
+
+  private async pollingFallbackLoop(): Promise<void> {
+    // Use the same cursor + event parsing semantics as the normal polling loop.
+    while (!this.stopRequested) {
+      try {
+        const result = await this.fetchEvents();
+        await this.processBatch(result.events);
+        this.updatePollInterval(result.events.length);
       } catch (_err) {
         this.backoff();
       }

@@ -1,5 +1,6 @@
 import { sha256 } from "@noble/hashes/sha256";
 
+/** Merkle root and sibling-hash path proving a credential leaf's membership. */
 export interface CredentialMerkleProof {
   root: Uint8Array;
   proof: Uint8Array[];

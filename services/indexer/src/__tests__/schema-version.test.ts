@@ -33,6 +33,7 @@ const ALL_TABLES = [
   "blocks",
   "dm_keys",
   "notification_preferences",
+  "pool_members",
 ];
 
 function makePool(tables: string[], hasContentTsv = true): Pool {
@@ -73,7 +74,10 @@ describe("assertSchemaVersion", () => {
 
   it("calls process.exit(1) when a required table is missing", async () => {
     const missingTable = "notification_preferences";
-    const pool = makePool(ALL_TABLES.filter((t) => t !== missingTable), true);
+    const pool = makePool(
+      ALL_TABLES.filter((t) => t !== missingTable),
+      true
+    );
     await expect(assertSchemaVersion(pool)).rejects.toThrow("process.exit(1)");
     expect(mockExit).toHaveBeenCalledWith(1);
     expect(mockError).toHaveBeenCalledWith(

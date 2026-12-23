@@ -23,3 +23,26 @@ export type {
   GovernanceProposalInput,
   ReportInput,
 } from "./domain";
+
+export {
+  POST_CONTENT_FALLBACK_MAX_BYTES,
+  POST_MAX_IMAGES,
+  POST_CONTENT_EMPTY_MESSAGE,
+  POST_LINK_INVALID_MESSAGE,
+  utf8ByteLength,
+  postContentTooLongMessage,
+  postTooManyImagesMessage,
+  postContentFieldSchema,
+  postBodySchema,
+  validatePostBody,
+  validatePostContent,
+} from "./composer";
+
+export type {
+  PostBodySchemaOptions,
+  PostBodyInput,
+  PostBodyOutput,
+  PostBodyField,
+  PostBodyValidationResult,
+  PostContentValidationResult,
+} from "./composer";

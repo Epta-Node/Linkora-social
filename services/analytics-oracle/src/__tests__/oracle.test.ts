@@ -49,7 +49,7 @@ describe("signer", () => {
     const cbor = encodeReport(REPORT);
     const { signature, reportHash } = await signReport(cbor, SEED);
     const bad = Buffer.from(signature);
-    bad[0] ^= 0xff;
+    bad[0] = (bad[0] ?? 0) ^ 0xff;
     const pubkey = await getPublicKey(SEED);
     const valid = await verify(bad, reportHash, pubkey);
     expect(valid).toBe(false);

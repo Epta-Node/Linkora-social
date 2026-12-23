@@ -1,3 +1,5 @@
+import { IncomingMessage } from "http";
+import { Duplex } from "stream";
 /**
  * WebSocket fanout handler.
  *
@@ -18,7 +20,8 @@
  *
  * Replay protection: `timestamp` must be within ±30 s of server time.
  * Connections that have not authenticated within `authDeadlineMs` (default
- * 30 s) are closed with code 1008.  A second `auth` frame is rejected.
+ * 10 s, configurable via `WS_AUTH_TIMEOUT_MS`) are closed with code 1008 and
+ * the reason is logged. A second `auth` frame is rejected.
  *
  * ## Outbound backpressure
  *
@@ -59,7 +62,21 @@ const CLOSE_MESSAGE_TOO_LARGE = 1009;
 export const WS_AUTH_TIMESTAMP_TOLERANCE_MS = 30_000;
 
 /** Default deadline (ms) before an unauthenticated connection is closed. */
-export const DEFAULT_AUTH_DEADLINE_MS = 30_000;
+export const DEFAULT_AUTH_DEADLINE_MS = 10_000;
+
+/** Alias used by `WS_AUTH_TIMEOUT_MS` configuration. */
+export const DEFAULT_AUTH_TIMEOUT_MS = DEFAULT_AUTH_DEADLINE_MS;
+
+/**
+ * Resolve the auth challenge timeout from `WS_AUTH_TIMEOUT_MS`.
+ * Invalid or non-positive values fall back to the 10 s default.
+ */
+export function authTimeoutMsFromEnv(): number {
+  const raw = process.env["WS_AUTH_TIMEOUT_MS"];
+  if (raw === undefined || raw.trim() === "") return DEFAULT_AUTH_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AUTH_TIMEOUT_MS;
+}
 
 // ── Backpressure constants ────────────────────────────────────────────────────
 
@@ -71,8 +88,10 @@ export const DEFAULT_MAX_DROPS_BEFORE_DISCONNECT = 1024;
 
 // ── Misc defaults ─────────────────────────────────────────────────────────────
 
-const DEFAULT_HEARTBEAT_MS = 15_000;
+const DEFAULT_HEARTBEAT_MS = 30_000;
 const DEFAULT_MAX_RATE_VIOLATIONS = 5;
+/** Maximum distinct event types accepted from one subscription frame. */
+export const MAX_SUBSCRIPTION_TOPICS = 10;
 
 // ── Public option types ───────────────────────────────────────────────────────
 
@@ -84,7 +103,7 @@ export interface WsAuthOptions {
   required?: boolean;
   /**
    * Milliseconds before an unauthenticated connection is forcibly closed.
-   * Default 30 000.
+   * Defaults to `WS_AUTH_TIMEOUT_MS` (10 000 when unset).
    */
   deadlineMs?: number;
 }
@@ -181,12 +200,7 @@ export function verifyWsAuth(address: string, timestamp: number, signature: stri
  * capacity and increments `droppedFrames`.  Returns `false` when the
  * connection should be terminated (too many cumulative drops).
  */
-function enqueue(
-  state: ClientState,
-  frame: string,
-  maxDepth: number,
-  maxDrops: number
-): boolean {
+function enqueue(state: ClientState, frame: string, maxDepth: number, maxDrops: number): boolean {
   if (state.sendQueue.length >= maxDepth) {
     state.sendQueue.shift(); // head-drop
     state.droppedFrames += 1;
@@ -219,6 +233,7 @@ function drainQueue(ws: WebSocket, state: ClientState): void {
       return;
     }
     ws.send(frame, (err) => {
+      if (err) console.log("[DEBUG ws.send ERROR]:", err);
       if (err) {
         state.draining = false;
         state.sendQueue.length = 0;
@@ -238,15 +253,13 @@ export function attachWebSocketServer(
   bus: EventBus,
   opts: WsServerOptions = {}
 ): WsHandle {
-  const path = opts.path ?? "/ws";
   const heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const maxPayloadBytes = opts.maxPayloadBytes ?? wsMaxMessageBytesFromEnv();
 
   const authRequired =
     opts.auth?.required ??
-    (process.env.WS_AUTH_REQUIRED === "true" ||
-      process.env.WS_AUTH_REQUIRED === "1");
-  const authDeadlineMs = opts.auth?.deadlineMs ?? DEFAULT_AUTH_DEADLINE_MS;
+    (process.env.WS_AUTH_REQUIRED === "true" || process.env.WS_AUTH_REQUIRED === "1");
+  const authDeadlineMs = opts.auth?.deadlineMs ?? authTimeoutMsFromEnv();
 
   const sendQueueDepth = opts.backpressure?.sendQueueDepth ?? DEFAULT_SEND_QUEUE_DEPTH;
   const maxDropsBeforeDisconnect =
@@ -255,10 +268,34 @@ export function attachWebSocketServer(
   const createBucket = opts.rateLimit?.createBucket ?? wsRateLimiterFromEnv;
   const maxRateViolations = opts.rateLimit?.maxViolations ?? DEFAULT_MAX_RATE_VIOLATIONS;
 
-  const wss = new WebSocketServer({ server: httpServer, path, maxPayload: maxPayloadBytes });
+  const acceptedPaths = new Set(
+    opts.paths ??
+      (opts.path
+        ? [opts.path, "/events/stream", "/api/events/stream"]
+        : ["/ws", "/events/stream", "/api/events/stream"])
+  );
+  const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes });
   const clients = new Map<WebSocket, ClientState>();
 
-  wss.on("connection", (ws: WebSocket) => {
+  const upgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    try {
+      const parsedUrl = new URL(req.url ?? "", `http://${req.headers?.host || "localhost"}`);
+      if (acceptedPaths.has(parsedUrl.pathname)) {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit("connection", ws, req);
+        });
+      }
+    } catch {
+      socket.destroy();
+    }
+  };
+
+  httpServer.on("upgrade", upgradeListener);
+
+  const replayBuffer: BusEvent[] = [];
+  const MAX_REPLAY_BUFFER = 1000;
+
+  wss.on("connection", (ws: WebSocket, req?: IncomingMessage) => {
     const state: ClientState = {
       isAlive: true,
       types: null,
@@ -272,12 +309,53 @@ export function attachWebSocketServer(
     };
     clients.set(ws, state);
 
+    if (req?.url) {
+      try {
+        const parsedUrl = new URL(req.url, `http://${req.headers?.host || "localhost"}`);
+        const afterParam = parsedUrl.searchParams.get("after");
+        const afterSeq = afterParam !== null && afterParam !== "" ? Number(afterParam) : null;
+        if (afterSeq !== null && Number.isFinite(afterSeq)) {
+          if (opts.replayMissedEvents) {
+            Promise.resolve(opts.replayMissedEvents(afterSeq))
+              .then((missedEvents) => {
+                if (!missedEvents || ws.readyState !== WebSocket.OPEN) return;
+                for (const ev of missedEvents) {
+                  const frame = JSON.stringify({ type: ev.type, payload: ev });
+                  enqueue(state, frame, sendQueueDepth, maxDropsBeforeDisconnect);
+                }
+                setTimeout(() => drainQueue(ws, state), 50);
+              })
+              .catch((err) => {
+                logger.warn({ err }, "[ws] error replaying missed events");
+              });
+          } else {
+            const missed = replayBuffer.filter((e) => e.ledgerSequence > afterSeq);
+
+            for (const ev of missed) {
+              const frame = JSON.stringify({ type: ev.type, payload: ev });
+              enqueue(state, frame, sendQueueDepth, maxDropsBeforeDisconnect);
+            }
+            setTimeout(() => drainQueue(ws, state), 50);
+          }
+        }
+      } catch {
+        // ignore url parsing error
+      }
+    }
+
     if (authRequired) {
       state.authDeadlineTimer = setTimeout(() => {
         if (state.address === null && ws.readyState === WebSocket.OPEN) {
-          logger.debug("[ws] auth deadline exceeded, closing unauthenticated client");
-          sendError(ws, "authentication required");
-          ws.close(CLOSE_POLICY_VIOLATION, "authentication required");
+          logger.warn(
+            {
+              reason: "authentication_timeout",
+              authTimeoutMs: authDeadlineMs,
+              closeCode: CLOSE_POLICY_VIOLATION,
+            },
+            "[ws] disconnecting client: authentication challenge timed out"
+          );
+          sendError(ws, `authentication timeout after ${authDeadlineMs}ms`);
+          ws.close(CLOSE_POLICY_VIOLATION, "authentication timeout");
         }
       }, authDeadlineMs);
       if (typeof state.authDeadlineTimer.unref === "function") {
@@ -293,10 +371,10 @@ export function attachWebSocketServer(
       const rawLength = Buffer.isBuffer(raw)
         ? raw.length
         : Array.isArray(raw)
-        ? raw.reduce((acc: number, b: Buffer) => acc + b.length, 0)
-        : typeof raw === "string"
-        ? Buffer.byteLength(raw)
-        : (raw as ArrayBuffer).byteLength;
+          ? raw.reduce((acc: number, b: Buffer) => acc + b.length, 0)
+          : typeof raw === "string"
+            ? Buffer.byteLength(raw)
+            : (raw as ArrayBuffer).byteLength;
 
       if (rawLength > maxPayloadBytes) {
         ws.close(CLOSE_MESSAGE_TOO_LARGE, "message too large");
@@ -330,6 +408,10 @@ export function attachWebSocketServer(
 
   // ── Bus → clients fanout ────────────────────────────────────────────────────
   const unsubscribe = bus.on(ALL_EVENTS, (event: BusEvent) => {
+    replayBuffer.push(event);
+    if (replayBuffer.length > MAX_REPLAY_BUFFER) {
+      replayBuffer.shift();
+    }
     const frame = JSON.stringify({ type: event.type, payload: event });
     for (const [ws, state] of clients) {
       if (ws.readyState !== WebSocket.OPEN) continue;
@@ -371,6 +453,7 @@ export function attachWebSocketServer(
       new Promise<void>((resolve) => {
         clearInterval(heartbeat);
         unsubscribe();
+        httpServer.removeListener("upgrade", upgradeListener);
 
         for (const [ws, state] of clients) {
           cleanup(state);
@@ -449,9 +532,11 @@ function handleAuthFrame(
   if (!authRequired) {
     const { address, timestamp, signature } = msg;
     if (
-      typeof address === "string" && address.trim() !== "" &&
+      typeof address === "string" &&
+      address.trim() !== "" &&
       typeof timestamp === "number" &&
-      typeof signature === "string" && signature.trim() !== ""
+      typeof signature === "string" &&
+      signature.trim() !== ""
     ) {
       validateAndStoreAuth(ws, state, address, timestamp, signature);
     }
@@ -468,9 +553,11 @@ function handleAuthFrame(
   const { address, timestamp, signature } = msg;
 
   if (
-    typeof address !== "string" || address.trim() === "" ||
+    typeof address !== "string" ||
+    address.trim() === "" ||
     typeof timestamp !== "number" ||
-    typeof signature !== "string" || signature.trim() === ""
+    typeof signature !== "string" ||
+    signature.trim() === ""
   ) {
     sendError(ws, "auth frame requires string address, number timestamp, string signature");
     return;
@@ -538,6 +625,11 @@ function handleSubscribeFrame(
   const { types } = msg;
   if (!Array.isArray(types) || !types.every((t) => typeof t === "string")) {
     sendError(ws, "subscribe requires a string[] 'types' field");
+    return;
+  }
+
+  if (types.length > MAX_SUBSCRIPTION_TOPICS && !types.includes(ALL_EVENTS)) {
+    sendError(ws, `subscribe accepts at most ${MAX_SUBSCRIPTION_TOPICS} event types`);
     return;
   }
 

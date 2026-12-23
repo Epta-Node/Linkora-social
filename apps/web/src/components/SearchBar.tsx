@@ -4,9 +4,12 @@ import { FormEvent, useEffect, useState, useRef } from "react";
 import { validateSearchQuery } from "@/lib/validate";
 import { useSearchSuggestions, SearchSuggestion } from "@/hooks/useSearchSuggestions";
 import { useRecentSearches } from "@/hooks/useRecentSearches";
+import { useInputLatency } from "@/hooks/useInputLatency";
 
 interface SearchBarProps {
   onSearch: (query: string) => void;
+  /** Called on every keystroke so the host page can debounce a live search. */
+  onQueryChange?: (query: string) => void;
   placeholder?: string;
   initialValue?: string;
   className?: string;
@@ -18,6 +21,7 @@ interface SearchBarProps {
 
 export default function SearchBar({
   onSearch,
+  onQueryChange,
   placeholder = "Search posts...",
   initialValue = "",
   className = "w-full max-w-md",
@@ -40,6 +44,10 @@ export default function SearchBar({
       (forwardedInputRef as any).current = inputRef.current;
     }
   }, [forwardedInputRef]);
+
+  // Dev-only: records keystroke-to-paint time as `search-input-latency`
+  // Performance API measures and warns when a keystroke misses 16ms (#1747).
+  const recordKeystroke = useInputLatency({ name: "search-input-latency" });
 
   const { suggestions, loading, fetchSuggestions, clearSuggestions } = useSearchSuggestions();
   const { recentSearches, addRecentSearch, clearRecentSearches, removeRecentSearch } =
@@ -86,6 +94,12 @@ export default function SearchBar({
 
   // Handle keyboard navigation
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      setIsFocused(false);
+      setActiveSuggestionIndex(-1);
+      return;
+    }
+
     const currentSuggestions = query.trim()
       ? suggestions
       : recentSearches.map((s: string) => ({ type: "recent" as const, value: s }));
@@ -106,9 +120,6 @@ export default function SearchBar({
         const selected = currentSuggestions[activeSuggestionIndex];
         handleSuggestionClick(selected);
       }
-    } else if (e.key === "Escape") {
-      setIsFocused(false);
-      setActiveSuggestionIndex(-1);
     }
   };
 
@@ -180,8 +191,11 @@ export default function SearchBar({
             type="text"
             value={query}
             onChange={(e) => {
+              recordKeystroke(e.nativeEvent);
               setIsFocused(true);
+              setActiveSuggestionIndex(-1);
               setQuery(e.target.value);
+              onQueryChange?.(e.target.value);
             }}
             onFocus={() => setIsFocused(true)}
             onKeyDown={handleKeyDown}

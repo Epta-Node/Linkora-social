@@ -25,6 +25,8 @@ import {
   buildWsAuthMessage,
   verifyWsAuth,
   WS_AUTH_TIMESTAMP_TOLERANCE_MS,
+  DEFAULT_AUTH_TIMEOUT_MS,
+  authTimeoutMsFromEnv,
 } from "../ws";
 import { TokenBucket } from "../ratelimit";
 
@@ -74,6 +76,14 @@ async function startHarness(
 async function stopHarness(h: Harness): Promise<void> {
   await h.handle.close();
   await new Promise<void>((resolve) => h.server.close(() => resolve()));
+}
+
+function connectPath(port: number, path: string): Promise<WebSocket> {
+  const ws = new WebSocket(`ws://localhost:${port}${path}`);
+  return new Promise((resolve, reject) => {
+    ws.on("open", () => resolve(ws));
+    ws.on("error", reject);
+  });
 }
 
 function connect(port: number): Promise<WebSocket> {
@@ -604,5 +614,150 @@ describe("WebSocket outbound backpressure", () => {
     expect(maxReceived).toBe(TOTAL - 1); // newest event always survives
 
     client.close();
+  });
+});
+
+// ── Auth challenge timeout (issue #1884) ──────────────────────────────────────
+
+describe("WebSocket auth challenge timeout (issue #1884)", () => {
+  let h: Harness | undefined;
+  let previousTimeout: string | undefined;
+
+  beforeEach(() => {
+    previousTimeout = process.env.WS_AUTH_TIMEOUT_MS;
+  });
+
+  afterEach(async () => {
+    if (previousTimeout === undefined) delete process.env.WS_AUTH_TIMEOUT_MS;
+    else process.env.WS_AUTH_TIMEOUT_MS = previousTimeout;
+    if (h) await stopHarness(h);
+    h = undefined;
+  });
+
+  it("defaults to a 10 second auth deadline", () => {
+    delete process.env.WS_AUTH_TIMEOUT_MS;
+    expect(DEFAULT_AUTH_TIMEOUT_MS).toBe(10_000);
+    expect(authTimeoutMsFromEnv()).toBe(10_000);
+  });
+
+  it("honours WS_AUTH_TIMEOUT_MS and disconnects with a logged reason", async () => {
+    process.env.WS_AUTH_TIMEOUT_MS = "120";
+    h = await startHarness({ auth: { required: true } });
+    const client = await connect(h.port);
+    await waitFor(() => h!.handle.clientCount() === 1);
+
+    const errors: string[] = [];
+    client.on("message", (data) => {
+      const f = JSON.parse(data.toString());
+      if (f.type === "error") errors.push(f.payload.message);
+    });
+
+    let closeCode: number | undefined;
+    let closeReason = "";
+    const closed = new Promise<void>((resolve) => {
+      client.on("close", (code, reason) => {
+        closeCode = code;
+        closeReason = reason.toString();
+        resolve();
+      });
+    });
+
+    await closed;
+    expect(closeCode).toBe(1008);
+    expect(closeReason).toMatch(/authentication timeout/i);
+    expect(errors.some((m) => /authentication timeout/i.test(m))).toBe(true);
+    await waitFor(() => h!.handle.clientCount() === 0);
+  });
+
+  it("lets opts.auth.deadlineMs override the environment", async () => {
+    process.env.WS_AUTH_TIMEOUT_MS = "60";
+    h = await startHarness({ auth: { required: true, deadlineMs: 5_000 } });
+    const client = await connect(h.port);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(h.handle.clientCount()).toBe(1);
+    client.close();
+  });
+
+  it("falls back to 10s for an invalid WS_AUTH_TIMEOUT_MS", () => {
+    process.env.WS_AUTH_TIMEOUT_MS = "not-a-number";
+    expect(authTimeoutMsFromEnv()).toBe(DEFAULT_AUTH_TIMEOUT_MS);
+  });
+});
+
+// ── Real-time events stream with replay (issue #1960) ─────────────────────────
+
+describe("WebSocket real-time events stream with replay (issue #1960)", () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = await startHarness({ heartbeatMs: 30_000 });
+  });
+
+  afterEach(async () => {
+    if (h) await stopHarness(h);
+  });
+
+  it("upgrades connection to WebSocket on /events/stream", async () => {
+    const ws = await connectPath(h.port, "/events/stream");
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    ws.close();
+  });
+
+  it("pushes new events within 1s latency", async () => {
+    const ws = await connectPath(h.port, "/events/stream");
+    const received: BusEvent[] = [];
+    const startTime = Date.now();
+    let deliveryTime = 0;
+
+    ws.on("message", (data) => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === "PostCreated") {
+        deliveryTime = Date.now() - startTime;
+        received.push(msg.payload);
+      }
+    });
+
+    h.bus.publish(busEvent("PostCreated", 100));
+    await waitFor(() => received.length === 1);
+    expect(deliveryTime).toBeLessThan(1000);
+    expect(received[0].ledgerSequence).toBe(100);
+    ws.close();
+  });
+
+  it("replays missed events when client connects with after=<last_seq>", async () => {
+    h.bus.publish(busEvent("PostCreated", 101));
+    h.bus.publish(busEvent("PostCreated", 102));
+    h.bus.publish(busEvent("PostCreated", 103));
+
+    const ws = await connectPath(h.port, "/events/stream?after=101");
+    const received: BusEvent[] = [];
+    ws.on("message", (data) => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === "PostCreated") {
+        received.push(msg.payload);
+      }
+    });
+
+    await waitFor(() => received.length === 2);
+    expect(received.map((e) => e.ledgerSequence)).toEqual([102, 103]);
+    ws.close();
+  });
+
+  it("closes stale connection that misses heartbeat ACKs", async () => {
+    const fastH = await startHarness({ heartbeatMs: 50 });
+    const ws = await connectPath(fastH.port, "/events/stream");
+
+    // Suppress pong response so client appears stale/unresponsive
+    // @ts-expect-error accessing internals to suppress auto-pong
+    ws.pong = () => {};
+
+    let closed = false;
+    ws.on("close", () => {
+      closed = true;
+    });
+
+    await waitFor(() => closed, 2000);
+    expect(closed).toBe(true);
+    await stopHarness(fastH);
   });
 });

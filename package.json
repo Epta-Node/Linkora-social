@@ -11,10 +11,11 @@
     "check:bundle": "turbo run check:bundle",
     "test:integration": "pnpm --filter contracts test:integration",
     "codegen": "pnpm build:contracts && pnpm --filter @linkora/codegen generate",
-    "codegen:check": "pnpm codegen && git diff --exit-code packages/sdk/src/generated/ packages/sdk/src/events/types.ts",
+    "codegen:check": "pnpm build:contracts && pnpm --filter @linkora/codegen check",
     "typecheck": "turbo run typecheck",
     "format": "turbo run format",
-    "prepare": "husky"
+    "prepare": "husky",
+    "release:sdk": "bash scripts/release.sh sdk"
   },
   "devDependencies": {
     "@playwright/test": "^1.45.0",

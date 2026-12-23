@@ -11,6 +11,9 @@ export interface Profile {
   username: string;
   creator_token: string;
   updated_ledger: number;
+  /** Denormalized follow graph counts returned with profile records. */
+  follower_count?: number;
+  following_count?: number;
 }
 
 export interface Follow {
@@ -67,6 +70,8 @@ export interface Pool {
   threshold: number;
   created_ledger: number;
   updated_ledger: number;
+  /** Wallets that joined the pool. Derived on read; ignored on writes. */
+  member_count?: number;
 }
 
 export interface PoolAnalytics {
@@ -105,6 +110,21 @@ export interface GovernanceVote {
   ledger: number;
 }
 
+/**
+ * A single on-chain event as stored in `raw_events`, exposed via the public
+ * `/api/events` endpoint.  `data` is the decoded JSONB payload from the
+ * contract event.
+ */
+export interface ChainEvent {
+  id: bigint;
+  ledger_sequence: number;
+  event_index: number;
+  contract_id: string;
+  topic: string[];
+  data: Record<string, unknown>;
+  processed_at: Date | null;
+}
+
 export interface Database {
   // Profiles
   upsertProfile(profile: Profile): Promise<void>;
@@ -120,12 +140,19 @@ export interface Database {
   incrementPostLikeCount(post_id: bigint): Promise<void>;
   addPostTipTotal(post_id: bigint, net_amount: bigint): Promise<void>;
   getPost(post_id: bigint): Promise<Post | null>;
+  getPostTipCount(post_id: bigint): Promise<number>;
 
   // Likes
   upsertLike(like: Like): Promise<boolean>; // returns true if newly inserted
 
   // Tips
   insertTip(tip: Tip): Promise<void>;
+  listTipsCursor(filters: {
+    limit: number;
+    cursor?: string;
+    post_id?: bigint;
+    tipper?: string;
+  }): Promise<{ tips: Tip[]; nextCursor: string | null }>;
 
   // Reports
   insertReport(report: Report): Promise<void>;
@@ -176,11 +203,77 @@ export interface Database {
     limit: number;
     offset: number;
   }): Promise<{ posts: Post[]; total: number }>;
+  searchProfiles(filters: {
+    q: string;
+    limit: number;
+    offset: number;
+  }): Promise<{ profiles: Profile[]; total: number }>;
+  searchPools(filters: {
+    q: string;
+    limit: number;
+    offset: number;
+  }): Promise<{ pools: Pool[]; total: number }>;
+  search(filters: {
+    q: string;
+    type?: "posts" | "profiles" | "pools" | "all";
+    limit: number;
+    offset: number;
+  }): Promise<{
+    posts?: Post[];
+    profiles?: Profile[];
+    pools?: Pool[];
+    total: number;
+  }>;
+  /**
+   * Cursor-based post list. `cursor` is the opaque base64 token from the
+   * previous response's `next_cursor` field (encodes `"isoTimestamp|id"`).
+   * Returns `next_cursor: null` when no further pages exist.
+   */
   listPostsCursor(filters: {
     author?: string;
     limit: number;
-    cursor?: number;
-  }): Promise<{ posts: Post[]; total: number; hasMore: boolean }>;
+    cursor?: string;
+    q?: string;
+  }): Promise<{ posts: Post[]; nextCursor: string | null }>;
+
+  /**
+   * Cursor-based governance proposal list.
+   * `cursor` encodes `"proposalId|proposalId"` (numeric, proposal_id DESC).
+   */
+  listGovernanceProposalsCursor(filters: {
+    limit: number;
+    cursor?: string;
+  }): Promise<{ proposals: GovernanceProposal[]; nextCursor: string | null }>;
+
+  /**
+   * Cursor-based pool list. `cursor` encodes `"isoTimestamp|pool_id"`.
+   */
+  listPoolsCursor(filters: {
+    limit: number;
+    cursor?: string;
+  }): Promise<{ pools: Pool[]; nextCursor: string | null }>;
+
+  /**
+   * Cursor-based profiles list. `cursor` encodes `"isoTimestamp|address"`.
+   */
+  listProfilesCursor(filters: {
+    limit: number;
+    cursor?: string;
+  }): Promise<{ profiles: Profile[]; nextCursor: string | null }>;
+
+  /**
+   * Cursor-based on-chain events list sorted by (ledger_sequence DESC, event_index DESC).
+   * `cursor` encodes `"ledgerSequence|eventIndex"` — both numeric.
+   * Optionally filtered by `contract_id` and/or a `topic` prefix string.
+   */
+  listEventsCursor(filters: {
+    limit: number;
+    cursor?: string;
+    contract_id?: string;
+    topic?: string;
+    type?: string;
+  }): Promise<{ events: ChainEvent[]; nextCursor: string | null }>;
+
   getFeed?(filters: {
     viewer?: string;
     limit: number;

@@ -1,5 +1,6 @@
 declare const process: undefined | { cwd?: () => string };
 
+/** Persistent storage for the last processed event cursor (paging token). */
 export interface CursorStore {
   /**
    * Get the current cursor.
@@ -40,6 +41,7 @@ export interface CursorStore {
   clear(): Promise<void>;
 }
 
+/** In-memory {@link CursorStore}; the cursor is lost when the process exits. */
 export class MemoryCursorStore implements CursorStore {
   private cursor?: string;
 
@@ -60,32 +62,59 @@ export class MemoryCursorStore implements CursorStore {
   }
 }
 
+/** Browser `localStorage`-backed {@link CursorStore}; falls back to memory if the storage quota is exceeded. */
 export class LocalStorageCursorStore implements CursorStore {
+  private fallback?: MemoryCursorStore;
+
   constructor(private key = "linkora:lastEventCursor") {}
 
   async get(): Promise<string | undefined> {
+    if (this.fallback) return this.fallback.get();
     const localStorage = getLocalStorage();
     return localStorage?.getItem(this.key) ?? undefined;
   }
 
   async set(cursor: string): Promise<void> {
+    if (this.fallback) return this.fallback.set(cursor);
     const localStorage = getLocalStorage();
     if (!localStorage) return;
-    localStorage.setItem(this.key, cursor);
+    try {
+      localStorage.setItem(this.key, cursor);
+    } catch (err) {
+      if (!isQuotaExceededError(err)) throw err;
+      const previous = localStorage.getItem(this.key) ?? undefined;
+      this.fallback = new MemoryCursorStore(previous);
+      console.warn("LocalStorage quota exceeded; falling back to an in-memory event cursor.");
+      await this.fallback.set(cursor);
+    }
   }
 
   async clear(): Promise<void> {
+    if (this.fallback) return this.fallback.clear();
     const localStorage = getLocalStorage();
     localStorage?.removeItem(this.key);
   }
 }
 
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const error = err as { name?: unknown; code?: unknown };
+  return (
+    error.name === "QuotaExceededError" ||
+    error.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    error.code === 22 ||
+    error.code === 1014
+  );
+}
+
+/** Minimal async key-value interface compatible with Expo SecureStore. */
 export interface SecureStoreAdapter {
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
   deleteItemAsync(key: string): Promise<void>;
 }
 
+/** {@link CursorStore} backed by a {@link SecureStoreAdapter} (React Native / Expo). */
 export class SecureStoreCursorStore implements CursorStore {
   constructor(
     private readonly secureStore: SecureStoreAdapter,
@@ -105,6 +134,7 @@ export class SecureStoreCursorStore implements CursorStore {
   }
 }
 
+/** Node.js file-backed {@link CursorStore}; defaults to `.linkora-event-cursor` in the working directory. */
 export class FileCursorStore implements CursorStore {
   constructor(private path = defaultCursorPath()) {}
 

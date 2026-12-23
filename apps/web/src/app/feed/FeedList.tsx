@@ -21,7 +21,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { InfiniteScroll } from "@/components/InfiniteScroll";
-import { PostCard, PostCardSkeleton, type Post } from "@/components/PostCard";
+import { PostCardSkeleton, type Post } from "@/components/PostCard";
+import { OptimisticPostCard } from "@/components/feed/OptimisticPostCard";
+import { isAboveTheFold } from "@/lib/responsiveImage";
 import { useInfiniteFeed, type CursorPage } from "@/hooks/useInfiniteFeed";
 import { useSlowConnection } from "@/hooks/useSlowConnection";
 import { fetchFeedSnapshot, type FeedSnapshot, type FeedTab } from "@/services/feed";
@@ -91,6 +93,24 @@ export function FeedList({ tab, address, initial }: FeedListProps) {
       getItemId: getPostId,
     });
 
+  // Posts removed optimistically (awaiting the delete request). They stay
+  // hidden on success and are removed from this set on failure, which makes
+  // them reappear in place.
+  const [deletedIds, setDeletedIds] = useState<Array<string | number>>([]);
+
+  const handleOptimisticDelete = useCallback((postId: string | number) => {
+    setDeletedIds((previous) => [...previous, postId]);
+  }, []);
+
+  const handleDeleteFailed = useCallback((postId: string | number) => {
+    setDeletedIds((previous) => previous.filter((id) => String(id) !== String(postId)));
+  }, []);
+
+  const visibleItems = useMemo(
+    () => items.filter((post) => !deletedIds.some((id) => String(id) === String(post.id))),
+    [deletedIds, items]
+  );
+
   // Item count before the in-flight "next page" request; null when idle.
   const announceBaselineRef = useRef<number | null>(null);
   // Announced by a visually hidden aria-live region after a page is appended.
@@ -138,7 +158,7 @@ export function FeedList({ tab, address, initial }: FeedListProps) {
     );
   }
 
-  if (items.length === 0 && !isFetchingNextPage) {
+  if (visibleItems.length === 0 && !isFetchingNextPage) {
     return (
       <div className="py-16 text-center text-[var(--text-muted)]" data-testid="empty-feed">
         {EMPTY_MESSAGE[tab]}
@@ -163,8 +183,16 @@ export function FeedList({ tab, address, initial }: FeedListProps) {
       </div>
 
       <div className="space-y-4" data-testid="post-list">
-        {items.map((post) => (
-          <PostCard key={post.id} post={post} data-testid="post-card" />
+        {visibleItems.map((post, index) => (
+          <OptimisticPostCard
+            key={post.id}
+            post={post}
+            currentUser={address}
+            onOptimisticDelete={handleOptimisticDelete}
+            onDeleteFailed={handleDeleteFailed}
+            priority={isAboveTheFold(index)}
+            data-testid="post-card"
+          />
         ))}
 
         <InfiniteScroll

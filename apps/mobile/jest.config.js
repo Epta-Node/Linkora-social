@@ -10,6 +10,8 @@ module.exports = {
     // The workspace SDK is consumed from source (per tsconfig `paths`), not from
     // its compiled `dist`, so point Jest at the TypeScript entry point.
     "^linkora-sdk$": "<rootDir>/../../packages/sdk/src/index.ts",
+    // Same for the shared types/schemas package.
+    "^@linkora/types$": "<rootDir>/../../packages/types/src/index.ts",
   },
   collectCoverage: true,
   coverageReporters: ["json", "lcov", "text", "clover"],

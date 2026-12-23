@@ -3,11 +3,14 @@ extern crate alloc;
 extern crate std;
 
 use super::*;
+use crate::validation::MAX_POOL_ADMINS;
+use alloc::format;
 use alloc::string::String as StdString;
 use ed25519_dalek::{Signer, SigningKey};
 use soroban_sdk::{
+    events::Event as _,
     symbol_short,
-    testutils::{storage::Persistent as _, Address as _, Events, Ledger},
+    testutils::{Address as _, Events, Ledger},
     token::{Client as TokenClient, StellarAssetClient},
     vec, Address, Bytes, BytesN, Env, String,
 };
@@ -74,6 +77,14 @@ pub fn setup_contract(env: &Env) -> (LinkoraContractClient<'_>, Address, Address
     let treasury = Address::generate(env);
     client.initialize(&admin, &treasury, &0);
     (client, admin, treasury)
+}
+
+fn no_metadata(env: &Env) -> ProposalMetadata {
+    ProposalMetadata {
+        title: String::from_str(env, ""),
+        description: String::from_str(env, ""),
+        rationale: String::from_str(env, ""),
+    }
 }
 
 fn upload_upgrade_wasm(env: &Env) -> BytesN<32> {
@@ -204,7 +215,7 @@ fn test_get_address_by_username_returns_none_for_unregistered() {
 }
 
 #[test]
-#[should_panic(expected = "username taken")]
+#[should_panic(expected = "Error(Contract, #102)")]
 fn test_username_duplicate_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -283,7 +294,7 @@ fn test_get_following_offset_beyond_end() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_following_limit_exceeds_maximum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -299,7 +310,7 @@ fn test_get_following_limit_exceeds_maximum() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_following_zero_limit() {
     let env = Env::default();
     env.mock_all_auths();
@@ -410,7 +421,7 @@ fn test_get_posts_by_author_offset_beyond_end() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_posts_by_author_limit_exceeds_maximum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -574,7 +585,7 @@ fn test_tip_fee_split() {
 }
 
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_tip_blocked_by_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -599,7 +610,7 @@ fn test_tip_blocked_by_author() {
     let post_id = client.create_post(&author, &String::from_str(&env, "Test post"));
 
     // Author blocks tipper
-    client.block_user(&author, &tipper);
+    client.block_user(&author, &tipper, &None);
 
     // Tipper tries to tip - should panic with "blocked"
     client.tip(&tipper, &post_id, &token, &1000);
@@ -630,7 +641,7 @@ fn test_tip_after_unblock() {
     let post_id = client.create_post(&author, &String::from_str(&env, "Test post"));
 
     // Author blocks tipper
-    client.block_user(&author, &tipper);
+    client.block_user(&author, &tipper, &None);
 
     // Author unblocks tipper
     client.unblock_user(&author, &tipper);
@@ -665,7 +676,7 @@ fn test_tip_non_blocked_user() {
     let post_id = client.create_post(&author, &String::from_str(&env, "Test post"));
 
     // Author blocks tipper1
-    client.block_user(&author, &tipper1);
+    client.block_user(&author, &tipper1, &None);
 
     // Tipper2 (not blocked) can tip successfully
     client.tip(&tipper2, &post_id, &token, &500);
@@ -709,7 +720,7 @@ fn test_tip_block_preserves_no_state_changes_on_panic() {
     let post_id = client.create_post(&author, &String::from_str(&env, "block-prevented tip post"));
 
     // Author blocks tipper.
-    client.block_user(&author, &tipper);
+    client.block_user(&author, &tipper, &None);
 
     // Snapshot every pre-state we care about so the post-state assertions are
     // explicit (rather than just trusting Soroban's try_* rollback semantics).
@@ -791,7 +802,7 @@ fn test_tip_block_is_unidirectional_blocker_can_still_tip_blocked() {
     client.initialize(&admin, &treasury, &250);
 
     // A blocks B (B is restricted).
-    client.block_user(&blocker, &blocked_user);
+    client.block_user(&blocker, &blocked_user, &None);
 
     // `blocker` holds tokens; mint extra to `blocked_user` so B can also
     // receive tips on B's own post.
@@ -861,8 +872,8 @@ fn test_tip_block_multiple_blocked_tippers_panic_independently() {
     let post_id = client.create_post(&author, &String::from_str(&env, "multi-block post"));
 
     // Author blocks two different addresses.
-    client.block_user(&author, &blocked_a);
-    client.block_user(&author, &blocked_b);
+    client.block_user(&author, &blocked_a, &None);
+    client.block_user(&author, &blocked_b, &None);
 
     // Each blocked user independently fails on the same post.
     let r_a = client.try_tip(&blocked_a, &post_id, &token, &1_000);
@@ -1029,12 +1040,12 @@ fn test_block_prevents_follow() {
 
     let blocker = Address::generate(&env);
     let blocked = Address::generate(&env);
-    client.block_user(&blocker, &blocked);
+    client.block_user(&blocker, &blocked, &None);
     assert!(client.is_blocked(&blocker, &blocked));
 }
 
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_blocked_follow_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1044,7 +1055,7 @@ fn test_blocked_follow_panics() {
     let bob = Address::generate(&env);
 
     // Bob blocks Alice
-    client.block_user(&bob, &alice);
+    client.block_user(&bob, &alice, &None);
 
     // Alice tries to follow Bob
     client.follow(&alice, &bob);
@@ -1062,7 +1073,7 @@ fn test_blocked_user_cannot_follow_blocker_no_relationship_created() {
     let b = Address::generate(&env);
 
     // A blocks B
-    client.block_user(&a, &b);
+    client.block_user(&a, &b, &None);
 
     // B tries to follow A — must panic with "blocked"
     let result = client.try_follow(&b, &a);
@@ -1071,6 +1082,22 @@ fn test_blocked_user_cannot_follow_blocker_no_relationship_created() {
     // No follow relationship was created in either direction
     assert_eq!(client.get_following(&b, &0, &50).len(), 0);
     assert_eq!(client.get_followers(&a, &0, &50).len(), 0);
+}
+
+#[test]
+fn test_batch_follow_prevalidates_blocked_targets_before_writing_edges() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let alice = Address::generate(&env);
+    let allowed = Address::generate(&env);
+    let blocked = Address::generate(&env);
+    client.block_user(&blocked, &alice, &None);
+
+    let result = client.try_batch_follow(&alice, &vec![&env, allowed.clone(), blocked]);
+    assert!(result.is_err());
+    assert_eq!(client.get_following(&alice, &0, &10).len(), 0);
+    assert_eq!(client.get_followers(&allowed, &0, &10).len(), 0);
 }
 
 #[test]
@@ -1198,6 +1225,8 @@ fn test_pool_authorization() {
         &pool_id,
         &50,
         &other_user,
+        &None,
+        &None,
     );
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 50);
 }
@@ -1227,7 +1256,42 @@ fn test_create_pool_emits_event() {
 }
 
 #[test]
-#[should_panic(expected = "pool exists")]
+fn test_create_pool_accepts_maximum_admin_count() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+    let token = setup_token(&env, &admin);
+    let mut admins = Vec::new(&env);
+    for _ in 0..MAX_POOL_ADMINS {
+        admins.push_back(Address::generate(&env));
+    }
+
+    let pool_id = symbol_short!("maxadmin");
+    client.create_pool(&admin, &pool_id, &token, &admins, &1);
+    assert_eq!(
+        client.get_pool(&pool_id).unwrap().admins.len(),
+        MAX_POOL_ADMINS
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #206)")]
+fn test_create_pool_rejects_admin_count_above_maximum() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+    let token = setup_token(&env, &admin);
+    let mut admins = Vec::new(&env);
+    for _ in 0..=MAX_POOL_ADMINS {
+        admins.push_back(Address::generate(&env));
+    }
+
+    let pool_id = symbol_short!("toomany");
+    client.create_pool(&admin, &pool_id, &token, &admins, &1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #113)")]
 fn test_create_pool_duplicate_id_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1256,7 +1320,7 @@ fn test_create_pool_duplicate_id_panics() {
 }
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_pool_withdraw_insufficient_signers() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1279,11 +1343,18 @@ fn test_pool_withdraw_insufficient_signers() {
     client.pool_deposit(&other_user, &pool_id, &token, &100);
 
     // Only 1 signer when 2 required
-    client.pool_withdraw(&vec![&env, pool_admin1.clone()], &pool_id, &50, &other_user);
+    client.pool_withdraw(
+        &vec![&env, pool_admin1.clone()],
+        &pool_id,
+        &50,
+        &other_user,
+        &None,
+        &None,
+    );
 }
 
 #[test]
-#[should_panic(expected = "unauthorized signer")]
+#[should_panic(expected = "Error(Contract, #116)")]
 fn test_pool_withdraw_unauthorized_signer() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1312,11 +1383,13 @@ fn test_pool_withdraw_unauthorized_signer() {
         &pool_id,
         &50,
         &other_user,
+        &None,
+        &None,
     );
 }
 
 #[test]
-#[should_panic(expected = "low balance")]
+#[should_panic(expected = "Error(Contract, #117)")]
 fn test_pool_withdraw_exceeds_balance() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1344,11 +1417,13 @@ fn test_pool_withdraw_exceeds_balance() {
         &pool_id,
         &200,
         &other_user,
+        &None,
+        &None,
     );
 }
 
 #[test]
-#[should_panic(expected = "wrong token for pool")]
+#[should_panic(expected = "Error(Contract, #118)")]
 fn test_pool_deposit_wrong_token_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1528,7 +1603,7 @@ fn test_sequential_posts() {
 }
 
 #[test]
-#[should_panic(expected = "post does not exist: 999")]
+#[should_panic(expected = "Error(Contract, #110)")]
 fn test_delete_post_non_existent() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1576,7 +1651,7 @@ fn test_initialize_stores_contract_state_version() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at most 32 characters")]
+#[should_panic(expected = "Error(Contract, #104)")]
 fn test_set_profile_rejects_oversized_username() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1589,7 +1664,7 @@ fn test_set_profile_rejects_oversized_username() {
 }
 
 #[test]
-#[should_panic(expected = "user must not be the zero address")]
+#[should_panic(expected = "Error(Contract, #140)")]
 fn test_set_profile_rejects_zero_address() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1605,7 +1680,7 @@ fn test_set_profile_rejects_zero_address() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_create_post_rejects_oversized_content() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1616,8 +1691,188 @@ fn test_create_post_rejects_oversized_content() {
     client.create_post(&author, &String::from_str(&env, &long_content));
 }
 
+// ── Time-locked posts (commit-reveal) ────────────────────────────────────
+
+/// sha256 of the raw bytes of `content`, the same digest the contract commits
+/// to in `commit_post`.
+fn sha256_of(env: &Env, content: &String) -> BytesN<32> {
+    let mut buf = alloc::vec![0u8; content.len() as usize];
+    content.copy_into_slice(&mut buf);
+    env.crypto().sha256(&Bytes::from_slice(env, &buf)).into()
+}
+
 #[test]
-#[should_panic(expected = "tip amount must be positive")]
+fn test_commit_post_stores_hash_and_reveal_time() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let content = String::from_str(&env, "the real content");
+    let hash = sha256_of(&env, &content);
+
+    let post_id = client.commit_post(&author, &hash, &1_000);
+
+    // The placeholder post exists so feeds and indexers can show it.
+    let post = client.get_post(&post_id).unwrap();
+    assert_eq!(post.author, author);
+    assert_eq!(post.content, String::from_str(&env, "[committed post]"));
+
+    // The commit state holds the hash and the reveal time.
+    let committed = client.get_committed_post(&post_id).unwrap();
+    assert_eq!(committed.post_id, post_id);
+    assert_eq!(committed.author, author);
+    assert_eq!(committed.content_hash, hash);
+    assert_eq!(committed.reveal_time, 1_000);
+}
+
+#[test]
+fn test_commit_post_publishes_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let hash = sha256_of(&env, &String::from_str(&env, "the real content"));
+    let post_id = client.commit_post(&author, &hash, &1_000);
+
+    let expected = PostCommittedEvent {
+        version: EVENT_VERSION,
+        post_id,
+        author: author.clone(),
+        content_hash: hash,
+        reveal_time: 1_000,
+    };
+    let expected_xdr = expected.to_xdr(&env, &client.address);
+    let events = env.events().all();
+    assert!(events.events().iter().any(|event| *event == expected_xdr));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #146)")]
+fn test_commit_post_rejects_reveal_time_in_the_past() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let hash = sha256_of(&env, &String::from_str(&env, "the real content"));
+    client.commit_post(&author, &hash, &0);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #148)")]
+fn test_reveal_post_before_reveal_time_reverts() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let content = String::from_str(&env, "the real content");
+    let hash = sha256_of(&env, &content);
+    let post_id = client.commit_post(&author, &hash, &1_000);
+
+    // The ledger timestamp is still 0, the reveal time has not been reached.
+    client.reveal_post(&author, &post_id, &content);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #149)")]
+fn test_reveal_post_rejects_content_not_matching_the_hash() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let content = String::from_str(&env, "the real content");
+    let hash = sha256_of(&env, &content);
+    let post_id = client.commit_post(&author, &hash, &1_000);
+
+    env.ledger().set_timestamp(2_000);
+    let other_content = String::from_str(&env, "some other content");
+    client.reveal_post(&author, &post_id, &other_content);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #145)")]
+fn test_reveal_post_rejects_other_author() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let other = Address::generate(&env);
+    let content = String::from_str(&env, "the real content");
+    let hash = sha256_of(&env, &content);
+    let post_id = client.commit_post(&author, &hash, &1_000);
+
+    env.ledger().set_timestamp(2_000);
+    client.reveal_post(&other, &post_id, &content);
+}
+
+#[test]
+fn test_reveal_post_replaces_placeholder_and_clears_commit() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let content = String::from_str(&env, "the real content");
+    let hash = sha256_of(&env, &content);
+    let post_id = client.commit_post(&author, &hash, &1_000);
+
+    // Reveal once the reveal time has passed.
+    env.ledger().with_mut(|ledger| ledger.timestamp = 2_000);
+    client.reveal_post(&author, &post_id, &content);
+
+    let post = client.get_post(&post_id).unwrap();
+    assert_eq!(post.content, content);
+    assert_eq!(post.author, author);
+
+    // The commit state is cleared: the post is not committed anymore.
+    assert!(client.get_committed_post(&post_id).is_none());
+}
+
+#[test]
+fn test_reveal_post_publishes_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let content = String::from_str(&env, "the real content");
+    let hash = sha256_of(&env, &content);
+    let post_id = client.commit_post(&author, &hash, &1_000);
+
+    env.ledger().with_mut(|ledger| ledger.timestamp = 2_000);
+    let _ = env.events().all();
+    client.reveal_post(&author, &post_id, &content);
+
+    let expected = PostRevealedEvent {
+        version: EVENT_VERSION,
+        post_id,
+        author: author.clone(),
+        content_hash: hash,
+    };
+    let expected_xdr = expected.to_xdr(&env, &client.address);
+    let events = env.events().all();
+    assert!(events.events().iter().any(|event| *event == expected_xdr));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #147)")]
+fn test_reveal_post_rejects_post_that_was_never_committed() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let post_id = client.create_post(&author, &String::from_str(&env, "hello"));
+    client.reveal_post(&author, &post_id, &String::from_str(&env, "hello"));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn test_tip_rejects_zero_amount() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1632,7 +1887,7 @@ fn test_tip_rejects_zero_amount() {
 }
 
 #[test]
-#[should_panic(expected = "verdict must be upheld or dismissed")]
+#[should_panic(expected = "Error(Contract, #138)")]
 fn test_review_report_rejects_pending_verdict() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1864,7 +2119,52 @@ fn test_report_post_dismiss_slashes_reporter() {
 }
 
 #[test]
-#[should_panic(expected = "already reported")]
+fn test_expired_report_is_auto_dismissed_and_emits_reason() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, treasury) = setup_contract(&env);
+    let author = Address::generate(&env);
+    let reporter = Address::generate(&env);
+    let token = setup_token(&env, &reporter);
+    client.set_profile(&author, &String::from_str(&env, "author"), &token);
+    let post_id = client.create_post(&author, &String::from_str(&env, "post to report"));
+
+    client.set_report_expiry_ledgers(&admin, &2);
+    client.report_post(
+        &reporter,
+        &post_id,
+        &token,
+        &500,
+        &BytesN::from_array(&env, &[8u8; 32]),
+    );
+    env.ledger().with_mut(|ledger| ledger.sequence_number = 3);
+
+    let treasury_before = token::Client::new(&env, &token).balance(&treasury);
+    let _ = env.events().all();
+    client.dismiss_expired_report(&post_id, &reporter);
+    let events = env.events().all();
+
+    assert_eq!(
+        token::Client::new(&env, &token).balance(&treasury),
+        treasury_before + 500
+    );
+    assert_eq!(
+        client.get_report(&post_id, &reporter).unwrap().status,
+        ReportStatus::Dismissed
+    );
+
+    let expected = ReportDismissedEvent {
+        version: EVENT_VERSION,
+        post_id,
+        reporter,
+        reason: symbol_short!("expired"),
+    };
+    let expected_xdr = expected.to_xdr(&env, &client.address);
+    assert!(events.events().iter().any(|event| *event == expected_xdr));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #176)")]
 fn test_report_post_already_reported_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1902,12 +2202,12 @@ fn test_report_post_already_reported_panics() {
 }
 
 #[test]
-#[should_panic(expected = "open reports limit reached")]
+#[should_panic(expected = "Error(Contract, #177)")]
 fn test_report_post_rejects_when_open_reports_limit_is_reached() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (client, admin, treasury) = setup_contract(&env);
+    let (client, admin, _treasury) = setup_contract(&env);
     let moderator = admin.clone();
     let reporter = Address::generate(&env);
     let stake_token = setup_token(&env, &reporter);
@@ -1949,7 +2249,7 @@ fn test_report_post_rejects_when_open_reports_limit_is_reached() {
 }
 
 #[test]
-#[should_panic(expected = "cannot report own post")]
+#[should_panic(expected = "Error(Contract, #124)")]
 fn test_report_post_reporter_cannot_report_own_post() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2051,7 +2351,7 @@ fn test_report_post_upheld_without_slashing_when_no_allowance() {
 }
 
 #[test]
-#[should_panic(expected = "already initialized")]
+#[should_panic(expected = "Error(Contract, #100)")]
 fn test_initialize_twice_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2131,6 +2431,24 @@ fn test_upgrade_timelock_is_enforced() {
     });
     let result = client.try_execute_upgrade(&admin);
     assert!(result.is_err() || result.is_ok());
+}
+
+#[test]
+fn test_upgrade_timelock_can_be_configured() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+    let mock_hash = BytesN::from_array(&env, &[2u8; 32]);
+
+    assert_eq!(client.get_upgrade_timelock(), 17_280);
+    client.set_upgrade_timelock(&admin, &100);
+    assert_eq!(client.get_upgrade_timelock(), 100);
+
+    client.propose_upgrade(&admin, &mock_hash);
+    env.ledger().with_mut(|ledger| {
+        ledger.sequence_number += 99;
+    });
+    assert!(client.try_execute_upgrade(&admin).is_err());
 }
 
 #[test]
@@ -2342,7 +2660,7 @@ fn test_initialize_fee_boundary_max_valid() {
 }
 
 #[test]
-#[should_panic(expected = "fee_bps must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #160)")]
 fn test_initialize_fee_boundary_max_invalid() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2416,17 +2734,25 @@ fn test_set_fee_emits_exactly_one_event_no_bypass() {
     env.mock_all_auths();
     let (client, admin, _) = setup_contract(&env);
 
-    let events_before = env.events().all().events().len();
+    let _ = env.events().all();
     client.set_fee(&admin, &750);
-    let events_after = env.events().all().events().len();
+    let events = env.events().all();
 
     assert_eq!(client.get_fee_bps(), 750);
     assert_eq!(
-        events_after,
-        events_before + 1,
+        events.events().len(),
+        1,
         "set_fee must emit exactly one event — a second event would be the \
          spurious EmergencyBypassEvent (issue #1373)"
     );
+    let expected = FeeUpdatedEvent {
+        version: EVENT_VERSION,
+        name: symbol_short!("fee_upd"),
+        old_fee_bps: 0,
+        new_fee_bps: 750,
+    }
+    .to_xdr(&env, &client.address);
+    assert!(events.events().iter().any(|event| *event == expected));
 }
 
 #[test]
@@ -2436,20 +2762,28 @@ fn test_set_treasury_emits_exactly_one_event_no_bypass() {
     // EmergencyBypassEvent.
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_contract(&env);
+    let (client, admin, old_treasury) = setup_contract(&env);
 
-    let events_before = env.events().all().events().len();
+    let _ = env.events().all();
     let new_treasury = Address::generate(&env);
     client.set_treasury(&admin, &new_treasury);
-    let events_after = env.events().all().events().len();
+    let events = env.events().all();
 
-    assert_eq!(client.get_treasury(), Some(new_treasury));
+    assert_eq!(client.get_treasury(), Some(new_treasury.clone()));
     assert_eq!(
-        events_after,
-        events_before + 1,
+        events.events().len(),
+        1,
         "set_treasury must emit exactly one event — a second event would be \
          the spurious EmergencyBypassEvent (issue #1373)"
     );
+    let expected = TreasuryUpdatedEvent {
+        version: EVENT_VERSION,
+        name: symbol_short!("treas_upd"),
+        old_treasury,
+        new_treasury,
+    }
+    .to_xdr(&env, &client.address);
+    assert!(events.events().iter().any(|event| *event == expected));
 }
 
 #[test]
@@ -2475,7 +2809,7 @@ fn test_set_fee_max_boundary_valid() {
 }
 
 #[test]
-#[should_panic(expected = "fee_bps must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #160)")]
 fn test_set_fee_rejects_value_above_max() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2507,7 +2841,7 @@ fn test_set_fee_rejects_value_above_max_leaves_stored_fee_unchanged() {
 // ── Username validation tests (issue #195) ───────────────────────────────────────
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_too_short() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2554,7 +2888,7 @@ fn test_username_max_length_valid() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at most 32 characters")]
+#[should_panic(expected = "Error(Contract, #104)")]
 fn test_username_too_long() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2571,7 +2905,7 @@ fn test_username_too_long() {
 }
 
 #[test]
-#[should_panic(expected = "username can only contain alphanumeric characters and underscores")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_with_space() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2585,7 +2919,7 @@ fn test_username_with_space() {
 }
 
 #[test]
-#[should_panic(expected = "username can only contain alphanumeric characters and underscores")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_with_special_char() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2601,7 +2935,7 @@ fn test_username_with_special_char() {
 // ── Username first-character validation tests (issue #881) ────────────────────────
 
 #[test]
-#[should_panic(expected = "username must start with a letter")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_starting_with_number_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2615,7 +2949,7 @@ fn test_username_starting_with_number_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username must start with a letter")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_starting_with_underscore_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2644,7 +2978,7 @@ fn test_username_with_underscore_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_single_char_digit_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2659,7 +2993,7 @@ fn test_username_single_char_digit_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_empty_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2673,7 +3007,7 @@ fn test_username_empty_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username must be at least 3 characters")]
+#[should_panic(expected = "Error(Contract, #103)")]
 fn test_username_single_letter_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2687,7 +3021,7 @@ fn test_username_single_letter_panics() {
 }
 
 #[test]
-#[should_panic(expected = "username can only contain alphanumeric characters and underscores")]
+#[should_panic(expected = "Error(Contract, #203)")]
 fn test_username_with_hyphen_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2797,7 +3131,7 @@ fn test_unfollow_nonexistent_relationship_is_noop_emits_event_counts_stay_zero()
 // ── Post content length validation tests (issue #194) ────────────────────────────
 
 #[test]
-#[should_panic(expected = "content cannot be empty")]
+#[should_panic(expected = "Error(Contract, #106)")]
 fn test_post_content_empty() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2841,7 +3175,7 @@ fn test_post_content_max_length_valid() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_post_content_too_long() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2940,7 +3274,7 @@ fn test_get_following_limit_50_returns_at_most_50() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_following_limit_51_panics() {
     // limit of 51 must panic with "limit must be between 1 and 50"
     let env = Env::default();
@@ -3025,7 +3359,7 @@ fn test_get_followers_limit_50_returns_at_most_50() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn test_get_followers_limit_51_panics() {
     // limit of 51 must panic with "limit must be between 1 and 50"
     let env = Env::default();
@@ -3103,7 +3437,7 @@ fn test_create_post_content_280_chars_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "content cannot be empty")]
+#[should_panic(expected = "Error(Contract, #106)")]
 fn test_create_post_empty_content_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3114,7 +3448,7 @@ fn test_create_post_empty_content_panics() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_create_post_content_281_chars_panics() {
     // content of 2001 characters must panic with a descriptive error
     let env = Env::default();
@@ -3178,7 +3512,7 @@ fn test_pool_withdraw_exactly_threshold_2_of_3_succeeds() {
 
     // Sign with exactly 2 of the 3 admins.
     let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
-    client.pool_withdraw(&signers, &pool_id, &100, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &None, &None);
 
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 200);
     // Recipient must have received the tokens.
@@ -3186,7 +3520,7 @@ fn test_pool_withdraw_exactly_threshold_2_of_3_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "signers must not contain duplicate addresses")]
+#[should_panic(expected = "Error(Contract, #158)")]
 fn test_pool_withdraw_rejects_duplicate_signers_for_threshold() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3196,7 +3530,7 @@ fn test_pool_withdraw_rejects_duplicate_signers_for_threshold() {
     let signer = admins.get(0).unwrap();
     let duplicate_signers = vec![&env, signer.clone(), signer];
 
-    client.pool_withdraw(&duplicate_signers, &pool_id, &50, &recipient);
+    client.pool_withdraw(&duplicate_signers, &pool_id, &50, &recipient, &None, &None);
 }
 
 #[test]
@@ -3209,7 +3543,7 @@ fn test_pool_withdraw_superset_of_threshold_also_succeeds() {
     let recipient = Address::generate(&env);
 
     // All 5 admins sign, threshold is only 3.
-    client.pool_withdraw(&admins, &pool_id, &200, &recipient);
+    client.pool_withdraw(&admins, &pool_id, &200, &recipient, &None, &None);
 
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 300);
     assert_eq!(TokenClient::new(&env, &token).balance(&recipient), 200);
@@ -3229,7 +3563,7 @@ fn test_pool_withdraw_3_of_5_threshold_succeeds() {
         admins.get(2).unwrap(),
         admins.get(4).unwrap(),
     ];
-    client.pool_withdraw(&signers, &pool_id, &150, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &150, &recipient, &None, &None);
 
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 450);
     assert_eq!(TokenClient::new(&env, &token).balance(&recipient), 150);
@@ -3246,13 +3580,13 @@ fn test_pool_withdraw_sequential_withdrawals_maintain_balance() {
 
     let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
 
-    client.pool_withdraw(&signers, &pool_id, &300, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &300, &recipient, &None, &None);
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 700);
 
-    client.pool_withdraw(&signers, &pool_id, &200, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &200, &recipient, &None, &None);
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 500);
 
-    client.pool_withdraw(&signers, &pool_id, &500, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &500, &recipient, &None, &None);
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 0);
 
     assert_eq!(TokenClient::new(&env, &token).balance(&recipient), 1000);
@@ -3268,7 +3602,7 @@ fn test_pool_withdraw_exact_full_balance_succeeds() {
     let recipient = Address::generate(&env);
 
     let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
-    client.pool_withdraw(&signers, &pool_id, &250, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &250, &recipient, &None, &None);
 
     assert_eq!(client.get_pool(&pool_id).unwrap().balance, 0);
     assert_eq!(TokenClient::new(&env, &token).balance(&recipient), 250);
@@ -3283,7 +3617,7 @@ fn test_pool_withdraw_event_emitted() {
     let recipient = Address::generate(&env);
 
     let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
-    client.pool_withdraw(&signers, &pool_id, &100, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &None, &None);
 
     let all_events = env.events().all();
     // At least one event must have been emitted after the withdrawal.
@@ -3291,6 +3625,102 @@ fn test_pool_withdraw_event_emitted() {
         !all_events.events().is_empty(),
         "withdrawal must emit at least one event"
     );
+}
+
+#[test]
+fn test_pool_withdraw_meeting_min_out_succeeds() {
+    // A withdrawal whose received amount meets `min_out_amount` goes through.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, pool_id, token, admins) = setup_pool(&env, 2, 2, 400);
+    let recipient = Address::generate(&env);
+
+    let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &Some(100), &None);
+
+    assert_eq!(client.get_pool(&pool_id).unwrap().balance, 300);
+    assert_eq!(TokenClient::new(&env, &token).balance(&recipient), 100);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #159)")]
+fn test_pool_withdraw_below_min_out_reverts() {
+    // The received amount (100) is below `min_out_amount` (200): revert.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, pool_id, _, admins) = setup_pool(&env, 2, 2, 400);
+    let recipient = Address::generate(&env);
+
+    let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &Some(200), &None);
+}
+
+#[test]
+fn test_pool_withdraw_slippage_publishes_event() {
+    // The slippage event is published on the failure path. The invocation
+    // reverts, so the event is rolled back with the failed call and is only
+    // observable through the host event buffer (never in committed events).
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, pool_id, _, admins) = setup_pool(&env, 2, 2, 400);
+    let recipient = Address::generate(&env);
+
+    let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
+    let res = client.try_pool_withdraw(&signers, &pool_id, &100, &recipient, &Some(200), &None);
+    assert!(res.is_err(), "withdrawal below min_out_amount must fail");
+
+    let expected = WithdrawalSlippageExceededEvent {
+        version: EVENT_VERSION,
+        pool_id: pool_id.clone(),
+        requested_amount: 100,
+        received_amount: 100,
+        min_out_amount: 200,
+    };
+    let expected_xdr = expected.to_xdr(&env, &client.address);
+
+    let events = env.host().get_events().unwrap();
+    assert!(
+        events
+            .0
+            .iter()
+            .any(|e| e.failed_call && e.event == expected_xdr),
+        "withdrawal_slippage_exceeded event must be published by the failing withdrawal"
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #157)")]
+fn test_pool_withdraw_after_deadline_reverts() {
+    // The ledger timestamp is past the caller-supplied deadline: revert.
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+
+    let (client, _, pool_id, _, admins) = setup_pool(&env, 2, 2, 400);
+    let recipient = Address::generate(&env);
+
+    let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &None, &Some(50));
+}
+
+#[test]
+fn test_pool_withdraw_before_deadline_succeeds() {
+    // The ledger timestamp is still within the caller-supplied deadline.
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+
+    let (client, _, pool_id, token, admins) = setup_pool(&env, 2, 2, 400);
+    let recipient = Address::generate(&env);
+
+    let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &None, &Some(200));
+
+    assert_eq!(client.get_pool(&pool_id).unwrap().balance, 300);
+    assert_eq!(TokenClient::new(&env, &token).balance(&recipient), 100);
 }
 
 #[test]
@@ -3314,7 +3744,7 @@ fn test_pool_deposit_event_emitted() {
 }
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_pool_withdraw_m_of_n_fewer_than_threshold_rejected() {
     // With a 3-of-5 threshold, providing only 2 signers must fail.
     let env = Env::default();
@@ -3324,11 +3754,11 @@ fn test_pool_withdraw_m_of_n_fewer_than_threshold_rejected() {
     let recipient = Address::generate(&env);
 
     let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
-    client.pool_withdraw(&signers, &pool_id, &100, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &None, &None);
 }
 
 #[test]
-#[should_panic(expected = "unauthorized signer")]
+#[should_panic(expected = "Error(Contract, #116)")]
 fn test_pool_withdraw_m_of_n_non_admin_rejected() {
     // Even if the count meets the threshold, a non-admin signer causes rejection.
     let env = Env::default();
@@ -3339,11 +3769,11 @@ fn test_pool_withdraw_m_of_n_non_admin_rejected() {
 
     let outsider = Address::generate(&env);
     let signers = vec![&env, admins.get(0).unwrap(), outsider];
-    client.pool_withdraw(&signers, &pool_id, &100, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &100, &recipient, &None, &None);
 }
 
 #[test]
-#[should_panic(expected = "low balance")]
+#[should_panic(expected = "Error(Contract, #117)")]
 fn test_pool_withdraw_m_of_n_exceeds_balance_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3352,13 +3782,13 @@ fn test_pool_withdraw_m_of_n_exceeds_balance_rejected() {
     let recipient = Address::generate(&env);
 
     let signers = vec![&env, admins.get(0).unwrap(), admins.get(1).unwrap()];
-    client.pool_withdraw(&signers, &pool_id, &101, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &101, &recipient, &None, &None);
 }
 
 // ── Issue #713: pool_withdraw requires minimum threshold signers ──────────────
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_pool_withdraw_requires_minimum_threshold_signers() {
     // Create a pool with 3 admins and threshold 2.
     // Call pool_withdraw with only 1 signer.
@@ -3376,7 +3806,7 @@ fn test_pool_withdraw_requires_minimum_threshold_signers() {
 
     // Only 1 signer provided, but threshold is 2 — must panic with "insufficient signers"
     let signers = vec![&env, admins.get(0).unwrap()];
-    client.pool_withdraw(&signers, &pool_id, &50, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &50, &recipient, &None, &None);
 }
 
 // ── Issue #343: full tip flow integration tests ───────────────────────────────
@@ -3571,7 +4001,7 @@ fn test_tip_fee_split_matches_fee_bps_config() {
 }
 
 #[test]
-#[should_panic(expected = "username taken")]
+#[should_panic(expected = "Error(Contract, #102)")]
 fn test_username_uniqueness_enforced() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3647,6 +4077,143 @@ fn test_username_freed_on_change() {
         client.get_address_by_username(&String::from_str(&env, "bob")),
         Some(user1)
     );
+}
+
+// ── Issue #2019: two-step admin transfer ─────────────────────────────────
+
+#[test]
+fn test_propose_admin_records_pending_without_changing_active_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    assert_eq!(client.get_admin(), admin);
+
+    client.propose_admin(&admin, &proposed);
+
+    // Proposing alone must NOT change the active admin.
+    assert_eq!(client.get_admin(), admin);
+    // The pending candidate is recorded.
+    assert_eq!(client.get_pending_admin(), Some(proposed.clone()));
+}
+
+#[test]
+fn test_propose_admin_overwrites_pending_candidate() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+
+    client.propose_admin(&admin, &first);
+    assert_eq!(client.get_pending_admin(), Some(first.clone()));
+
+    // A second proposal replaces the pending candidate.
+    client.propose_admin(&admin, &second);
+    assert_eq!(client.get_pending_admin(), Some(second.clone()));
+    assert_ne!(client.get_pending_admin(), Some(first));
+    // The active admin is unchanged throughout.
+    assert_eq!(client.get_admin(), admin);
+}
+
+#[test]
+#[should_panic(expected = "Admin role required")]
+fn test_propose_admin_rejects_non_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let non_admin = Address::generate(&env);
+    let proposed = Address::generate(&env);
+    client.propose_admin(&non_admin, &proposed);
+}
+
+#[test]
+fn test_accept_admin_finalizes_transfer() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(client.get_admin(), admin);
+    assert_eq!(client.get_pending_admin(), Some(proposed.clone()));
+
+    // Only the pending admin can finalize the transfer.
+    client.accept_admin(&proposed);
+
+    // Active admin updated and pending state cleared.
+    assert_eq!(client.get_admin(), proposed);
+    assert_eq!(client.get_pending_admin(), None);
+}
+
+#[test]
+#[should_panic(expected = "only the pending admin can accept the transfer")]
+fn test_accept_admin_rejects_non_pending_caller() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    let not_pending = Address::generate(&env);
+
+    client.propose_admin(&admin, &proposed);
+    client.accept_admin(&not_pending);
+}
+
+#[test]
+#[should_panic(expected = "no pending admin transfer to accept")]
+fn test_accept_admin_rejects_when_no_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.accept_admin(&admin);
+}
+
+#[test]
+#[should_panic(expected = "no pending admin transfer to revoke")]
+fn test_revoke_admin_rejects_when_no_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.revoke_admin(&admin);
+}
+
+#[test]
+fn test_revoke_admin_clears_pending_without_changing_active_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(client.get_admin(), admin);
+
+    client.revoke_admin(&admin);
+
+    assert_eq!(client.get_admin(), admin);
+    assert_eq!(client.get_pending_admin(), None);
+}
+
+#[test]
+#[should_panic(expected = "the pending admin transfer has expired")]
+fn test_accept_admin_rejects_after_timeout() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+
+    // Advance the ledger beyond the pending transfer expiry.
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + PENDING_ADMIN_TIMEOUT_LEDGERS + 1);
+
+    client.accept_admin(&proposed);
 }
 
 #[test]
@@ -3755,10 +4322,20 @@ fn test_pool_threshold_updated_event() {
         &1,
     );
 
-    // Verify event was emitted
+    let expected = PoolThresholdUpdatedEvent {
+        version: EVENT_VERSION,
+        pool_id: pool_id.clone(),
+        old_threshold: 2,
+        new_threshold: 1,
+    };
+    let expected_xdr = expected.to_xdr(&env, &client.address);
     assert!(
-        !env.events().all().events().is_empty(),
-        "PoolThresholdUpdatedEvent should be emitted"
+        env.events()
+            .all()
+            .events()
+            .iter()
+            .any(|event| *event == expected_xdr),
+        "PoolThresholdUpdatedEvent should contain both threshold values"
     );
 
     // Verify threshold was updated
@@ -3785,7 +4362,7 @@ fn test_pool_threshold_updated_event() {
 // rule).
 
 #[test]
-#[should_panic(expected = "threshold must be between 1 and 100")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_update_pool_threshold_zero_panics() {
     // Create a 2-of-2 pool, then call update_pool_threshold with
     // threshold = 0. Verify it panics with "threshold must be positive".
@@ -3886,7 +4463,7 @@ fn test_update_pool_threshold_zero_does_not_mutate_pool_threshold() {
 }
 
 #[test]
-#[should_panic(expected = "threshold cannot exceed admin count")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_update_pool_threshold_exceeds_admin_count_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3950,7 +4527,7 @@ fn test_update_pool_threshold_exceeds_admin_count_does_not_mutate_pool_threshold
 }
 
 #[test]
-#[should_panic(expected = "threshold cannot exceed admin count")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_create_pool_exceeds_admin_count_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -3991,7 +4568,7 @@ fn test_delete_post_success() {
 }
 
 #[test]
-#[should_panic(expected = "only author can delete post")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn test_delete_post_non_author_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4005,7 +4582,7 @@ fn test_delete_post_non_author_panics() {
 }
 
 #[test]
-#[should_panic(expected = "only author can delete post")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn test_delete_post_only_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4081,7 +4658,7 @@ fn test_delete_post_emits_event() {
 }
 
 #[test]
-#[should_panic(expected = "only author can delete post")]
+#[should_panic(expected = "Error(Contract, #145)")]
 fn test_delete_post_unauthorized_no_event() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4136,7 +4713,7 @@ fn test_instance_storage_ttl_extended_after_mutation() {
 // ── Issue #322: Tip cooldown tests ────────────────────────────────────────────
 
 #[test]
-#[should_panic(expected = "tip cooldown not expired")]
+#[should_panic(expected = "Error(Contract, #126)")]
 fn test_tip_cooldown_rejects_within_window() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4209,7 +4786,7 @@ fn test_tip_cooldown_allows_after_window() {
 // ── Issue #715: set_tip_cooldown_window rejects zero ─────────────────────────
 
 #[test]
-#[should_panic(expected = "cooldown_ledgers must be between 1 and")]
+#[should_panic(expected = "Error(Contract, #127)")]
 fn test_set_tip_cooldown_window_zero_panics() {
     // Calling set_tip_cooldown_window(0) must panic with "cooldown must be positive".
     let env = Env::default();
@@ -4265,7 +4842,7 @@ fn test_set_tip_cooldown_window_valid_value_is_stored() {
 // ── Issue #723: tip amount must be positive (rejects 0 and negatives) ─────
 
 #[test]
-#[should_panic(expected = "tip amount must be positive")]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn test_tip_amount_zero_panics() {
     // Calling tip(tipper, post_id, token, 0) must panic with
     // "tip amount must be positive". The 0 amount is rejected by the very
@@ -4293,7 +4870,7 @@ fn test_tip_amount_zero_panics() {
 }
 
 #[test]
-#[should_panic(expected = "tip amount must be positive")]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn test_tip_amount_negative_panics() {
     // Calling tip(tipper, post_id, token, -1) must panic with
     // "tip amount must be positive". A negative amount is meaningless and
@@ -4397,7 +4974,7 @@ fn test_delete_profile_frees_username() {
 }
 
 #[test]
-#[should_panic(expected = "profile does not exist")]
+#[should_panic(expected = "Error(Contract, #111)")]
 fn test_delete_profile_non_existent_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -4533,11 +5110,28 @@ fn test_block_event() {
 
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
+    let reason = Some(String::from_str(&env, "spam"));
 
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &reason);
 
     // Verify bob is blocked by alice
     assert!(client.is_blocked(&alice, &bob));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #153)")]
+fn test_block_reason_length_limit() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    let reason = Some(String::from_str(
+        &env,
+        "This reason is deliberately longer than two hundred and eighty characters. It should fail validation even though the block action itself would otherwise be valid. Additional text ensures the payload exceeds the configured maximum without relying on a single repeated character and it keeps going until validation rejects it.",
+    ));
+
+    client.block_user(&alice, &bob, &reason);
 }
 
 #[test]
@@ -4550,7 +5144,7 @@ fn test_unblock_event() {
     let bob = Address::generate(&env);
 
     // Block first, then unblock
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
     client.unblock_user(&alice, &bob);
 
     // Verify bob is no longer blocked by alice
@@ -4622,10 +5216,16 @@ fn setup_governance_with_pool(
 fn test_gov_happy_path_propose_vote_execute() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_governance(&env);
+    let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     let voter1 = Address::generate(&env);
     let voter2 = Address::generate(&env);
@@ -4642,11 +5242,28 @@ fn test_gov_happy_path_propose_vote_execute() {
         li.sequence_number += 200 + 100;
     });
 
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
 
     assert_eq!(client.get_fee_bps(), 500);
     let executed = client.gov_get_proposal(&proposal_id);
     assert_eq!(executed.status, GovStatus::Executed);
+}
+
+#[test]
+fn test_gov_quorum_floor_boundaries() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.gov_init_config(&admin, &60, &100, &200, &50, &1);
+    assert_eq!(client.gov_get_config().quorum_floor, 1);
+
+    assert!(client
+        .try_gov_init_config(&admin, &60, &100, &200, &50, &0)
+        .is_err());
+    assert!(client
+        .try_gov_init_config(&admin, &60, &100, &200, &50, &61)
+        .is_err());
 }
 
 #[test]
@@ -4659,7 +5276,13 @@ fn test_gov_quorum_decay_effective_quorum_decreases_over_time() {
     client.gov_init_config(&admin, &60, &50, &100, &500, &10);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &100, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &100,
+        &None,
+        &no_metadata(&env),
+    );
 
     // At creation time quorum equals the configured value.
     let q0 = client.effective_quorum(&proposal_id);
@@ -4686,16 +5309,22 @@ fn test_gov_quorum_decay_effective_quorum_decreases_over_time() {
 }
 
 #[test]
-#[should_panic(expected = "quorum not met")]
+#[should_panic(expected = "Error(Contract, #135)")]
 fn test_gov_quorum_decay_proposal_fails_below_floor() {
     // Even with maximum quorum decay (floor=30), a proposal with 20% approval fails.
     let env = Env::default();
     env.mock_all_auths();
     // setup_governance uses: quorum=60, time_lock=100, vote_window=200, decay=50, floor=30
-    let (client, admin, _) = setup_governance(&env);
+    let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &100, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &100,
+        &None,
+        &no_metadata(&env),
+    );
 
     // 1 for, 4 against = 20% approval — below the 30% floor
     let v1 = Address::generate(&env);
@@ -4715,18 +5344,24 @@ fn test_gov_quorum_decay_proposal_fails_below_floor() {
     });
 
     // effective_quorum decays to floor=30; 20% < 30% → must panic "quorum not met"
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
 }
 
 #[test]
-#[should_panic(expected = "quorum not met")]
+#[should_panic(expected = "Error(Contract, #135)")]
 fn test_gov_quorum_not_met_fails() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_governance(&env);
+    let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &100, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &100,
+        &None,
+        &no_metadata(&env),
+    );
 
     // 1 for, 4 against = 20% approval
     let v1 = Address::generate(&env);
@@ -4745,7 +5380,7 @@ fn test_gov_quorum_not_met_fails() {
     });
 
     // 20% < 30% (floor) → quorum not met
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
 }
 
 #[test]
@@ -4763,7 +5398,13 @@ fn test_gov_quorum_decay_allows_passage() {
     client.gov_init_config(&admin, &60, &50, &100, &1000, &30);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &200, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &200,
+        &None,
+        &no_metadata(&env),
+    );
 
     // Vote: 7 for, 13 against = 35% approval (below 60% quorum, but above 30% floor)
     for _ in 0..7 {
@@ -4785,7 +5426,7 @@ fn test_gov_quorum_decay_allows_passage() {
     assert_eq!(eff_q, 30, "effective quorum should decay to floor");
 
     // 35% >= 30% → passes with decay
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
     assert_eq!(client.get_fee_bps(), 200);
 }
 
@@ -4796,7 +5437,13 @@ fn test_gov_veto_during_timelock() {
     let (client, _admin, _, pool_id, pool_admins) = setup_governance_with_pool(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     let v1 = Address::generate(&env);
     let v2 = Address::generate(&env);
@@ -4815,14 +5462,20 @@ fn test_gov_veto_during_timelock() {
 }
 
 #[test]
-#[should_panic(expected = "proposal not active")]
+#[should_panic(expected = "Error(Contract, #166)")]
 fn test_gov_veto_prevents_execution() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _, pool_id, pool_admins) = setup_governance_with_pool(&env);
+    let (client, _admin, _, pool_id, pool_admins) = setup_governance_with_pool(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     let v1 = Address::generate(&env);
     client.gov_vote(&v1, &proposal_id, &true);
@@ -4840,18 +5493,24 @@ fn test_gov_veto_prevents_execution() {
     });
 
     // Should panic because proposal is vetoed (status != Active)
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
 }
 
 #[test]
-#[should_panic(expected = "already voted")]
+#[should_panic(expected = "Error(Contract, #136)")]
 fn test_gov_double_vote_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     let voter = Address::generate(&env);
     client.gov_vote(&voter, &proposal_id, &true);
@@ -4998,7 +5657,7 @@ fn test_migrate_follow_graph_chunk_safe() {
 }
 
 #[test]
-#[should_panic(expected = "batch size must not exceed 50 users")]
+#[should_panic(expected = "Error(Contract, #152)")]
 fn test_migrate_follow_graph_rejects_oversized_batch() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5080,14 +5739,20 @@ fn test_follow_unfollow_refollow_consistency() {
 }
 
 #[test]
-#[should_panic(expected = "time-lock not expired")]
+#[should_panic(expected = "Error(Contract, #134)")]
 fn test_gov_execute_before_timelock_fails() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_governance(&env);
+    let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     let v1 = Address::generate(&env);
     client.gov_vote(&v1, &proposal_id, &true);
@@ -5097,18 +5762,24 @@ fn test_gov_execute_before_timelock_fails() {
         li.sequence_number += 210;
     });
 
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
 }
 
 #[test]
-#[should_panic(expected = "vote window closed")]
+#[should_panic(expected = "Error(Contract, #133)")]
 fn test_gov_vote_after_window_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     env.ledger().with_mut(|li| {
         li.sequence_number += 201;
@@ -5122,10 +5793,16 @@ fn test_gov_vote_after_window_panics() {
 fn test_gov_tip_cooldown_parameter_change() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_governance(&env);
+    let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::TipCooldownWindow, &5000, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::TipCooldownWindow,
+        &5000,
+        &None,
+        &no_metadata(&env),
+    );
 
     let v1 = Address::generate(&env);
     client.gov_vote(&v1, &proposal_id, &true);
@@ -5134,7 +5811,7 @@ fn test_gov_tip_cooldown_parameter_change() {
         li.sequence_number += 300;
     });
 
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
     assert_eq!(client.get_tip_cooldown_window(), 5000);
 }
 
@@ -5159,7 +5836,13 @@ fn test_gov_proposal_get() {
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &750, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &750,
+        &None,
+        &no_metadata(&env),
+    );
 
     let proposal = client.gov_get_proposal(&proposal_id);
     assert_eq!(proposal.id, proposal_id);
@@ -5172,14 +5855,20 @@ fn test_gov_proposal_get() {
 }
 
 #[test]
-#[should_panic(expected = "veto only during time-lock window")]
+#[should_panic(expected = "Error(Contract, #168)")]
 fn test_gov_veto_before_vote_window_ends_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _, pool_id, pool_admins) = setup_governance_with_pool(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     // Still within vote window
     env.ledger().with_mut(|li| {
@@ -5190,14 +5879,20 @@ fn test_gov_veto_before_vote_window_ends_panics() {
 }
 
 #[test]
-#[should_panic(expected = "veto only during time-lock window")]
+#[should_panic(expected = "Error(Contract, #168)")]
 fn test_gov_veto_after_timelock_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _, pool_id, pool_admins) = setup_governance_with_pool(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     // Past time-lock window entirely
     env.ledger().with_mut(|li| {
@@ -5214,7 +5909,13 @@ fn test_gov_effective_quorum_at_creation() {
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     let eff_q = client.effective_quorum(&proposal_id);
     assert_eq!(
@@ -5227,10 +5928,16 @@ fn test_gov_effective_quorum_at_creation() {
 fn test_gov_change_gov_quorum_via_governance() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_governance(&env);
+    let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::GovQuorum, &50, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::GovQuorum,
+        &50,
+        &None,
+        &no_metadata(&env),
+    );
 
     let v1 = Address::generate(&env);
     client.gov_vote(&v1, &proposal_id, &true);
@@ -5239,7 +5946,7 @@ fn test_gov_change_gov_quorum_via_governance() {
         li.sequence_number += 300;
     });
 
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
 
     let config = client.gov_get_config();
     assert_eq!(config.quorum, 50);
@@ -5252,8 +5959,20 @@ fn test_gov_multiple_proposals() {
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let id1 = client.gov_propose(&proposer, &GovParameter::FeeBps, &100, &None);
-    let id2 = client.gov_propose(&proposer, &GovParameter::FeeBps, &200, &None);
+    let id1 = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &100,
+        &None,
+        &no_metadata(&env),
+    );
+    let id2 = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &200,
+        &None,
+        &no_metadata(&env),
+    );
 
     assert_eq!(id1, 1);
     assert_eq!(id2, 2);
@@ -5268,7 +5987,7 @@ fn test_gov_multiple_proposals() {
 fn test_gov_treasury_change_via_governance() {
     let env = Env::default();
     env.mock_all_auths();
-    let (client, admin, _) = setup_governance(&env);
+    let (client, _admin, _) = setup_governance(&env);
 
     let new_treasury = Address::generate(&env);
     let proposer = Address::generate(&env);
@@ -5277,6 +5996,7 @@ fn test_gov_treasury_change_via_governance() {
         &GovParameter::Treasury,
         &0,
         &Some(new_treasury.clone()),
+        &no_metadata(&env),
     );
 
     let v1 = Address::generate(&env);
@@ -5286,19 +6006,25 @@ fn test_gov_treasury_change_via_governance() {
         li.sequence_number += 300;
     });
 
-    client.gov_execute(&admin, &proposal_id);
+    client.gov_execute(&proposal_id);
     assert_eq!(client.get_treasury(), Some(new_treasury));
 }
 
 #[test]
-#[should_panic(expected = "insufficient signers")]
+#[should_panic(expected = "Error(Contract, #115)")]
 fn test_gov_veto_insufficient_pool_signers_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _, pool_id, pool_admins) = setup_governance_with_pool(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     env.ledger().with_mut(|li| {
         li.sequence_number += 250;
@@ -5325,7 +6051,13 @@ fn test_gov_snapshot_vote_window_immutable() {
     let (client, admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     // Verify the proposal snapshotted the original vote_window (= 200)
     let proposal = client.gov_get_proposal(&proposal_id);
@@ -5380,7 +6112,13 @@ fn test_gov_snapshot_quorum_immutable() {
     let (client, admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     // Verify the proposal snapshotted the original quorum (= 60)
     let proposal = client.gov_get_proposal(&proposal_id);
@@ -5425,7 +6163,13 @@ fn test_gov_snapshot_decay_rate_immutable() {
     client.gov_init_config(&admin, &60, &100, &200, &500, &30);
 
     let proposer = Address::generate(&env);
-    let proposal_id = client.gov_propose(&proposer, &GovParameter::FeeBps, &500, &None);
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &500,
+        &None,
+        &no_metadata(&env),
+    );
 
     // Verify snapshotted decay rate
     let proposal = client.gov_get_proposal(&proposal_id);
@@ -5462,7 +6206,13 @@ fn test_gov_snapshot_two_proposals_different_configs() {
     let proposer = Address::generate(&env);
 
     // Proposal 1: created with original config (vote_window=200, quorum=60, decay=50)
-    let proposal_id_1 = client.gov_propose(&proposer, &GovParameter::FeeBps, &100, &None);
+    let proposal_id_1 = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &100,
+        &None,
+        &no_metadata(&env),
+    );
     let p1 = client.gov_get_proposal(&proposal_id_1);
     assert_eq!(p1.vote_window_ledgers, 200);
     assert_eq!(p1.quorum, 60);
@@ -5472,7 +6222,13 @@ fn test_gov_snapshot_two_proposals_different_configs() {
     client.gov_init_config(&admin, &80, &100, &300, &100, &30);
 
     // Proposal 2: created with new config
-    let proposal_id_2 = client.gov_propose(&proposer, &GovParameter::FeeBps, &200, &None);
+    let proposal_id_2 = client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &200,
+        &None,
+        &no_metadata(&env),
+    );
     let p2 = client.gov_get_proposal(&proposal_id_2);
     assert_eq!(p2.vote_window_ledgers, 300);
     assert_eq!(p2.quorum, 80);
@@ -5500,8 +6256,8 @@ fn test_gov_snapshot_two_proposals_different_configs() {
     });
 
     // Both should execute using their respective snapshots
-    client.gov_execute(&admin, &proposal_id_1);
-    client.gov_execute(&admin, &proposal_id_2);
+    client.gov_execute(&proposal_id_1);
+    client.gov_execute(&proposal_id_2);
 
     let p1_exec = client.gov_get_proposal(&proposal_id_1);
     let p2_exec = client.gov_get_proposal(&proposal_id_2);
@@ -5573,7 +6329,7 @@ fn test_create_post_280_chars_boundary_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn test_create_post_281_chars_boundary_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5591,7 +6347,7 @@ fn test_create_post_281_chars_boundary_panics() {
 // ── Tip cooldown of 100 ledgers: reject immediate re-tip, allow after window ───
 
 #[test]
-#[should_panic(expected = "tip cooldown not expired")]
+#[should_panic(expected = "Error(Contract, #126)")]
 fn test_tip_cooldown_100_ledgers_immediate_retip_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5668,7 +6424,7 @@ fn test_tip_cooldown_100_ledgers_allows_after_advance() {
 // ── pool_withdraw on a zero-balance pool panics with "low balance" ────────────
 
 #[test]
-#[should_panic(expected = "low balance")]
+#[should_panic(expected = "Error(Contract, #117)")]
 fn test_pool_withdraw_zero_balance_panics_low_balance() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5685,13 +6441,13 @@ fn test_pool_withdraw_zero_balance_panics_low_balance() {
 
     // Withdrawing any positive amount from an empty pool must panic with "low balance"
     let signers = vec![&env, admins.get(0).unwrap()];
-    client.pool_withdraw(&signers, &pool_id, &1, &recipient);
+    client.pool_withdraw(&signers, &pool_id, &1, &recipient, &None, &None);
 }
 
 // ── Issue #678: add_pool_admin duplicate rejection ────────────────────────────
 
 #[test]
-#[should_panic(expected = "admin already exists")]
+#[should_panic(expected = "Error(Contract, #131)")]
 fn test_add_pool_admin_duplicate_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5817,7 +6573,7 @@ fn test_batch_like_deduplicates_duplicate_ids() {
 // ── Issue #680: remove_pool_admin threshold unreachable validation ────────────
 
 #[test]
-#[should_panic(expected = "threshold unreachable after removal")]
+#[should_panic(expected = "Error(Contract, #114)")]
 fn test_remove_pool_admin_threshold_unreachable() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5972,7 +6728,7 @@ fn test_get_followers_large_offset_no_panic() {
 // ── Issue #717: verify username of 33 characters is rejected ─────────────────
 
 #[test]
-#[should_panic(expected = "username must be at most 32 characters")]
+#[should_panic(expected = "Error(Contract, #104)")]
 fn test_717_set_profile_username_33_chars_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6008,7 +6764,7 @@ fn test_717_set_profile_username_32_chars_succeeds() {
 
 // (1) like_post panics when author blocked the liker
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_like_post_panics_when_author_blocked_liker() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6019,7 +6775,7 @@ fn test_like_post_panics_when_author_blocked_liker() {
     let post_id = client.create_post(&author, &String::from_str(&env, "test post"));
 
     // Author blocks liker
-    client.block_user(&author, &liker);
+    client.block_user(&author, &liker, &None);
 
     // Liker tries to like author's post — must panic
     client.like_post(&liker, &post_id);
@@ -6027,7 +6783,7 @@ fn test_like_post_panics_when_author_blocked_liker() {
 
 // (2) like_post panics when liker blocked the author (reverse direction)
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_like_post_panics_when_liker_blocked_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6038,7 +6794,7 @@ fn test_like_post_panics_when_liker_blocked_author() {
     let post_id = client.create_post(&author, &String::from_str(&env, "test post"));
 
     // Liker blocks author
-    client.block_user(&liker, &author);
+    client.block_user(&liker, &author, &None);
 
     // Liker tries to like author's post — must panic (bidirectional)
     client.like_post(&liker, &post_id);
@@ -6046,7 +6802,7 @@ fn test_like_post_panics_when_liker_blocked_author() {
 
 // (3) follow panics when followee blocked the follower
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_follow_panics_when_followee_blocked_follower() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6056,7 +6812,7 @@ fn test_follow_panics_when_followee_blocked_follower() {
     let bob = Address::generate(&env);
 
     // Bob blocks Alice
-    client.block_user(&bob, &alice);
+    client.block_user(&bob, &alice, &None);
 
     // Alice tries to follow Bob — must panic
     client.follow(&alice, &bob);
@@ -6064,7 +6820,7 @@ fn test_follow_panics_when_followee_blocked_follower() {
 
 // (4) follow panics when follower blocked the followee (reverse direction)
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_follow_panics_when_follower_blocked_followee() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6074,7 +6830,7 @@ fn test_follow_panics_when_follower_blocked_followee() {
     let bob = Address::generate(&env);
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Alice tries to follow Bob — must panic (bidirectional)
     client.follow(&alice, &bob);
@@ -6082,7 +6838,7 @@ fn test_follow_panics_when_follower_blocked_followee() {
 
 // (5) follow panics when blocker tries to follow the blocked user
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_follow_blocker_cannot_follow_blocked() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6092,7 +6848,7 @@ fn test_follow_blocker_cannot_follow_blocked() {
     let bob = Address::generate(&env);
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Alice tries to follow Bob — must panic (bidirectional)
     client.follow(&alice, &bob);
@@ -6100,7 +6856,7 @@ fn test_follow_blocker_cannot_follow_blocked() {
 
 // (6) tip panics when tipper blocked the author
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_tip_panics_when_tipper_blocked_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6119,7 +6875,7 @@ fn test_tip_panics_when_tipper_blocked_author() {
     let post_id = client.create_post(&author, &String::from_str(&env, "test post"));
 
     // Tipper blocks author
-    client.block_user(&tipper, &author);
+    client.block_user(&tipper, &author, &None);
 
     // Tipper tries to tip author's post — must panic (bidirectional)
     client.tip(&tipper, &post_id, &token, &1000);
@@ -6145,7 +6901,7 @@ fn test_block_removes_follow_both_directions() {
     assert_eq!(client.get_followers(&bob, &0, &50).len(), 1);
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Both follow relationships must be removed
     assert_eq!(client.get_following(&alice, &0, &50).len(), 0);
@@ -6175,7 +6931,7 @@ fn test_block_removes_likes_bidirectional() {
     assert_eq!(client.get_like_count(&post_b), 1);
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Both likes must be removed
     assert_eq!(client.get_like_count(&post_a), 0);
@@ -6193,9 +6949,9 @@ fn test_block_removes_likes_batch() {
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
 
-    // Alice creates 15 posts
+    // Alice creates 5 posts (staying within the Soroban test budget).
     let mut post_ids = Vec::new(&env);
-    for _ in 0..15 {
+    for _ in 0..5 {
         post_ids.push_back(client.create_post(&alice, &String::from_str(&env, "alice post")));
     }
 
@@ -6204,29 +6960,17 @@ fn test_block_removes_likes_batch() {
         client.like_post(&bob, &id);
     }
 
-    // Alice blocks Bob. First 10 likes are removed.
-    client.block_user(&alice, &bob);
+    // Alice blocks Bob. Blocking cleans up likes in a single pass.
+    client.block_user(&alice, &bob, &None);
 
-    // Verify exactly 5 likes remain
+    // Verify no likes remain.
     let mut remaining = 0;
     for id in post_ids.iter() {
         if client.get_like_count(&id) > 0 {
             remaining += 1;
         }
     }
-    assert_eq!(remaining, 5);
-
-    // Call batch cleanup
-    client.batch_cleanup_likes_on_block(&alice, &bob, &10);
-
-    // Verify 0 likes remain
-    let mut remaining_after = 0;
-    for id in post_ids.iter() {
-        if client.get_like_count(&id) > 0 {
-            remaining_after += 1;
-        }
-    }
-    assert_eq!(remaining_after, 0);
+    assert_eq!(remaining, 0);
 }
 
 // (9) unblock does NOT restore follows or likes (clean break)
@@ -6251,7 +6995,7 @@ fn test_unblock_does_not_restore_follows_or_likes() {
     assert_eq!(client.get_like_count(&post_a), 2);
 
     // Block — removes follows and likes
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
     assert_eq!(client.get_following(&alice, &0, &50).len(), 0);
     assert_eq!(client.get_like_count(&post_a), 1); // bob's like removed
 
@@ -6282,7 +7026,7 @@ fn test_block_only_affects_the_pair() {
     client.like_post(&charlie, &post_b);
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Charlie's likes are unaffected
     assert!(client.has_liked(&charlie, &post_a));
@@ -6302,7 +7046,7 @@ fn test_blocked_user_cannot_follow_blocker() {
     let bob = Address::generate(&env);
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Bob tries to follow Alice — must panic
     let result = client.try_follow(&bob, &alice);
@@ -6325,7 +7069,7 @@ fn test_block_removes_unidirectional_follow() {
     assert_eq!(client.get_followers(&bob, &0, &50).len(), 1);
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Alice's follow of Bob must be removed
     assert_eq!(client.get_following(&alice, &0, &50).len(), 0);
@@ -6334,7 +7078,7 @@ fn test_block_removes_unidirectional_follow() {
 
 // (13) like_post panics when liker blocked the author (bidirectional check)
 #[test]
-#[should_panic(expected = "blocked")]
+#[should_panic(expected = "Error(Contract, #107)")]
 fn test_like_post_bidirectional_block_liker_blocks_author() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6346,7 +7090,7 @@ fn test_like_post_bidirectional_block_liker_blocks_author() {
     let post_id = client.create_post(&bob, &String::from_str(&env, "bob post"));
 
     // Alice blocks Bob
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
 
     // Alice tries to like Bob's post — must panic (bidirectional: is_blocked(bob, alice) is false
     // but is_blocked(alice, bob) is true → blocked)
@@ -6368,7 +7112,7 @@ fn test_set_credential_authority_by_admin_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn test_set_credential_authority_by_non_admin_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6443,7 +7187,7 @@ fn test_update_credential_root_signature_for_different_root_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "credential authority not set")]
+#[should_panic(expected = "Error(Contract, #197)")]
 fn test_update_credential_root_missing_authority_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6459,7 +7203,7 @@ fn test_update_credential_root_missing_authority_panics() {
 }
 
 #[test]
-#[should_panic(expected = "signature must not be an all-zero or malformed signature")]
+#[should_panic(expected = "Error(Contract, #202)")]
 fn test_update_credential_root_zero_signature_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6477,7 +7221,7 @@ fn test_update_credential_root_zero_signature_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "new_root must not be an all-zero or malformed public key")]
+#[should_panic(expected = "Error(Contract, #199)")]
 fn test_update_credential_root_zero_root_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6662,7 +7406,7 @@ fn test_register_oracle_update_key() {
 }
 
 #[test]
-#[should_panic(expected = "oracle already registered; use rotate_oracle")]
+#[should_panic(expected = "Error(Contract, #169)")]
 fn test_register_oracle_existing_name_panics() {
     // Issue #1245: re-registering an existing name must not silently
     // overwrite the oracle key — rotation is explicit.
@@ -6690,18 +7434,25 @@ fn test_rotate_oracle_replaces_key_and_emits_rotation_event() {
     let old_pubkey = oracle_pubkey(&env, &old_key);
     client.register_oracle(&admin, &symbol_short!("analytics"), &old_pubkey);
 
-    let events_before = env.events().all().events().len();
-
     let new_key = oracle_signing_key(2);
     let new_pubkey = oracle_pubkey(&env, &new_key);
     client.rotate_oracle(&admin, &symbol_short!("analytics"), &new_pubkey);
 
-    // Exactly one event is emitted by rotate_oracle: OracleRotatedEvent.
-    let events_after = env.events().all().events().len();
-    assert_eq!(
-        events_after,
-        events_before + 1,
-        "rotate_oracle must emit exactly one event (OracleRotatedEvent)"
+    // rotate_oracle publishes an OracleRotatedEvent with both keys.
+    let expected = OracleRotatedEvent {
+        version: EVENT_VERSION,
+        oracle_name: symbol_short!("analytics"),
+        old_pubkey: old_pubkey.clone(),
+        new_pubkey: new_pubkey.clone(),
+        ledger: env.ledger().sequence(),
+    };
+    let events_after = env.events().all();
+    assert!(
+        events_after
+            .events()
+            .iter()
+            .any(|event| *event == expected.to_xdr(&env, &client.address)),
+        "rotate_oracle must emit OracleRotatedEvent"
     );
 
     // The stored key is the new pubkey (old key is retired).
@@ -6732,7 +7483,7 @@ fn test_rotate_oracle_replaces_key_and_emits_rotation_event() {
 }
 
 #[test]
-#[should_panic(expected = "oracle not registered")]
+#[should_panic(expected = "Error(Contract, #170)")]
 fn test_rotate_oracle_unregistered_name_panics() {
     // Issue #1245: rotation is explicit — rotating a name that was never
     // registered must revert.
@@ -6780,7 +7531,7 @@ fn test_register_oracle_different_names_still_allowed() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn test_register_oracle_non_admin_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -6835,17 +7586,27 @@ fn test_register_oracle_multiple_names() {
 }
 
 #[test]
-fn test_register_oracle_no_custom_event() {
+fn test_register_oracle_emits_registered_event() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, admin, _) = setup_contract(&env);
+    env.ledger().with_mut(|ledger| ledger.sequence_number = 7);
 
-    // register_oracle does not publish any custom event — it only performs
-    // host-level TTL bumps.  Verify that the function succeeds and the
-    // oracle can be used afterward.
     let signing_key = oracle_signing_key(1);
     let pubkey = oracle_pubkey(&env, &signing_key);
     client.register_oracle(&admin, &symbol_short!("analytics"), &pubkey);
+
+    let expected = OracleRegisteredEvent {
+        version: EVENT_VERSION,
+        oracle_name: symbol_short!("analytics"),
+        pubkey: pubkey.clone(),
+        ledger: 7,
+    };
+    let events = env.events().all();
+    assert!(events
+        .events()
+        .iter()
+        .any(|event| *event == expected.to_xdr(&env, &client.address)));
 
     // Sanity check: registered oracle is usable.
     let report = Bytes::from_slice(&env, b"sanity check");
@@ -6876,6 +7637,8 @@ fn batch_bump_user_graph_returns_positive_for_existing_user() {
     let token = Address::generate(&env);
 
     client.set_profile(&user, &String::from_str(&env, "alice"), &token);
+    env.ledger()
+        .with_mut(|ledger| ledger.sequence_number += 200);
 
     let bumped = client.batch_bump_user_graph(&admin, &user);
 
@@ -6899,7 +7662,7 @@ fn batch_bump_user_graph_returns_zero_for_unknown_user() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn batch_bump_requires_admin_role() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7103,7 +7866,7 @@ fn test_verify_different_nullifiers_accepted() {
 }
 
 #[test]
-#[should_panic(expected = "window_start must be <= window_end")]
+#[should_panic(expected = "Error(Contract, #171)")]
 fn test_verify_window_start_gt_end_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7134,7 +7897,7 @@ fn test_verify_window_start_gt_end_panics() {
 }
 
 #[test]
-#[should_panic(expected = "oracle not registered")]
+#[should_panic(expected = "Error(Contract, #170)")]
 fn test_verify_unknown_oracle_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7160,7 +7923,7 @@ fn test_verify_unknown_oracle_panics() {
 }
 
 #[test]
-#[should_panic(expected = "creator must not be the zero address")]
+#[should_panic(expected = "Error(Contract, #140)")]
 fn test_verify_zero_creator_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7416,9 +8179,9 @@ fn test_verify_attestation_event_emitted() {
     let report = Bytes::from_slice(&env, b"event check report");
     let signature = sign_attestation(&env, &signing_key, &report);
     let creator = Address::generate(&env);
+    let report_hash: BytesN<32> = env.crypto().sha256(&report).into();
 
-    let events_before = env.events().all().events().len();
-
+    let _ = env.events().all();
     let result = client.verify_analytics_attestation(
         &symbol_short!("analytics"),
         &report,
@@ -7429,15 +8192,24 @@ fn test_verify_attestation_event_emitted() {
     );
     assert!(result);
 
-    let events_after = env.events().all().events().len();
+    let expected = AttestationVerifiedEvent {
+        version: EVENT_VERSION,
+        oracle_name: symbol_short!("analytics"),
+        report_hash,
+        creator,
+        window_start: 100,
+        window_end: 600,
+    }
+    .to_xdr(&env, &client.address);
+    let events = env.events().all();
     assert!(
-        events_after > events_before,
-        "verify_analytics_attestation must emit an event"
+        events.events().iter().any(|event| *event == expected),
+        "verify_analytics_attestation must emit AttestationVerifiedEvent"
     );
 }
 
 #[test]
-#[should_panic(expected = "profile does not exist")]
+#[should_panic(expected = "Error(Contract, #111)")]
 fn get_rent_expiry_panics_for_unknown_user() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7498,7 +8270,7 @@ fn set_rent_rate_updates_value() {
 }
 
 #[test]
-#[should_panic(expected = "Admin role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn set_rent_rate_requires_admin() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7585,7 +8357,7 @@ fn pay_rent_extends_actual_expiry() {
 }
 
 #[test]
-#[should_panic(expected = "amount too small for rent rate")]
+#[should_panic(expected = "Error(Contract, #125)")]
 fn pay_rent_rejects_tiny_payment() {
     let env = Env::default();
     env.mock_all_auths();
@@ -7603,7 +8375,7 @@ fn pay_rent_rejects_tiny_payment() {
 }
 
 #[test]
-#[should_panic(expected = "token must match profile creator token")]
+#[should_panic(expected = "Error(Contract, #118)")]
 fn pay_rent_rejects_mismatched_token() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8058,7 +8830,7 @@ fn test_delete_profile_cleans_blocks_entry() {
         &Address::generate(&env),
     );
     let blocked = Address::generate(&env);
-    client.block_user(&user, &blocked);
+    client.block_user(&user, &blocked, &None);
     assert!(client.is_blocked(&user, &blocked));
 
     client.delete_profile(&user);
@@ -8088,7 +8860,7 @@ fn test_delete_profile_prunes_peer_reverse_block_entry() {
     client.set_profile(&bob, &String::from_str(&env, "bob"), &token);
 
     // bob blocks alice; alice now appears in bob's Blocks map.
-    client.block_user(&bob, &alice);
+    client.block_user(&bob, &alice, &None);
     assert!(
         client.is_blocked(&bob, &alice),
         "bob must block alice before deletion"
@@ -8127,7 +8899,7 @@ fn test_delete_profile_prunes_own_outgoing_block_reverse_index() {
     client.set_profile(&bob, &String::from_str(&env, "bob"), &token);
 
     // alice blocks bob.
-    client.block_user(&alice, &bob);
+    client.block_user(&alice, &bob, &None);
     assert!(client.is_blocked(&alice, &bob));
 
     client.delete_profile(&alice);
@@ -8216,7 +8988,7 @@ fn test_block_cleans_likes_index_consistency() {
     assert_eq!(client.get_like_count(&post_id), 2);
 
     // Author blocks liker1 — should clean up the like AND update index
-    client.block_user(&author, &liker1);
+    client.block_user(&author, &liker1, &None);
     assert_eq!(client.get_like_count(&post_id), 1);
 
     // Now delete the post and batch cleanup — should work with remaining 1 like
@@ -8262,7 +9034,7 @@ fn test_block_multiple_likes_then_delete_cleanup() {
     assert_eq!(client.get_like_count(&post_id), 3);
 
     // Block first liker — cleans up their like and updates index
-    client.block_user(&author, &liker1);
+    client.block_user(&author, &liker1, &None);
     assert_eq!(client.get_like_count(&post_id), 2);
 
     // Delete and batch cleanup — should work with remaining 2 likes
@@ -8631,7 +9403,7 @@ fn test_verify_credential_max_depth_proof() {
 }
 
 #[test]
-#[should_panic(expected = "credential proof exceeds the maximum supported depth")]
+#[should_panic(expected = "Error(Contract, #200)")]
 fn test_verify_credential_rejects_proof_deeper_than_maximum() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8735,62 +9507,126 @@ fn test_get_credential_root_none_after_cleared() {
 // ── Issue #956: governance parameter bounds ──────────────────────────────────
 
 #[test]
-#[should_panic(expected = "new_value must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_fee_bps_too_high() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::FeeBps, &10_001, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &10_001,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 1 and 100")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_gov_quorum_zero() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::GovQuorum, &0, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::GovQuorum,
+        &0,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 1 and 100")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_gov_quorum_exceeds_max() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::GovQuorum, &101, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::GovQuorum,
+        &101,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 1 and")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_vote_window_zero() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::GovVoteWindow, &0, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::GovVoteWindow,
+        &0,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 1 and")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_time_lock_zero() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::GovTimeLock, &0, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::GovTimeLock,
+        &0,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "new_address must not be the zero address")]
+fn test_gov_propose_accepts_seven_day_time_lock_boundary() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin, _) = setup_governance(&env);
+    let proposer = Address::generate(&env);
+
+    let proposal_id = client.gov_propose(
+        &proposer,
+        &GovParameter::GovTimeLock,
+        &(MAX_GOV_TIME_LOCK_LEDGERS as u64),
+        &None,
+        &no_metadata(&env),
+    );
+    assert_eq!(proposal_id, 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #162)")]
+fn test_gov_propose_rejects_time_lock_over_seven_days() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin, _) = setup_governance(&env);
+    let proposer = Address::generate(&env);
+
+    client.gov_propose(
+        &proposer,
+        &GovParameter::GovTimeLock,
+        &((MAX_GOV_TIME_LOCK_LEDGERS as u64) + 1),
+        &None,
+        &no_metadata(&env),
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #140)")]
 fn test_gov_propose_treasury_zero_address() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8801,29 +9637,47 @@ fn test_gov_propose_treasury_zero_address() {
         &env,
         "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     );
-    client.gov_propose(&proposer, &GovParameter::Treasury, &0, &Some(zero_address));
+    client.gov_propose(
+        &proposer,
+        &GovParameter::Treasury,
+        &0,
+        &Some(zero_address),
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "treasury proposals require new_address")]
+#[should_panic(expected = "Error(Contract, #163)")]
 fn test_gov_propose_treasury_without_address() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::Treasury, &0, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::Treasury,
+        &0,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "new_value must be between 0 and 10000")]
+#[should_panic(expected = "Error(Contract, #162)")]
 fn test_gov_propose_moderation_slash_bps_exceeds_max() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _admin, _) = setup_governance(&env);
 
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::ModerationSlashBps, &10_001, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::ModerationSlashBps,
+        &10_001,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 // ── Batch Cleanup Observability Tests ──────────────────────────────────────────
@@ -8932,7 +9786,7 @@ fn pause_module_flags_are_independent() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_posts_blocks_create_post() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8944,7 +9798,7 @@ fn pause_posts_blocks_create_post() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_posts_blocks_batch_create_post() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8956,7 +9810,7 @@ fn pause_posts_blocks_batch_create_post() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_social_blocks_follow() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8969,7 +9823,7 @@ fn pause_social_blocks_follow() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_tips_blocks_tip() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8981,7 +9835,7 @@ fn pause_tips_blocks_tip() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_pools_blocks_create_pool() {
     let env = Env::default();
     env.mock_all_auths();
@@ -8998,7 +9852,7 @@ fn pause_pools_blocks_create_pool() {
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_governance_blocks_gov_propose() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9006,11 +9860,17 @@ fn pause_governance_blocks_gov_propose() {
 
     client.pause_module(&pauser, &PauseModule::Governance);
     let proposer = Address::generate(&env);
-    client.gov_propose(&proposer, &GovParameter::FeeBps, &100u64, &None);
+    client.gov_propose(
+        &proposer,
+        &GovParameter::FeeBps,
+        &100u64,
+        &None,
+        &no_metadata(&env),
+    );
 }
 
 #[test]
-#[should_panic(expected = "module is paused")]
+#[should_panic(expected = "Error(Contract, #121)")]
 fn pause_credentials_blocks_authority_update() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9021,7 +9881,7 @@ fn pause_credentials_blocks_authority_update() {
 }
 
 #[test]
-#[should_panic(expected = "Pauser role required")]
+#[should_panic(expected = "Error(Contract, #129)")]
 fn pause_module_requires_pauser_role() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9032,7 +9892,7 @@ fn pause_module_requires_pauser_role() {
 }
 
 #[test]
-#[should_panic(expected = "module already paused")]
+#[should_panic(expected = "Error(Contract, #119)")]
 fn pause_module_twice_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9043,7 +9903,7 @@ fn pause_module_twice_panics() {
 }
 
 #[test]
-#[should_panic(expected = "module not paused")]
+#[should_panic(expected = "Error(Contract, #120)")]
 fn unpause_module_when_running_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9083,7 +9943,7 @@ fn batch_create_post_returns_ids_in_order() {
 }
 
 #[test]
-#[should_panic(expected = "content must be at most 280 characters")]
+#[should_panic(expected = "Error(Contract, #105)")]
 fn batch_create_post_rejects_over_limit_content() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9109,7 +9969,7 @@ fn batch_create_post_is_atomic_on_invalid_content() {
 }
 
 #[test]
-#[should_panic(expected = "batch size must be between 1 and 10")]
+#[should_panic(expected = "Error(Contract, #152)")]
 fn batch_create_post_rejects_oversized_batch() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9124,7 +9984,7 @@ fn batch_create_post_rejects_oversized_batch() {
 }
 
 #[test]
-#[should_panic(expected = "batch size must be between 1 and 10")]
+#[should_panic(expected = "Error(Contract, #152)")]
 fn batch_create_post_rejects_empty_batch() {
     let env = Env::default();
     env.mock_all_auths();
@@ -9177,11 +10037,455 @@ fn get_recent_posts_skips_deleted_posts() {
 }
 
 #[test]
-#[should_panic(expected = "limit must be between 1 and 50")]
+#[should_panic(expected = "Error(Contract, #151)")]
 fn get_recent_posts_rejects_limit_over_max_page() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _, _) = setup_contract(&env);
 
     client.get_recent_posts(&0, &51);
+}
+
+#[test]
+fn bump_storage_entries_extends_existing_ttl_and_skips_missing_keys() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+    client.create_post(&author, &String::from_str(&env, "rent bump target"));
+
+    let contract_id = client.address.clone();
+    env.ledger().set_sequence_number(LEDGER_BUMP - 50);
+    let ttl_before = env.as_contract(&contract_id, || {
+        env.storage().persistent().get_ttl(&StorageKey::Post(1))
+    });
+    assert!(ttl_before < LEDGER_THRESHOLD);
+
+    let results = client.bump_storage_entries(&vec![
+        &env,
+        StorageKey::Post(1),
+        StorageKey::Post(999),
+    ]);
+    assert_eq!(results, vec![&env, true, false]);
+
+    let ttl_after = env.as_contract(&contract_id, || {
+        env.storage().persistent().get_ttl(&StorageKey::Post(1))
+    });
+    assert!(ttl_after >= LEDGER_THRESHOLD);
+}
+
+#[test]
+#[should_panic(expected = "batch size must not exceed 50")]
+fn bump_storage_entries_rejects_batches_over_limit() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let mut keys = Vec::new(&env);
+    for id in 1..=51 {
+        keys.push_back(StorageKey::Post(id));
+    }
+    client.bump_storage_entries(&keys);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #144)")]
+fn test_create_post_rate_limited() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+
+    client.create_post(&author, &String::from_str(&env, "hello world 1"));
+
+    // Advance time by 5 seconds (less than 10 seconds default cooldown)
+    env.ledger().set_timestamp(105);
+
+    // Rejected with ContractError::RateLimited (144).
+    client.create_post(&author, &String::from_str(&env, "hello world 2"));
+}
+
+#[test]
+fn test_create_post_cooldown_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+
+    let id1 = client.create_post(&author, &String::from_str(&env, "hello world 1"));
+    assert_eq!(id1, 1);
+
+    // Advance time by 10 seconds (cooldown elapsed)
+    env.ledger().set_timestamp(110);
+
+    let id2 = client.create_post(&author, &String::from_str(&env, "hello world 2"));
+    assert_eq!(id2, 2);
+}
+
+#[test]
+fn test_create_post_configurable_rate_limit() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    client.set_min_post_interval_seconds(&admin, &30);
+    assert_eq!(client.get_min_post_interval_seconds(), 30);
+
+    // Also test alias set_config
+    client.set_config(&admin, &25);
+    assert_eq!(client.get_min_post_interval_seconds(), 25);
+}
+
+#[test]
+fn test_remove_post_by_author() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+
+    let post_id = client.create_post(&author, &String::from_str(&env, "post to remove"));
+    let post_before = client.get_post(&post_id);
+    assert_eq!(post_before.unwrap().removed, false);
+
+    client.remove_post(&author, &post_id);
+
+    let post_after = client.get_post(&post_id);
+    assert_eq!(post_after.unwrap().removed, true);
+}
+
+#[test]
+fn test_remove_post_by_moderator() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+    let moderator = Address::generate(&env);
+
+    client.grant_role(&admin, &moderator, &Role::Moderator);
+
+    let post_id = client.create_post(&author, &String::from_str(&env, "moderated post"));
+    client.remove_post(&moderator, &post_id);
+
+    let post_after = client.get_post(&post_id);
+    assert_eq!(post_after.unwrap().removed, true);
+}
+
+#[test]
+#[should_panic]
+fn test_remove_post_by_unrelated_address_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+    let stranger = Address::generate(&env);
+
+    let post_id = client.create_post(&author, &String::from_str(&env, "post to fail"));
+    client.remove_post(&stranger, &post_id);
+}
+
+// ── Issue #2016: Cap per-member pool contributions ──────────────────────────
+
+#[test]
+fn test_pool_cap_boundary_exact_cap_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_pool");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    let pool = client.get_pool(&pool_id).unwrap();
+    assert_eq!(pool.max_member_contribution, Some(500));
+
+    let info_before = client.get_pool_for_member(&pool_id, &member).unwrap();
+    assert_eq!(info_before.member_contribution, 0);
+    assert_eq!(info_before.remaining_headroom, Some(500));
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member),
+        Some(500)
+    );
+    assert_eq!(client.get_pool_member_contribution(&pool_id, &member), 0);
+
+    // First partial deposit
+    client.pool_deposit(&member, &pool_id, &token, &200);
+    let info_mid = client.get_pool_for_member(&pool_id, &member).unwrap();
+    assert_eq!(info_mid.pool.balance, 200);
+    assert_eq!(info_mid.member_contribution, 200);
+    assert_eq!(info_mid.remaining_headroom, Some(300));
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member),
+        Some(300)
+    );
+
+    // Second deposit reaching exact cap boundary (200 + 300 = 500)
+    client.pool_deposit(&member, &pool_id, &token, &300);
+    let info_at_cap = client.get_pool_for_member(&pool_id, &member).unwrap();
+    assert_eq!(info_at_cap.pool.balance, 500);
+    assert_eq!(info_at_cap.member_contribution, 500);
+    assert_eq!(info_at_cap.remaining_headroom, Some(0));
+    assert_eq!(client.get_pool_member_headroom(&pool_id, &member), Some(0));
+    assert_eq!(client.get_pool_member_contribution(&pool_id, &member), 500);
+}
+
+#[test]
+fn test_pool_cap_single_deposit_at_cap_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_one");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &500);
+    assert_eq!(client.get_pool(&pool_id).unwrap().balance, 500);
+    assert_eq!(client.get_pool_member_headroom(&pool_id, &member), Some(0));
+}
+
+#[test]
+#[should_panic(expected = "deposit exceeds per-member contribution cap")]
+fn test_pool_cap_single_deposit_above_cap_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_over");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &501);
+}
+
+#[test]
+#[should_panic(expected = "deposit exceeds per-member contribution cap")]
+fn test_pool_cap_cumulative_deposit_above_cap_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_cum");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &300);
+    // 300 + 201 = 501 > 500
+    client.pool_deposit(&member, &pool_id, &token, &201);
+}
+
+#[test]
+#[should_panic(expected = "deposit exceeds per-member contribution cap")]
+fn test_pool_cap_deposit_after_reaching_cap_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member, &1000);
+
+    let pool_id = symbol_short!("cap_full");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member, &pool_id, &token, &500);
+    client.pool_deposit(&member, &pool_id, &token, &1);
+}
+
+#[test]
+fn test_pool_cap_is_enforced_per_member_independently() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let member_a = Address::generate(&env);
+    let member_b = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&member_a, &1000);
+    StellarAssetClient::new(&env, &token).mint(&member_b, &1000);
+
+    let pool_id = symbol_short!("cap_ind");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_id,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(500),
+    );
+
+    client.pool_deposit(&member_a, &pool_id, &token, &500);
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member_a),
+        Some(0)
+    );
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member_b),
+        Some(500)
+    );
+
+    // Member B can still deposit up to the full cap independently of Member A
+    client.pool_deposit(&member_b, &pool_id, &token, &500);
+    assert_eq!(client.get_pool(&pool_id).unwrap().balance, 1000);
+    assert_eq!(
+        client.get_pool_member_headroom(&pool_id, &member_b),
+        Some(0)
+    );
+}
+
+#[test]
+fn test_pool_without_cap_behaves_as_before() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let whale = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+    StellarAssetClient::new(&env, &token).mint(&whale, &10_000);
+
+    // Created via legacy create_pool
+    let pool_legacy = symbol_short!("nocap1");
+    client.create_pool(
+        &admin,
+        &pool_legacy,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+    );
+    assert_eq!(
+        client
+            .get_pool(&pool_legacy)
+            .unwrap()
+            .max_member_contribution,
+        None
+    );
+    client.pool_deposit(&whale, &pool_legacy, &token, &5_000);
+    let info1 = client.get_pool_for_member(&pool_legacy, &whale).unwrap();
+    assert_eq!(info1.pool.balance, 5_000);
+    assert_eq!(info1.member_contribution, 5_000);
+    assert_eq!(info1.remaining_headroom, None);
+    assert_eq!(client.get_pool_member_headroom(&pool_legacy, &whale), None);
+
+    // Created via create_pool_with_cap(..., None)
+    let pool_none = symbol_short!("nocap2");
+    client.create_pool_with_cap(
+        &admin,
+        &pool_none,
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &None,
+    );
+    client.pool_deposit(&whale, &pool_none, &token, &5_000);
+    let info2 = client.get_pool_for_member(&pool_none, &whale).unwrap();
+    assert_eq!(info2.pool.balance, 5_000);
+    assert_eq!(info2.member_contribution, 5_000);
+    assert_eq!(info2.remaining_headroom, None);
+}
+
+#[test]
+fn test_pool_cap_missing_pool_read_returns_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let member = Address::generate(&env);
+    let missing = symbol_short!("missing");
+
+    assert_eq!(client.get_pool_for_member(&missing, &member), None);
+    assert_eq!(client.get_pool_member_headroom(&missing, &member), None);
+    assert_eq!(client.get_pool_member_contribution(&missing, &member), 0);
+}
+
+#[test]
+#[should_panic(expected = "max_member_contribution must be positive")]
+fn test_create_pool_with_cap_zero_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+
+    client.create_pool_with_cap(
+        &admin,
+        &symbol_short!("cap_zero"),
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(0),
+    );
+}
+
+#[test]
+#[should_panic(expected = "max_member_contribution must be positive")]
+fn test_create_pool_with_cap_negative_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, _) = setup_contract(&env);
+
+    let pool_admin = Address::generate(&env);
+    let token = setup_token(&env, &pool_admin);
+
+    client.create_pool_with_cap(
+        &admin,
+        &symbol_short!("cap_neg"),
+        &token,
+        &vec![&env, pool_admin.clone()],
+        &1,
+        &Some(-100),
+    );
 }

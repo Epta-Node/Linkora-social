@@ -12,32 +12,42 @@
     "lint": "next lint",
     "format": "prettier --write .",
     "test": "jest --passWithNoTests",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "test:e2e:headed": "playwright test --headed"
+    "test:e2e:headed": "playwright test --headed",
+    "check:bundle": "node scripts/check-bundle-budget.mjs"
   },
   "dependencies": {
     "@linkora/types": "workspace:*",
+    "@next/third-parties": "^15.5.19",
     "@radix-ui/react-dialog": "^1.1.20",
-    "@vercel/edge-config": "^1.4.0",
     "@stellar/freighter-api": "^2.0.0",
+    "@tanstack/react-query": "^5.104.5",
+    "@vercel/analytics": "^1.5.0",
+    "@vercel/edge-config": "^1.4.0",
     "browser-image-compression": "^2.0.2",
     "framer-motion": "^12.42.2",
     "fuse.js": "^7.5.0",
     "linkora-sdk": "workspace:*",
     "lucide-react": "^1.25.0",
     "next": "15.5.19",
-    "@next/third-party": "^15.5.19",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-image-crop": "^11.1.2",
     "react-textarea-autosize": "^8.5.9",
-    "recharts": "^3.9.0"
+    "recharts": "^3.9.0",
+    "zod": "^3.24.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.45.0",
+    "@storybook/addon-essentials": "^8.6.14",
+    "@storybook/react": "^8.6.14",
+    "@storybook/react-vite": "^8.6.14",
     "@tailwindcss/postcss": "^4",
     "@testing-library/jest-dom": "^6.1.5",
+    "@testing-library/user-event": "^14.5.2",
     "@testing-library/react": "^14.1.2",
     "@types/jest": "^29.5.11",
     "@types/jest-axe": "^3.5.9",
@@ -52,9 +62,11 @@
     "jest-environment-jsdom": "^29.7.0",
     "postcss": "^8",
     "prettier": "^3",
+    "storybook": "^8.6.14",
     "tailwindcss": "^4",
     "ts-jest": "^29.1.1",
     "typescript": "^5",
+    "undici": "^6.21.0",
     "wait-on": "^9.1.0"
   }
 }

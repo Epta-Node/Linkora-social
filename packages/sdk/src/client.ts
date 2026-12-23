@@ -33,6 +33,7 @@ import {
   LinkoraError,
   VersionMismatchError,
   ReadResult,
+  TryAgainLaterError,
 } from "./errors.js";
 import { ClassicAccountClient, ClassicBalance } from "./classic.js";
 import { ContractState } from "./state.js";
@@ -44,6 +45,7 @@ import {
   ConnectionStatusCallback,
   type RpcHealthResult,
 } from "./health.js";
+import { RetryPolicy, DEFAULT_RETRY_POLICY } from "./config.js";
 import { fetchWithTimeout } from "./utils/fetch.js";
 import {
   createRpcClientAdapter,
@@ -53,6 +55,13 @@ import {
 } from "./queue.js";
 import { submitTransaction } from "./submit.js";
 import { mapMultiOperationAuth } from "./multi-operation-auth.js";
+import {
+  type BatchCall,
+  type LinkoraBatchCalls,
+  buildBatchTransaction,
+  encodeBatch,
+  linkoraBatchCalls,
+} from "./multicall.js";
 import { buildBumpSequenceTransaction, buildFeeBumpTransaction } from "./tx-builder.js";
 import { parseContractEvent, type SorobanEvent } from "./events/types.js";
 import {
@@ -137,7 +146,7 @@ function scvString(value: string): xdr.ScVal {
 function scvU32(value: number): xdr.ScVal {
   return nativeToScVal(value, { type: "u32" });
 }
-function _scvU64(value: number | bigint): xdr.ScVal {
+function scvU64(value: number | bigint): xdr.ScVal {
   return nativeToScVal(value, { type: "u64" });
 }
 function scvSymbol(value: string): xdr.ScVal {
@@ -193,12 +202,15 @@ function ensureMaxBytes(value: Uint8Array, fieldName: string, maxBytes: number =
   }
 }
 
+/** Configuration for {@link LinkoraClient}. */
 export interface ClientConfig {
   contractId: string;
   rpcUrl: string;
   networkPassphrase?: string;
   /** Contract ID of the token factory contract */
   tokenFactoryId?: string;
+  /** Contract ID of the `LinkoraMulticall` contract, needed for {@link LinkoraClient.batch}. */
+  multicallContractId?: string;
   /** Connection health-check options */
   healthCheck?: HealthCheckConfig & { autoStart?: boolean };
   /** Timeout in ms for HTTP requests (default 30 000). */
@@ -215,8 +227,11 @@ export interface ClientConfig {
   allowHttp?: boolean;
   /** Horizon URL for account sequence fetching. If not provided, defaults based on networkPassphrase. */
   horizonUrl?: string;
+  /** Retry policy for transient RPC and submission failures. */
+  retryPolicy?: Partial<RetryPolicy>;
 }
 
+/** Parameters for deploying a creator token through the token factory. */
 export interface DeployCreatorTokenParams {
   deployer: string;
   name: string;
@@ -225,10 +240,23 @@ export interface DeployCreatorTokenParams {
   initialSupply: bigint;
 }
 
+/** Parameters for setting a profile and deploying its creator token in one call (the deployer is `user`). */
 export interface SetProfileWithNewTokenParams {
   user: string;
   username: string;
   tokenParams: Omit<DeployCreatorTokenParams, "deployer">;
+}
+
+/**
+ * Slippage protection options for pool withdrawals.
+ *
+ * - `minOut`: minimum amount the recipient must receive. The withdrawal
+ *   reverts when the pool would deliver less than this.
+ * - `deadline`: Unix timestamp after which the withdrawal is no longer valid.
+ */
+export interface PoolWithdrawOptions {
+  minOut?: number | bigint;
+  deadline?: number | bigint;
 }
 
 /**
@@ -240,6 +268,7 @@ export interface SetProfileWithNewTokenParams {
 export class LinkoraClient extends GeneratedLinkoraClient {
   public readonly classic: ClassicAccountClient;
   private tokenFactoryId?: string;
+  private readonly _multicallContractId?: string;
   private readonly _rpcUrl: string;
   private readonly _networkPassphrase: string;
   private readonly _contractId: string;
@@ -248,8 +277,14 @@ export class LinkoraClient extends GeneratedLinkoraClient {
   private readonly _allowHttp: boolean;
   private readonly _horizonUrl?: string;
   private readonly _rpcServer: rpc.Server;
+  private readonly _retryPolicy: RetryPolicy;
+  private readonly _listeners: Map<string, Set<Function>> = new Map();
 
   constructor(config: ClientConfig) {
+    this._retryPolicy = {
+      ...DEFAULT_RETRY_POLICY,
+      ...(config.retryPolicy ?? {}),
+    };
     super({
       contractId: config.contractId,
       rpcUrl: config.rpcUrl,
@@ -258,6 +293,7 @@ export class LinkoraClient extends GeneratedLinkoraClient {
     });
     this._contractId = config.contractId;
     this.tokenFactoryId = config.tokenFactoryId;
+    this._multicallContractId = config.multicallContractId;
     this._rpcUrl = config.rpcUrl;
     this._networkPassphrase = config.networkPassphrase || DEFAULT_NETWORK;
     this._timeoutMs = config.timeoutMs ?? 30_000;
@@ -752,6 +788,76 @@ export class LinkoraClient extends GeneratedLinkoraClient {
     }
 
     return readyBuilder.build() as Transaction;
+  }
+
+  // ── Atomic batches (multicall, Epta-Node#1767) ───────────────────────────
+
+  /**
+   * Builders for the Linkora calls a batch can contain, bound to this
+   * client's contract.
+   *
+   * @example
+   * ```ts
+   * const { follow, tip } = client.calls;
+   * const xdr = await client.prepareBatchTx(me, [follow(me, creator), tip(me, 7n, usdc, 50n)]);
+   * ```
+   */
+  get calls(): LinkoraBatchCalls {
+    return linkoraBatchCalls(this._contractId);
+  }
+
+  private requireMulticallId(): string {
+    if (!this._multicallContractId) {
+      throw new InvalidInputError(
+        "multicallContractId is not configured; pass it to the LinkoraClient constructor."
+      );
+    }
+    return this._multicallContractId;
+  }
+
+  /**
+   * Run several calls as one atomic transaction via the multicall contract:
+   * one signature, and if any call fails none of them take effect.
+   *
+   * @param caller The account that authorizes the batch (and every call in it).
+   * @param calls Up to 16 calls, e.g. from {@link LinkoraClient.calls}.
+   * @returns A base64-encoded transaction XDR built with a throwaway keypair (not directly submittable).
+   */
+  batch(caller: string, calls: BatchCall[]): string {
+    const source = new Account(Keypair.random().publicKey(), "0");
+    return buildBatchTransaction({
+      multicallContractId: this.requireMulticallId(),
+      caller,
+      calls,
+      source,
+      networkPassphrase: this._networkPassphrase,
+      timeoutSeconds: DEFAULT_TIMEOUT,
+    })
+      .toEnvelope()
+      .toXDR("base64");
+  }
+
+  /**
+   * Build a submittable, simulated batch transaction with `caller` as the
+   * source account. Simulation records the authorization tree covering every
+   * call, so the wallet signs once.
+   *
+   * @param caller The account that authorizes and pays for the batch.
+   * @param calls Up to 16 calls, e.g. from {@link LinkoraClient.calls}.
+   * @param horizonUrl Optional Horizon URL to use. Defaults based on the network passphrase.
+   * @returns The base64-encoded transaction envelope XDR ready for wallet signing.
+   */
+  async prepareBatchTx(caller: string, calls: BatchCall[], horizonUrl?: string): Promise<string> {
+    const multicallId = this.requireMulticallId();
+    const args = encodeBatch(caller, calls);
+    const sourceAccount = await this.getAccountForTx(caller, horizonUrl);
+    const tx = await this.prepareTransactionOnContract(
+      "execute",
+      multicallId,
+      sourceAccount,
+      ...args
+    );
+    return tx.toEnvelope().toXDR("base64");
   }
 
   // TODO(#1044): Add pagination support (cursor, limit params) to event fetching methods
@@ -1457,6 +1563,54 @@ export class LinkoraClient extends GeneratedLinkoraClient {
   }
 
   /**
+   * Build a submittable commit_post transaction.
+   */
+  async prepareCommitPostTx(
+    author: string,
+    contentHash: Uint8Array,
+    revealTime: number | bigint,
+    horizonUrl?: string
+  ): Promise<string> {
+    ensureAddress(author, "author");
+    if (contentHash.length !== 32) {
+      throw new Error("contentHash must be 32 bytes");
+    }
+    ensurePositiveInteger(revealTime, "revealTime");
+    const sourceAccount = await this.getAccountForTx(author, horizonUrl);
+    const tx = await this.prepareTransaction(
+      "commit_post",
+      sourceAccount,
+      scvAddress(author),
+      nativeToScVal(new Uint8Array(contentHash), { type: "bytes" }),
+      scvU64(BigInt(revealTime))
+    );
+    return tx.toEnvelope().toXDR("base64");
+  }
+
+  /**
+   * Build a submittable reveal_post transaction.
+   */
+  async prepareRevealPostTx(
+    author: string,
+    postId: number | bigint,
+    content: string,
+    horizonUrl?: string
+  ): Promise<string> {
+    ensureAddress(author, "author");
+    ensurePositiveInteger(postId, "postId");
+    ensureNonEmptyString(content, "content");
+    const sourceAccount = await this.getAccountForTx(author, horizonUrl);
+    const tx = await this.prepareTransaction(
+      "reveal_post",
+      sourceAccount,
+      scvAddress(author),
+      scvU64(BigInt(postId)),
+      scvString(content)
+    );
+    return tx.toEnvelope().toXDR("base64");
+  }
+
+  /**
    * Create a new post.
    *
    * @param author The Stellar public key of the author.
@@ -2010,10 +2164,20 @@ export class LinkoraClient extends GeneratedLinkoraClient {
   /**
    * Withdraw tokens from a pool (requires multi-sig authorization).
    *
+   * Slippage protection (optional):
+   * - `minOut`: minimum amount the recipient must receive. The withdrawal
+   *   reverts when the pool would deliver less.
+   * - `deadline`: Unix timestamp after which the withdrawal is no longer
+   *   valid.
+   *
    * @param signers Array of Stellar public keys of the admins authorizing the withdrawal.
    * @param poolId The ID of the pool.
    * @param amount The amount to withdraw.
    * @param recipient The Stellar public key to receive the tokens.
+   * @param minOutOrOptions Slippage protection. Either an options object with
+   *   `minOut` and `deadline`, or the minimum received amount directly.
+   * @param deadlineArg Unix timestamp after which the withdrawal is no longer
+   *   valid. Only used when `minOutOrOptions` is not an options object.
    * @returns The base64-encoded XDR of the transaction operation.
    *
    * @example
@@ -2022,7 +2186,8 @@ export class LinkoraClient extends GeneratedLinkoraClient {
    *   ["GBFOY...", "GCO23..."],
    *   "my-pool-1",
    *   500n,
-   *   "GDX..."
+   *   "GDX...",
+   *   { minOut: 495n, deadline: 1234567890 }
    * );
    * console.log("Withdraw Op XDR:", txOp);
    * ```
@@ -2031,13 +2196,44 @@ export class LinkoraClient extends GeneratedLinkoraClient {
     signers: string[],
     poolId: string,
     amount: number | bigint,
-    recipient: string
+    recipient: string,
+    minOutOrOptions?: PoolWithdrawOptions | number | bigint | null,
+    deadlineArg?: number | bigint | null
   ): string {
+    const options =
+      typeof minOutOrOptions === "object" && minOutOrOptions !== null
+        ? minOutOrOptions
+        : { minOut: minOutOrOptions ?? undefined, deadline: deadlineArg ?? undefined };
     ensureAddressList(signers, "signers");
     ensureNonEmptyString(poolId, "poolId");
     ensurePositiveInteger(amount, "amount");
     ensureAddress(recipient, "recipient");
-    return super.poolWithdraw(signers, poolId, BigInt(amount), recipient);
+    return super.poolWithdraw(
+      signers,
+      poolId,
+      BigInt(amount),
+      recipient,
+      options.minOut == null ? null : BigInt(options.minOut),
+      options.deadline == null ? null : BigInt(options.deadline)
+    );
+  }
+
+  /**
+   * Withdraw tokens from a pool (deprecated alias of {@link poolWithdraw}).
+   *
+   * @deprecated Use poolWithdraw(signers, poolId, amount, recipient, { minOut, deadline }).
+   *   Pools are multisig treasuries: a withdrawal needs the admin signers and
+   *   the recipient, there are no shares to burn.
+   */
+  withdrawFromPool(
+    signers: string[],
+    poolId: string,
+    amount: number | bigint,
+    recipient: string,
+    minOutOrOptions?: PoolWithdrawOptions | number | bigint | null,
+    deadlineArg?: number | bigint | null
+  ): string {
+    return this.poolWithdraw(signers, poolId, amount, recipient, minOutOrOptions, deadlineArg);
   }
 
   /**
@@ -2048,6 +2244,8 @@ export class LinkoraClient extends GeneratedLinkoraClient {
    * @param poolId The ID of the pool.
    * @param amount The amount to withdraw.
    * @param recipient The Stellar public key to receive the tokens.
+   * @param options Optional slippage protection: minOut and deadline. A string
+   *   is accepted for backwards compatibility and treated as the horizon URL.
    * @param horizonUrl Optional Horizon URL to use. Defaults based on the network passphrase.
    * @returns The base64-encoded transaction envelope XDR ready for wallet signing.
    */
@@ -2056,20 +2254,25 @@ export class LinkoraClient extends GeneratedLinkoraClient {
     poolId: string,
     amount: number | bigint,
     recipient: string,
+    options?: PoolWithdrawOptions | string | null,
     horizonUrl?: string
   ): Promise<string> {
+    const opts = typeof options === "string" ? null : options;
+    const horizon = typeof options === "string" ? options : horizonUrl;
     ensureAddressList(signers, "signers");
     ensureNonEmptyString(poolId, "poolId");
     ensurePositiveInteger(amount, "amount");
     ensureAddress(recipient, "recipient");
-    const sourceAccount = await this.getAccountForTx(signers[0]!, horizonUrl);
+    const sourceAccount = await this.getAccountForTx(signers[0]!, horizon);
     const tx = await this.prepareTransaction(
       "pool_withdraw",
       sourceAccount,
       scvAddressVec(signers),
       scvSymbol(poolId),
       scvI128(amount),
-      scvAddress(recipient)
+      scvAddress(recipient),
+      opts?.minOut == null ? nativeToScVal(null) : scvI128(BigInt(opts.minOut)),
+      opts?.deadline == null ? nativeToScVal(null) : scvU64(BigInt(opts.deadline))
     );
     return tx.toEnvelope().toXDR("base64");
   }

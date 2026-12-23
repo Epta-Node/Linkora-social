@@ -7,6 +7,8 @@ Thank you for contributing to Linkora! This document covers everything you need 
 >
 > Please introduce yourself in Telegram before opening a PR to coordinate and avoid duplicate work.
 
+> 🚀 **New contributors:** Start with the **[Getting Started Guide](./docs/GETTING_STARTED.md)** for a complete walkthrough from clone to first PR.
+
 ---
 
 ## Prerequisites
@@ -385,9 +387,9 @@ Never add a bare `<script src="…">` tag. Use the component in
 `apps/web/src/components/ThirdPartyScripts.tsx`, which pins every script to the lowest
 priority it can get away with:
 
-| Priority            | Use it for                                              | Why                                                       |
-| ------------------- | ------------------------------------------------------- | --------------------------------------------------------- |
-| `beforeInteractive` | Wallet SDK — the app is unusable until it exists        | Hoisted into `<head>`, fetched before hydration           |
+| Priority            | Use it for                                              | Why                                                        |
+| ------------------- | ------------------------------------------------------- | ---------------------------------------------------------- |
+| `beforeInteractive` | Wallet SDK — the app is unusable until it exists        | Hoisted into `<head>`, fetched before hydration            |
 | `afterInteractive`  | Analytics, chat widgets                                 | Loaded once the page is usable; never blocks first paint   |
 | `lazyOnload`        | IPFS pinning, web-vitals beacons, "nice to have" embeds | Idle-time only; never competes with app code for bandwidth |
 
@@ -427,6 +429,86 @@ every hint less effective.
 5. Note the change in the pull request so reviewers can weigh the performance cost.
 
 ---
+
+## Images and input responsiveness (web)
+
+### Render images through `ResponsiveImage`
+
+`apps/web/src/components/ui/ResponsiveImage.tsx` wraps `next/image` and adapts to the
+user's data-saver preference (`navigator.connection.saveData`, or the `Save-Data: on`
+header mirrored into a cookie by `src/middleware.ts`):
+
+- `sizes` is required: describe the slot the image renders into, not the source size.
+- Pass `priority` only for above-the-fold images (profile avatar/cover, the first three
+  feed posts via `isAboveTheFold(index)`); everything else is `loading="lazy"`.
+- Quality drops from 75 to 40 in save-data mode and a blurred placeholder is shown.
+  Content images can opt into `deferOnSaveData`, which only fetches them on tap.
+
+The optimizer only fetches remote images from the indexer host
+(`NEXT_PUBLIC_INDEXER_API_URL`) and from hosts listed in `NEXT_PUBLIC_IMAGE_HOSTS`
+(comma separated). Images from other hosts are served `unoptimized`.
+
+### Measure input latency
+
+Under `next dev`, the search input records keystroke-to-paint time as
+`search-input-latency` Performance API measures (see `useInputLatency`) and warns in the
+console when a keystroke misses the 16 ms budget. For a summary in the browser console:
+
+```js
+performance.getEntriesByName("search-input-latency", "measure").map((e) => e.duration);
+```
+
+Keep expensive result updates in a `startTransition` so they never block typing.
+
+---
+
+## Accessibility (mobile)
+
+The mobile app is audited for accessibility on every pull request that touches
+`apps/mobile`. The **Mobile Build Check** workflow fails when any of these
+checks regress.
+
+### What is checked
+
+| Check           | Where                                                                                  | Fails when                                                                                 |
+| --------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Static audit    | `apps/mobile/scripts/a11y-lint.js` (`pnpm --filter @linkora/mobile a11y:lint`)         | A `Pressable` / `Touchable*` element has no `accessibilityLabel` or no `accessibilityRole` |
+| Render audit    | `findInaccessibleTouchables()` in `apps/mobile/utils/a11y.ts`, used by component tests | A rendered interactive element is not exposed with a label and role                        |
+| Colour contrast | `apps/mobile/theme/__tests__/contrast.test.ts`                                         | A text/background token pair drops below WCAG AA (4.5:1 for normal text)                   |
+
+`jest-axe` targets the DOM and cannot inspect React Native trees, so the mobile
+audit is built on the React Native accessibility props and
+`@testing-library/react-native` role/label queries instead.
+
+### Rules for new UI
+
+- Every `Pressable`, `TouchableOpacity`, `TouchableHighlight`,
+  `TouchableWithoutFeedback` and `TouchableNativeFeedback` needs an
+  `accessibilityRole` (`button`, `link`, `tab`, `radio`, …) **and** an
+  `accessibilityLabel` that describes the action ("Retry loading profile", not
+  "Retry").
+- Reflect state with `accessibilityState` (`disabled`, `busy`, `selected`,
+  `checked`) instead of only changing styles.
+- Use theme tokens for text colours. When you add a token, add its pairing to
+  `theme/__tests__/contrast.test.ts`. Use `text.onBrand` on `brand.primary`
+  and `text.onSemantic` on filled `semantic.*` surfaces.
+- Prefer the shared `BottomSheet` component for sheets: it traps screen-reader
+  focus and closes on the Android back button.
+- Elements spreading props (`{...rest}`) are skipped by the static audit; the
+  component that renders them is responsible for passing a label and role.
+- Query by role and label in tests (`getByRole("button", { name: "…" })`), and
+  add `expect(findInaccessibleTouchables(screen.UNSAFE_root)).toEqual([])` to
+  tests for new interactive components.
+
+### Running the audit locally
+
+```bash
+pnpm --filter @linkora/mobile a11y:lint
+```
+
+```bash
+pnpm --filter @linkora/mobile exec jest theme utils/__tests__/a11y.test.ts components
+```
 
 ## Branch Naming
 
@@ -512,3 +594,85 @@ Before opening a PR, ensure:
 - 💬 **Telegram Community**: [t.me/+13csp8G4ccRhY2Zk](https://t.me/+13csp8G4ccRhY2Zk)
 - 🐛 **GitHub Issues**: [Epta-Node/Linkora-social/issues](https://github.com/Epta-Node/Linkora-social/issues)
 - 🔒 **Security Disclosures**: Please see [`SECURITY.md`](./SECURITY.md) for private reporting.
+
+---
+
+## Soroban Smart Contract Development
+
+This section supplements the general Rust and test setup above with the conventions expected for changes under `packages/contracts/`.
+
+### Toolchain and local environment
+
+1. Install Rust with rustup and select the stable toolchain: `rustup toolchain install stable` and `rustup default stable`.
+2. Install both WebAssembly targets used by this workspace: `rustup target add wasm32-unknown-unknown wasm32v1-none`.
+3. Install the Stellar CLI: `cargo install --locked stellar-cli`.
+4. From the repository root, install JavaScript workspace dependencies with `pnpm install`; then build contract artifacts and SDK bindings with `pnpm build:contracts` and `pnpm codegen`.
+5. Check the workspace's `rust-toolchain.toml`, Cargo manifests, and CI workflow before changing toolchain versions. Do not silently upgrade the Soroban SDK or Rust version as part of an unrelated feature.
+
+### Build and test contracts
+
+Run the full contract crate suite before submitting a contract change:
+
+```bash
+cd packages/contracts
+cargo test
+cargo check --workspace
+cargo build --workspace --target wasm32v1-none --release
+```
+
+From the monorepo root, the equivalent workspace test entry point is:
+
+```bash
+pnpm --filter contracts test
+```
+
+Add unit tests beside the contract implementation (the existing crate uses `src/test.rs` and Soroban's `Env::default()` test utilities). Tests should cover successful calls, authorization failures, invalid inputs, boundary values, storage initialization, and state changes. Use `mock_all_auths()` only when the test is intentionally exercising logic independently of authorization; add separate tests that prove the correct signer is required.
+
+### Guidelines for new contract functions
+
+- Keep each public entry point small and explicit. Validate caller authorization and all user-controlled inputs before mutating persistent state.
+- Define and document the function's arguments, return value, authorization rules, emitted events, and failure conditions.
+- Use the Soroban SDK types and storage APIs already established in the target contract; avoid introducing custom serialization or ad-hoc storage keys without a compatibility reason.
+- Make arithmetic checked and explicit. Define token units and precision, avoid lossy integer conversions, and test overflow, underflow, zero, and maximum supported values.
+- Emit stable, structured events for state transitions. Include enough identifiers for the indexer to reconstruct the change, but never put secrets or private message contents in events.
+- Preserve existing contract interfaces and storage layouts unless the issue explicitly requires a migration. Explain any breaking change and update SDK bindings and API/event documentation in the same PR.
+- Treat all cross-contract calls and external values as untrusted. Check returned results and ensure a failed call cannot leave partially updated state.
+- Prefer deterministic behavior. Do not depend on wall-clock time, random values, or network state unless the contract design explicitly requires it and the dependency is testable.
+- Add a focused regression test for every reported bug and keep tests independent of live RPC endpoints.
+
+### Contract version and storage layout revision
+
+`linkora-contracts` exposes `get_contract_version()`, which returns the crate's semantic version
+and a storage layout revision (see [Contract Version Metadata](./docs/CONTRACT_API.md#22-contract-version-metadata)).
+
+- The semantic version is generated from `version` in
+  `packages/contracts/contracts/linkora-contracts/Cargo.toml`. Bump it there, following the
+  [release bump rules](./docs/RELEASE_PROCESS.md#bump-rules); there is no second copy to edit.
+- **Bump `STORAGE_LAYOUT_REVISION` in `src/version.rs` by one in the same PR** whenever a change
+  alters how existing storage is encoded or keyed: adding, removing, reordering, or retyping a
+  field of a `#[contracttype]` that is persisted; renaming, removing, or changing the payload of
+  a `StorageKey` variant or an instance-storage `Symbol` key; or changing the value type stored
+  under an existing key. Purely additive keys that older code never reads do not need a bump.
+- A layout revision bump is a breaking change for clients and the indexer. Call it out in the PR
+  description and the changelog, use a `!` commit (e.g. `feat(contracts)!: ...`), and include
+  the migration path (a migration entry point such as `migrate_follow_graph`, or a fresh
+  deployment).
+- Never decrease or reuse a revision number.
+
+### Property-based and fuzz testing
+
+Use the existing `proptest` integration tests in `packages/contracts/contracts/linkora-contracts/tests/` as the model for invariant-driven testing. Start with the relevant target, then run the broader suite:
+
+```bash
+cd packages/contracts
+cargo test -p linkora-contracts --test fuzz_social_graph
+cargo test -p linkora-contracts --test invariant_social_graph
+cargo test -p linkora-contracts --test fuzz_pools
+cargo test -p linkora-contracts --test fuzz_rent
+cargo test -p linkora-contracts --test fuzz_tip
+cargo test -p linkora-contracts --test fuzz_credential
+cargo test -p linkora-contracts --test fuzz_governance
+cargo test -p linkora-contracts --test fuzz_oracle
+```
+
+For a new fuzz target, generate valid and invalid call sequences, assert protocol invariants after every operation, and keep a minimized regression case for every discovered failure. Document any required feature flags and seed controls in the test module. See [the contract fuzzing guide](./packages/contracts/contracts/linkora-contracts/tests/FUZZING.md) for corpus and shrinking conventions.

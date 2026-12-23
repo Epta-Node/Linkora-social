@@ -2,6 +2,7 @@ import { scValToNative, xdr } from "@stellar/stellar-base";
 import type { GovParameter } from "../generated/types.js";
 import * as Gen from "../generated/events.js";
 
+/** Raw contract event as returned by Soroban RPC `getEvents` (topics and data are base64 XDR `ScVal`s). */
 export interface SorobanEvent {
   type?: string;
   ledger?: number;
@@ -28,6 +29,7 @@ export interface LinkoraEventMeta {
   raw: SorobanEvent;
 }
 
+/** Identifies which contract emitted an event, classified relative to the configured token factory. */
 export interface EventSource {
   contractId?: string;
   kind: "linkora" | "token-factory" | "unknown";
@@ -49,6 +51,7 @@ export interface RentPaidEvent extends BaseLinkoraEvent {
 export type ProfileSetEvent = BaseLinkoraEvent &
   Omit<Gen.ProfileSetEvent, "type"> & { type: "profile_set" };
 
+/** Emitted when `follower` starts following `followee`. */
 export type FollowEvent = BaseLinkoraEvent & Omit<Gen.FollowEvent, "type"> & { type: "follow" };
 
 export type UnfollowEvent = BaseLinkoraEvent &
@@ -61,6 +64,7 @@ export type UnblockEvent = BaseLinkoraEvent & Omit<Gen.UnblockEvent, "type"> & {
 export type PostCreatedEvent = BaseLinkoraEvent &
   Omit<Gen.PostCreatedEvent, "type"> & { type: "post_created" };
 
+/** Emitted when a post is tipped; `amount` and `fee` are in the tip token's base units. */
 export type TipEvent = BaseLinkoraEvent & Omit<Gen.TipEvent, "type"> & { type: "tip" };
 
 export type PoolDepositEvent = BaseLinkoraEvent &
@@ -69,9 +73,15 @@ export type PoolDepositEvent = BaseLinkoraEvent &
 export type PoolWithdrawEvent = BaseLinkoraEvent &
   Omit<Gen.PoolWithdrawEvent, "type"> & { type: "pool_withdraw" };
 
+export type WithdrawalSlippageExceededEvent = BaseLinkoraEvent &
+  Omit<Gen.WithdrawalSlippageExceededEvent, "type"> & {
+    type: "withdrawal_slippage_exceeded";
+  };
+
 export type PoolCreatedEvent = BaseLinkoraEvent &
   Omit<Gen.PoolCreatedEvent, "type"> & { type: "pool_created" };
 
+/** Emitted when `user` likes the post `post_id` (re-exported from the package root as `LikeEvent`). */
 export type LikePostEvent = BaseLinkoraEvent & Omit<Gen.LikePostEvent, "type"> & { type: "like" };
 
 export type ContractUpgradedEvent = BaseLinkoraEvent &
@@ -132,6 +142,10 @@ export type GovProposalVetoedEvent = BaseLinkoraEvent &
 
 export type EmergencyBypassEvent = BaseLinkoraEvent &
   Omit<Gen.EmergencyBypassEvent, "type"> & { type: "emergency_bypass" };
+export type PostCommittedEvent = BaseLinkoraEvent &
+  Omit<Gen.PostCommittedEvent, "type"> & { type: "post_committed" };
+export type PostRevealedEvent = BaseLinkoraEvent &
+  Omit<Gen.PostRevealedEvent, "type"> & { type: "post_revealed" };
 
 export interface AttestationVerifiedEvent extends BaseLinkoraEvent {
   type: "attestation_verified";
@@ -159,8 +173,10 @@ export interface ReportDismissedEvent extends BaseLinkoraEvent {
   type: "report_dismissed";
   post_id: bigint;
   reporter: string;
+  reason: string;
 }
 
+/** Discriminated union (on `type`) of every typed event produced by {@link parseContractEvent}. */
 export type LinkoraEvent =
   | RentPaidEvent
   | ProfileSetEvent
@@ -172,6 +188,7 @@ export type LinkoraEvent =
   | TipEvent
   | PoolDepositEvent
   | PoolWithdrawEvent
+  | WithdrawalSlippageExceededEvent
   | PoolCreatedEvent
   | LikePostEvent
   | ContractUpgradedEvent
@@ -192,6 +209,8 @@ export type LinkoraEvent =
   | GovProposalExecutedEvent
   | GovProposalVetoedEvent
   | EmergencyBypassEvent
+  | PostCommittedEvent
+  | PostRevealedEvent
   | AttestationVerifiedEvent
   | PostReportedEvent
   | PostRemovedByModerationEvent
@@ -227,6 +246,8 @@ const EVENT_NAMES: Record<string, LinkoraEvent["type"]> = {
   PoolWithdrawEvent: "pool_withdraw",
   withdraw: "pool_withdraw",
   pool_withdraw: "pool_withdraw",
+  WithdrawalSlippageExceededEvent: "withdrawal_slippage_exceeded",
+  withdrawal_slippage_exceeded: "withdrawal_slippage_exceeded",
   PoolCreatedEvent: "pool_created",
   pool_created: "pool_created",
   ContractUpgraded: "contract_upgraded",
@@ -263,6 +284,10 @@ const EVENT_NAMES: Record<string, LinkoraEvent["type"]> = {
   gov_proposal_vetoed: "gov_proposal_vetoed",
   EmergencyBypassEvent: "emergency_bypass",
   emergency_bypass: "emergency_bypass",
+  PostCommittedEvent: "post_committed",
+  post_committed: "post_committed",
+  PostRevealedEvent: "post_revealed",
+  post_revealed: "post_revealed",
   AttestationVerifiedEvent: "attestation_verified",
   attestation_verified: "attestation_verified",
   PostReportedEvent: "post_reported",
@@ -308,6 +333,14 @@ function payloadFrom(topics: unknown[], data: Record<string, unknown>): Record<s
   return payload;
 }
 
+/**
+ * Classify the contract that emitted a raw event.
+ *
+ * @param raw The raw Soroban event.
+ * @param tokenFactoryId Contract ID of the token factory, if known.
+ * @returns `token-factory` when the event came from `tokenFactoryId`, `unknown` when the
+ *   event has no `contractId`, otherwise `linkora`.
+ */
 export function eventSource(raw: SorobanEvent, tokenFactoryId?: string): EventSource {
   if (!raw.contractId) return { kind: "unknown" };
   if (tokenFactoryId && raw.contractId === tokenFactoryId) {
@@ -369,7 +402,10 @@ function strArray(value: unknown): string[] {
  * }
  * ```
  */
-export function parseContractEvent(raw: SorobanEvent, tokenFactoryId?: string): LinkoraEvent | null {
+export function parseContractEvent(
+  raw: SorobanEvent,
+  tokenFactoryId?: string
+): LinkoraEvent | null {
   try {
     const topics = decodeMany(raw.topics ?? raw.topic);
     const eventType = findEventType(topics);
@@ -468,6 +504,15 @@ export function parseContractEvent(raw: SorobanEvent, tokenFactoryId?: string): 
           recipient: str(payload.recipient),
           pool_id: str(payload.pool_id),
           amount: big(payload.amount),
+          meta: eventMeta,
+        };
+      case "withdrawal_slippage_exceeded":
+        return {
+          type: eventType,
+          pool_id: str(payload.pool_id),
+          requested_amount: big(payload.requested_amount),
+          received_amount: big(payload.received_amount),
+          min_out_amount: big(payload.min_out_amount),
           meta: eventMeta,
         };
       case "pool_created":
@@ -631,6 +676,26 @@ export function parseContractEvent(raw: SorobanEvent, tokenFactoryId?: string): 
           type: eventType,
           post_id: big(payload.post_id),
           reporter: str(payload.reporter),
+          reason: str(payload.reason),
+          meta: eventMeta,
+        };
+      case "post_committed":
+        return {
+          type: eventType,
+          version: num(payload.version),
+          post_id: big(payload.post_id),
+          author: str(payload.author),
+          content_hash: payload.content_hash as Uint8Array,
+          reveal_time: big(payload.reveal_time),
+          meta: eventMeta,
+        };
+      case "post_revealed":
+        return {
+          type: eventType,
+          version: num(payload.version),
+          post_id: big(payload.post_id),
+          author: str(payload.author),
+          content_hash: payload.content_hash as Uint8Array,
           meta: eventMeta,
         };
       default:

@@ -11,7 +11,7 @@
 
 import { PgClientLike } from "./pipeline";
 import { IngestEvent, QueryResultLike } from "./pipeline";
-import { deadLetterEventsTotal } from "./metrics";
+import { deadLetterEventsTotal, eventParseFailuresTotal } from "./metrics";
 import { handleFollow, handleUnfollow } from "./handlers/follow";
 import { handleTip } from "./handlers/tip";
 import { handleLike } from "./handlers/like";
@@ -34,11 +34,13 @@ import {
   handlePoolWithdraw,
   handlePoolAdminAdded,
   handlePoolAdminRemoved,
+  handlePoolJoined,
 } from "./handlers/pool";
 import { Database } from "./db";
 import { dispatchNotificationForBusEvent } from "./notifications/events";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import { logger } from "./logger";
+import { CacheKeys } from "./cache";
 
 const TOPIC_FOLLOW = "follow";
 const TOPIC_UNFOLLOW = "unfollow";
@@ -56,6 +58,10 @@ const TOPIC_PROFILE_SET = "profile_set";
 const TOPIC_POST_CREATED = "post_created";
 const TOPIC_POST_DELETED = "post_deleted";
 const TOPIC_PROFILE_DELETED = "profile_deleted";
+const TOPIC_POOL_JOINED = "pool_joined";
+// Soroban derives the topic from the struct name, so this is what the deployed
+// contract actually emits for `PoolJoinedEvent`.
+const TOPIC_POOL_JOINED_EVENT = "pool_joined_event";
 
 export const DOMAIN_EVENT_TOPICS = {
   profiles: {
@@ -168,11 +174,75 @@ function decodeData(data: unknown): Record<string, unknown> {
 export function createDomainProcessor(
   pool: { query: (sql: string, params?: unknown[]) => Promise<QueryResultLike> },
   notificationService: import("./notifications/service").NotificationService,
-  db?: Database
+  db?: Database,
+  cache?: import("./cache").CacheService
 ): (client: PgClientLike, event: IngestEvent) => Promise<void> {
   return async (client: PgClientLike, event: IngestEvent): Promise<void> => {
     try {
       await processEvent(client, event);
+
+      // Invalidate cached responses after every successful write so readers
+      // see fresh data within one TTL cycle.  Invalidation is fire-and-forget
+      // (errors degrade gracefully to a stale-cache hit, not a broken write).
+      if (cache) {
+        const decodedTopics = decodeTopics(event.topic);
+        const topic = (typeof decodedTopics[0] === "string" ? decodedTopics[0] : "").toLowerCase();
+
+        let data = decodeData(event.data);
+        if (Object.keys(data).length === 0 && event.data && typeof event.data === "object") {
+          data = event.data as Record<string, unknown>;
+        }
+        for (const t of decodedTopics) {
+          if (t && typeof t === "object" && !Array.isArray(t)) {
+            Object.assign(data, t);
+          }
+        }
+
+        switch (topic) {
+          case TOPIC_PROFILE_SET:
+          case TOPIC_PROFILE_DELETED: {
+            const user = asString(data.user ?? data.address ?? "");
+            if (user) await cache.invalidate(CacheKeys.profilePattern(user));
+            await cache.invalidate(CacheKeys.profileListPattern());
+            break;
+          }
+
+          case TOPIC_POST_CREATED:
+          case TOPIC_POST_DELETED: {
+            const author = asString(data.author ?? data.user ?? "");
+            // Invalidate all feed caches — posts affect every viewer's feed.
+            // Fan-out invalidation of per-viewer keys is not feasible without
+            // scanning the follow graph, so we flush the entire feed namespace.
+            await cache.invalidate(CacheKeys.feedPattern());
+            if (author) await cache.invalidate(CacheKeys.feedPattern(author));
+            break;
+          }
+
+          case TOPIC_FOLLOW:
+          case TOPIC_UNFOLLOW: {
+            const follower = asString(data.follower ?? data.from ?? "");
+            const followee = asString(data.followee ?? data.to ?? "");
+            if (follower) await cache.invalidate(CacheKeys.feedPattern(follower));
+            if (follower) await cache.invalidate(CacheKeys.profilePattern(follower));
+            if (followee) await cache.invalidate(CacheKeys.profilePattern(followee));
+            await cache.invalidate(CacheKeys.profileListPattern());
+            break;
+          }
+
+          case "pool_created":
+          case "pool_deposit":
+          case "pool_withdraw":
+          case "pool_admin_added":
+          case "pool_admin_removed":
+          case TOPIC_POOL_JOINED:
+          case TOPIC_POOL_JOINED_EVENT:
+            await cache.invalidate(CacheKeys.poolListPattern());
+            break;
+
+          default:
+            break;
+        }
+      }
     } catch (err) {
       if (err instanceof MalformedEventValueError) {
         // The whole batch shares one DB transaction (see pipeline.ts), so
@@ -180,6 +250,9 @@ export function createDomainProcessor(
         // since the malformed event never advances, retry it forever. Log,
         // route to dead-letter queue, and skip just this event instead.
         const errorMsg = err.message;
+        // Counted before the dead-letter insert so a DLQ outage cannot hide
+        // parse failures from the metric (#2042).
+        eventParseFailuresTotal.inc();
         logger.warn(
           {
             err: errorMsg,
@@ -591,6 +664,22 @@ export function createDomainProcessor(
           removed_admin,
           ledger: event.ledgerSequence,
         });
+        break;
+      }
+
+      case TOPIC_POOL_JOINED:
+      case TOPIC_POOL_JOINED_EVENT: {
+        // Every field is a topic: [name, version, pool_id, member].
+        const pool_id = asString(data.pool_id ?? decodedTopics[2]);
+        const member = asString(data.member ?? decodedTopics[3]);
+        if (!pool_id || !member) {
+          throw new MalformedEventValueError("PoolJoined event is missing pool_id or member", {
+            pool_id,
+            member,
+          });
+        }
+
+        await handlePoolJoined(client, { pool_id, member, ledger: event.ledgerSequence });
         break;
       }
 

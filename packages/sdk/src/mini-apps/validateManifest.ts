@@ -32,7 +32,7 @@ const manifestSchema = {
       type: "array",
       items: {
         type: "string",
-        enum: ["wallet.read", "wallet.sign", "profile.read", "post.create"],
+        enum: ["wallet.read", "wallet.sign", "profile.read", "post.create", "pools.list"],
       },
       uniqueItems: true,
     },
@@ -44,15 +44,23 @@ const manifestSchema = {
 const ajv = new Ajv();
 const validate = ajv.compile(manifestSchema);
 
+/** Manifest describing a mini-app: metadata, entry point and requested permissions. */
 export interface MiniAppManifest {
   name: string;
   version: string;
   description?: string;
   entryPoint: string;
   icon?: string;
-  permissions: ("wallet.read" | "wallet.sign" | "profile.read" | "post.create")[];
+  permissions: ("wallet.read" | "wallet.sign" | "profile.read" | "post.create" | "pools.list")[];
 }
 
+/**
+ * Validate an untrusted value against the mini-app manifest JSON schema.
+ *
+ * @param manifest The value to validate (e.g. parsed JSON).
+ * @returns The value typed as a {@link MiniAppManifest}.
+ * @throws {InvalidManifestError} If the value does not match the schema.
+ */
 export function validateManifest(manifest: unknown): MiniAppManifest {
   const valid = validate(manifest);
   if (!valid) {

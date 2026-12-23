@@ -1,3 +1,11 @@
+import {
+  parsePostCreatedEvent,
+  parseTipSentEvent,
+  parseFollowedEvent,
+  parsePoolJoinedEvent,
+  parsePostRemovedEvent,
+  ParseError,
+} from "../events.js";
 /**
  * events.test.ts
  *
@@ -195,6 +203,66 @@ describe("parseContractEvent", () => {
     expect(evt.amount).toBe(500n);
   });
 
+  it("decodes WithdrawalSlippageExceededEvent", () => {
+    const raw = rawEvent({
+      topics: [enc("withdrawal_slippage_exceeded")],
+      data: enc({
+        pool_id: "rewards",
+        requested_amount: "500",
+        received_amount: "400",
+        min_out_amount: "450",
+      }),
+    });
+    const evt = parseContractEvent(raw) as Extract<
+      LinkoraEvent,
+      { type: "withdrawal_slippage_exceeded" }
+    >;
+    expect(evt).not.toBeNull();
+    expect(evt.type).toBe("withdrawal_slippage_exceeded");
+    expect(evt.pool_id).toBe("rewards");
+    expect(evt.requested_amount).toBe(500n);
+    expect(evt.received_amount).toBe(400n);
+    expect(evt.min_out_amount).toBe(450n);
+  });
+
+  it("decodes PostCommittedEvent", () => {
+    const raw = rawEvent({
+      topics: [enc("post_committed")],
+      data: enc({
+        version: 1,
+        post_id: 7,
+        author: "GAUTHOR",
+        content_hash: "aabbcc",
+        reveal_time: 1700000000,
+      }),
+    });
+    const evt = parseContractEvent(raw) as Extract<LinkoraEvent, { type: "post_committed" }>;
+    expect(evt).not.toBeNull();
+    expect(evt.type).toBe("post_committed");
+    expect(evt.post_id).toBe(7n);
+    expect(evt.author).toBe("GAUTHOR");
+    expect(evt.content_hash).toBe("aabbcc");
+    expect(evt.reveal_time).toBe(1700000000n);
+  });
+
+  it("decodes PostRevealedEvent", () => {
+    const raw = rawEvent({
+      topics: [enc("post_revealed")],
+      data: enc({
+        version: 1,
+        post_id: 7,
+        author: "GAUTHOR",
+        content_hash: "aabbcc",
+      }),
+    });
+    const evt = parseContractEvent(raw) as Extract<LinkoraEvent, { type: "post_revealed" }>;
+    expect(evt).not.toBeNull();
+    expect(evt.type).toBe("post_revealed");
+    expect(evt.post_id).toBe(7n);
+    expect(evt.author).toBe("GAUTHOR");
+    expect(evt.content_hash).toBe("aabbcc");
+  });
+
   it("decodes GovProposalCreatedEvent", () => {
     const raw = rawEvent({
       topics: [enc("gov_proposal_created")],
@@ -339,12 +407,25 @@ describe("parseContractEvent", () => {
       ],
       ["PostReportedEvent", { post_id: 1, reporter: "GA", stake_amount: "5" }],
       ["PostRemovedByModerationEvent", { post_id: 1, reporter: "GA" }],
-      ["ReportDismissedEvent", { post_id: 1, reporter: "GA" }],
+      ["ReportDismissedEvent", { post_id: 1, reporter: "GA", reason: "reviewed" }],
     ];
 
     for (const [name, data] of fixtures) {
       expect(parseContractEvent(rawEvent({ topics: [enc(name)], data: enc(data) }))).not.toBeNull();
     }
+  });
+
+  it("decodes both threshold values from PoolThresholdUpdatedEvent", () => {
+    const evt = parseContractEvent(
+      rawEvent({
+        topics: [enc("pool_threshold_updated")],
+        data: enc({ pool_id: "pool", old_threshold: 2, new_threshold: 1 }),
+      })
+    ) as Extract<LinkoraEvent, { type: "pool_threshold_updated" }>;
+
+    expect(evt).not.toBeNull();
+    expect(evt.old_threshold).toBe(2);
+    expect(evt.new_threshold).toBe(1);
   });
 
   // ── Acceptance criterion: null for unknown / malformed events ────────────
@@ -448,6 +529,73 @@ function rpcResponses(pages: SorobanEvent[][]): jest.Mock {
 // ---------------------------------------------------------------------------
 
 describe("LinkoraEventSubscriber", () => {
+  it("falls back to polling when WebSocket upgrade/connect fails", async () => {
+    const store = new MemoryCursorStore();
+    const handlers: any = { post_created: jest.fn() };
+
+    // Fake fetch returning one event then empty.
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          result: {
+            events: [
+              rawEvent({
+                id: "1",
+                pagingToken: "p1",
+                ledger: 100,
+                topics: [enc("post_created")],
+                data: enc({ id: 7, author: "GAUTHOR" }),
+              }),
+            ],
+            latestLedger: 100,
+          },
+        }),
+      })
+      .mockResolvedValue({
+        ok: true,
+        json: async () => ({ result: { events: [], latestLedger: 100 } }),
+      });
+    // @ts-ignore
+    global.fetch = fetchMock;
+
+    class FailingWS {
+      onopen: any = null;
+      onmessage: any = null;
+      onclose: any = null;
+      onerror: any = null;
+      constructor(_url: string) {
+        setTimeout(() => {
+          this.onerror?.();
+          this.onclose?.();
+        }, 0);
+      }
+      send() {}
+      close() { this.onclose?.(); }
+    }
+
+    const sub = new LinkoraEventSubscriber({
+      rpcUrl: "http://rpc.local",
+      contractId: "CONTRACT_ADDR",
+      cursorStore: store,
+      webSocketUrl: "ws://bad",
+      webSocketFactory: () => new FailingWS("ws://bad") as any,
+      minPollIntervalMs: 1,
+      maxPollIntervalMs: 2,
+    });
+
+    sub.subscribe(handlers);
+    await sub.start();
+    await new Promise((r) => setTimeout(r, 20));
+    await sub.stop();
+
+    expect(handlers.post_created).toHaveBeenCalled();
+    const evt = handlers.post_created.mock.calls[0][0];
+    expect(evt.type).toBe("post_created");
+    expect(evt.id).toBe("7");
+    expect(evt.author).toBe("GAUTHOR");
+  });
+
   let savedFetch: typeof globalThis.fetch;
   beforeEach(() => {
     savedFetch = globalThis.fetch;
@@ -905,6 +1053,30 @@ describe("CursorStore backends", () => {
       expect(await store.get()).toBe("lc-cursor");
     });
 
+    it("falls back to memory and warns when localStorage quota is exceeded", async () => {
+      const store = new LocalStorageCursorStore("tk");
+      const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
+      mockLS.store["tk"] = "saved-before-quota";
+      mockLS.setItem.mockImplementation(() => {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      });
+
+      try {
+        await store.set("memory-cursor");
+        expect(warning).toHaveBeenCalledWith(
+          expect.stringContaining("falling back to an in-memory event cursor")
+        );
+        expect(await store.get()).toBe("memory-cursor");
+
+        await store.set("next-memory-cursor");
+        expect(await store.get()).toBe("next-memory-cursor");
+        await store.clear();
+        expect(await store.get()).toBeUndefined();
+      } finally {
+        warning.mockRestore();
+      }
+    });
+
     it("clear() removes the key", async () => {
       const store = new LocalStorageCursorStore("tk");
       await store.set("lc-cursor");
@@ -1060,6 +1232,159 @@ describe("CursorStore backends", () => {
     it("allows cleanup without active event loop", async () => {
       const sub = makeSub();
       await expect(sub.destroy()).resolves.not.toThrow();
+    });
+  });
+});
+
+
+describe("Typed Soroban Event Parsers (#1958)", () => {
+  describe("parsePostCreatedEvent", () => {
+    it("parses valid PostCreatedEvent", () => {
+      const raw = {
+        topics: [toBase64({ __native: "post_created" }), toBase64({ __native: 1 })],
+        data: toBase64({
+          __native: {
+            id: 42n,
+            author: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+          },
+        }),
+      };
+      const result = parsePostCreatedEvent(raw as any);
+      expect(result).toEqual({
+        id: 42n,
+        author: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+        version: 1,
+      });
+    });
+
+    it("throws ParseError on malformed or missing fields", () => {
+      expect(() => parsePostCreatedEvent({} as any)).toThrow(ParseError);
+      expect(() =>
+        parsePostCreatedEvent({
+          topics: [toBase64({ __native: "post_created" })],
+          data: toBase64({ __native: { id: 42n } }), // missing author
+        } as any)
+      ).toThrow(ParseError);
+    });
+  });
+
+  describe("parseTipSentEvent", () => {
+    it("parses valid TipSentEvent", () => {
+      const raw = {
+        topics: [toBase64({ __native: "tip" }), toBase64({ __native: 1 })],
+        data: toBase64({
+          __native: {
+            tipper: "GA111",
+            postId: 10n,
+            amount: 500n,
+            fee: 5n,
+          },
+        }),
+      };
+      const result = parseTipSentEvent(raw as any);
+      expect(result).toEqual({
+        tipper: "GA111",
+        postId: 10n,
+        amount: 500n,
+        fee: 5n,
+        version: 1,
+      });
+    });
+
+    it("throws ParseError on malformed or missing fields", () => {
+      expect(() =>
+        parseTipSentEvent({
+          topics: [toBase64({ __native: "tip" })],
+          data: toBase64({ __native: { tipper: "GA111" } }), // missing postId and amount
+        } as any)
+      ).toThrow(ParseError);
+    });
+  });
+
+  describe("parseFollowedEvent", () => {
+    it("parses valid FollowedEvent", () => {
+      const raw = {
+        topics: [toBase64({ __native: "follow" }), toBase64({ __native: 1 })],
+        data: toBase64({
+          __native: {
+            follower: "GA111",
+            followee: "GB222",
+          },
+        }),
+      };
+      const result = parseFollowedEvent(raw as any);
+      expect(result).toEqual({
+        follower: "GA111",
+        followee: "GB222",
+        version: 1,
+      });
+    });
+
+    it("throws ParseError on missing followee", () => {
+      expect(() =>
+        parseFollowedEvent({
+          topics: [toBase64({ __native: "follow" })],
+          data: toBase64({ __native: { follower: "GA111" } }),
+        } as any)
+      ).toThrow(ParseError);
+    });
+  });
+
+  describe("parsePoolJoinedEvent", () => {
+    it("parses valid PoolJoinedEvent", () => {
+      const raw = {
+        topics: [toBase64({ __native: "pool_joined" }), toBase64({ __native: 1 })],
+        data: toBase64({
+          __native: {
+            poolId: "community_pool",
+            member: "GA111",
+          },
+        }),
+      };
+      const result = parsePoolJoinedEvent(raw as any);
+      expect(result).toEqual({
+        poolId: "community_pool",
+        member: "GA111",
+        version: 1,
+      });
+    });
+
+    it("throws ParseError on missing member", () => {
+      expect(() =>
+        parsePoolJoinedEvent({
+          topics: [toBase64({ __native: "pool_joined" })],
+          data: toBase64({ __native: { poolId: "pool" } }),
+        } as any)
+      ).toThrow(ParseError);
+    });
+  });
+
+  describe("parsePostRemovedEvent", () => {
+    it("parses valid PostRemovedEvent", () => {
+      const raw = {
+        topics: [toBase64({ __native: "post_removed" }), toBase64({ __native: 1 })],
+        data: toBase64({
+          __native: {
+            postId: 99n,
+            reporter: "GMOD111",
+          },
+        }),
+      };
+      const result = parsePostRemovedEvent(raw as any);
+      expect(result).toEqual({
+        postId: 99n,
+        reporter: "GMOD111",
+        version: 1,
+      });
+    });
+
+    it("throws ParseError on missing postId", () => {
+      expect(() =>
+        parsePostRemovedEvent({
+          topics: [toBase64({ __native: "post_removed" })],
+          data: toBase64({ __native: { reporter: "GMOD111" } }),
+        } as any)
+      ).toThrow(ParseError);
     });
   });
 });

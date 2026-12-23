@@ -1,26 +1,21 @@
-import express, { Request, Response, NextFunction } from "express";
-import helmet from "helmet";
 import { Pool } from "pg";
 import { Keypair, rpc as StellarRpc } from "@stellar/stellar-sdk";
 import * as ed from "@noble/ed25519";
 import { sha512 } from "@noble/hashes/sha512";
-import { randomUUID } from "crypto";
 import { encodeReport } from "./codec.js";
 import { Signer } from "./signer.js";
-import { fetchCreatorStats } from "./db.js";
+import { fetchCreatorStats, fetchDailyCreatorTips } from "./db.js";
 import { submitAttestation } from "./submitter.js";
 import { AnalyticsReport, SignedAttestation } from "./types.js";
 import { logger } from "./logger.js";
-import { rateLimiter, initRateLimiter } from "./middleware/rate-limiter.js";
-import { loadRateLimitConfig, dbPoolConfig } from "./config.js";
+import { initRateLimiter } from "./middleware/rate-limiter.js";
+import { loadRateLimitConfig, dbPoolConfig, oracleCronConfig } from "./config.js";
 import { attachPoolMonitoring } from "./db-pool-monitor.js";
-import { createHealthRouter } from "./routes/health.js";
-import { createAdminRouter } from "./routes/admin.js";
-import { validateParams } from "./middleware/validate.js";
 import { AttestationCache } from "./attestation-cache.js";
+import { jobRunMetrics } from "./job-metrics.js";
 import { createKeystore, Keystore } from "./secrets.js";
-import { z } from "zod";
-import { notFoundError, isAppError } from "@linkora/types/src/errors.js";
+import { createOracleApp } from "./app.js";
+import { CronRecoveryScheduler, CronWindow, PostgresCronRunStateStore } from "./cron-recovery.js";
 
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 
@@ -50,6 +45,11 @@ const ATTESTATION_CACHE_MAX_SIZE = (() => {
 const ATTESTATION_CACHE_TTL_MS = (() => {
   const val = parseInt(process.env["ATTESTATION_CACHE_TTL_MS"] ?? "3600000", 10);
   if (isNaN(val)) throw new Error("ATTESTATION_CACHE_TTL_MS must be a valid number");
+  return val;
+})();
+const ATTESTATION_CACHE_STATS_INTERVAL_MS = (() => {
+  const val = parseInt(process.env["ATTESTATION_CACHE_STATS_INTERVAL_MS"] ?? "300000", 10);
+  if (isNaN(val)) throw new Error("ATTESTATION_CACHE_STATS_INTERVAL_MS must be a valid number");
   return val;
 })();
 const SHUTDOWN_DRAIN_TIMEOUT_MS = parseInt(process.env["SHUTDOWN_DRAIN_TIMEOUT_MS"] ?? "30000", 10);
@@ -83,6 +83,7 @@ const rpcServer = new StellarRpc.Server(SOROBAN_RPC_URL);
 const attestationCache = new AttestationCache<SignedAttestation>({
   maxSize: ATTESTATION_CACHE_MAX_SIZE,
   ttlMs: ATTESTATION_CACHE_TTL_MS,
+  statsIntervalMs: ATTESTATION_CACHE_STATS_INTERVAL_MS,
 });
 
 // Bind the cache to the current signer key. If the key rotates (reload of the
@@ -95,10 +96,6 @@ oracleSigner.onRotate((fingerprint) => {
 });
 
 let lastWindowEnd = BigInt(0);
-
-function generateRequestId(): string {
-  return randomUUID();
-}
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -214,6 +211,68 @@ async function runWindow(windowStart: bigint, windowEnd: bigint): Promise<void> 
   }
 }
 
+async function submitManualAttestation(
+  creatorAddress: string,
+  windowStart: bigint,
+  windowEnd: bigint
+): Promise<string> {
+  const stats = await fetchCreatorStats(db, windowStart, windowEnd);
+  const creatorStats = stats.find((row) => row.creatorAddress === creatorAddress);
+  if (!creatorStats) {
+    throw Object.assign(new Error("Creator has no analytics in the requested window"), {
+      code: "CREATOR_NOT_FOUND",
+    });
+  }
+
+  const report: AnalyticsReport = {
+    version: 1,
+    creator: Keypair.fromPublicKey(creatorAddress).rawPublicKey(),
+    windowStart,
+    windowEnd,
+    totalTips: creatorStats.totalTips,
+    postCount: creatorStats.postCount,
+    followerDelta: creatorStats.followerDelta,
+    uniqueTippers: creatorStats.uniqueTippers,
+  };
+  const reportCbor = encodeReport(report);
+  const { signature, reportHash } = oracleSigner.signReport(reportCbor);
+  const txHash = await submitAttestation(
+    rpcServer,
+    NETWORK_PASSPHRASE,
+    CONTRACT_ID,
+    ORACLE_NAME,
+    reportCbor,
+    signature,
+    oracleSigner.keypair(),
+    creatorAddress,
+    windowStart,
+    windowEnd
+  );
+
+  attestationCache.set(creatorAddress, {
+    oracleName: ORACLE_NAME,
+    signerKey: oracleSigner.fingerprint(),
+    keyVersion: oracleSigner.keyVersion,
+    rotationEpoch: oracleSigner.rotationEpoch,
+    reportCbor,
+    reportHash: reportHash.toString("hex"),
+    signature,
+    txHash,
+    report,
+    submittedAt: Date.now(),
+  });
+  logger.info(
+    {
+      creatorAddress,
+      windowStart: windowStart.toString(),
+      windowEnd: windowEnd.toString(),
+      txHash,
+    },
+    "Manual creator attestation submitted"
+  );
+  return txHash;
+}
+
 async function scheduleLoop(currentLedger: bigint): Promise<void> {
   const windowStart =
     lastWindowEnd === BigInt(0) ? currentLedger - WINDOW_LEDGERS : lastWindowEnd + BigInt(1);
@@ -267,9 +326,6 @@ async function scheduleLoop(currentLedger: bigint): Promise<void> {
   }
 }
 
-const app = express();
-app.use(helmet());
-app.set("trust proxy", 1); // trust first proxy
 const startTime = Date.now();
 
 let started = false;
@@ -282,104 +338,17 @@ function markStarted(): void {
   startedAt = new Date().toISOString();
 }
 
-function requestIdMiddleware(req: Request, _res: Response, next: NextFunction): void {
-  const existing = req.headers["x-request-id"];
-  const raw = Array.isArray(existing) ? existing[0] : existing;
-  const id = (typeof raw === "string" ? raw : null) ?? generateRequestId();
-  req.requestId = id;
-  next();
-}
-
-// ── Health endpoints ──────────────────────────────────────────────────────────
-// Liveness / readiness / startup probes — see routes/health.ts for details.
-
-app.use(requestIdMiddleware);
-
-app.use(
-  createHealthRouter({
-    db,
-    rpcUrl: SOROBAN_RPC_URL,
-    startTime,
-    isStarted: () => started,
-    startedAt: () => startedAt,
-    isShuttingDown: () => shuttingDown,
-  })
-);
-
-// Per-IP rate limiting applied to attestation-serving endpoints. See
-// services/analytics-oracle/src/middleware/rate-limiter.ts and config.ts.
-app.use(rateLimiter);
-
-const creatorParamsSchema = z.object({
-  creator: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar address format"),
-});
-
-app.get("/attestations/:creator", validateParams(creatorParamsSchema), (req, res) => {
-  const { creator } = req.params;
-  const att = attestationCache.get(creator as string);
-  if (!att) {
-    const err = notFoundError("no attestation found for this creator");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    res.status(err.statusCode).json(err.toJSON((req as any).requestId));
-    return;
-  }
-
-  res.json({
-    oracleName: att.oracleName,
-    signerKey: att.signerKey,
-    keyVersion: att.keyVersion,
-    rotationEpoch: att.rotationEpoch,
-    reportHash: att.reportHash,
-    reportCbor: att.reportCbor.toString("hex"),
-    signature: att.signature.toString("hex"),
-    txHash: att.txHash,
-    submittedAt: att.submittedAt,
-    report: {
-      version: att.report.version,
-      creator: Buffer.from(att.report.creator).toString("hex"),
-      windowStart: att.report.windowStart.toString(),
-      windowEnd: att.report.windowEnd.toString(),
-      totalTips: att.report.totalTips.toString(),
-      postCount: att.report.postCount.toString(),
-      followerDelta: att.report.followerDelta.toString(),
-      uniqueTippers: att.report.uniqueTippers,
-    },
-  });
-});
-
-app.get("/metrics/cache", (_req, res) => {
-  res.json(attestationCache.getStats());
-});
-
-// ── Admin endpoints ───────────────────────────────────────────────────────────
-// Authenticated key-rotation API. Only reachable with a valid ADMIN_SECRET.
-
-app.use(
-  createAdminRouter({
-    signer: oracleSigner,
-    keystore,
-    invalidateCache: (fingerprint) => attestationCache.setSignerId(fingerprint),
-    isReady: () => started,
-  })
-);
-
-// ── Bootstrap ─────────────────────────────────────────────────────────────────
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
-app.use((err: Error, req: any, res: Response, _next: NextFunction): void => {
-  logger.error({ requestId: req.requestId, err }, "Unhandled error");
-
-  const statusCode = isAppError(err) ? err.statusCode : 500;
-  const code = isAppError(err) ? err.code : "INTERNAL_ERROR";
-  const message = process.env.NODE_ENV === "development" ? err.message : "Internal server error";
-
-  res.status(statusCode).json({
-    error: {
-      code,
-      message,
-      requestId: req.requestId,
-    },
-  });
+const app = createOracleApp({
+  db,
+  rpcUrl: SOROBAN_RPC_URL,
+  startTime,
+  isStarted: () => started,
+  startedAt: () => startedAt,
+  isShuttingDown: () => shuttingDown,
+  attestationCache,
+  signer: oracleSigner,
+  keystore,
+  submitManualAttestation,
 });
 
 async function main(): Promise<void> {
@@ -406,6 +375,7 @@ async function main(): Promise<void> {
   });
 
   let pollInterval: ReturnType<typeof setInterval> | null = null;
+  let dailyStatsInterval: ReturnType<typeof setInterval> | null = null;
   // Promise for the window tick currently in flight, so shutdown can wait for
   // in-progress attestation submissions to complete before closing resources.
   let currentTick: Promise<void> = Promise.resolve();
@@ -429,10 +399,15 @@ async function main(): Promise<void> {
     forceExitTimer.unref();
 
     try {
-      // 1. Stop scheduling new window ticks.
+      // 1. Stop scheduling new window ticks, daily cron ticks, and cache stats logging.
+      attestationCache.stopStatsLogging();
       if (pollInterval !== null) {
         clearInterval(pollInterval);
         pollInterval = null;
+      }
+      if (dailyStatsInterval !== null) {
+        clearInterval(dailyStatsInterval);
+        dailyStatsInterval = null;
       }
 
       // 2. Stop accepting new HTTP connections and drain existing ones.
@@ -486,8 +461,10 @@ async function main(): Promise<void> {
 
   const tick = async () => {
     try {
-      const info = await rpcServer.getLatestLedger();
-      await scheduleLoop(BigInt(info.sequence));
+      await jobRunMetrics.run("window_processing", async () => {
+        const info = await rpcServer.getLatestLedger();
+        await scheduleLoop(BigInt(info.sequence));
+      });
     } catch (err) {
       logger.error({ err }, "Oracle tick error");
     }
@@ -502,6 +479,49 @@ async function main(): Promise<void> {
 
   await runTick();
   pollInterval = setInterval(() => void runTick(), pollMs);
+
+  // Start daily creator stats cron with missed-run recovery (#2089).
+  if (isCronEnabled()) {
+    const cron = getCronExpression();
+    const dailyStatsStore = new PostgresCronRunStateStore(db);
+    const dailyStatsScheduler = new CronRecoveryScheduler({
+      jobName: "daily-creator-stats",
+      intervalMs: oracleCronConfig.intervalMs,
+      maxCatchUpDepth: oracleCronConfig.maxCatchUpDepth,
+      store: dailyStatsStore,
+      executeWindow: runDailyStatsWindow,
+    });
+
+    logger.info(
+      {
+        cron,
+        intervalMs: oracleCronConfig.intervalMs,
+        maxCatchUpDepth: oracleCronConfig.maxCatchUpDepth,
+      },
+      "Daily stats job enabled; checking for missed runs on startup"
+    );
+
+    try {
+      const recovery = await dailyStatsScheduler.recoverOnStartup();
+      if (
+        recovery.executed.length === 0 &&
+        (await dailyStatsStore.getLastSuccessfulRun("daily-creator-stats")) === null
+      ) {
+        await dailyStatsScheduler.runScheduledTick();
+      }
+    } catch (err) {
+      logger.error({ err }, "Daily stats startup recovery failed");
+    }
+
+    dailyStatsInterval = setInterval(() => {
+      void dailyStatsScheduler.runScheduledTick().catch((innerErr) => {
+        logger.error({ err: innerErr }, "Daily stats job iteration failed");
+      });
+    }, oracleCronConfig.intervalMs);
+    dailyStatsInterval.unref();
+  } else {
+    logger.info("Daily stats job disabled (DAILY_STATS_CRON set to 'off')");
+  }
 }
 
 main().catch((err) => {
@@ -510,3 +530,104 @@ main().catch((err) => {
   oracleSigner.dispose();
   process.exit(1);
 });
+
+// ── Daily creator stats job ───────────────────────────────────────────────
+//
+// Runs on a configurable interval/cron (default 24h) to aggregate tips per
+// creator over contiguous [windowStartMs, windowEndMs) windows and submit
+// attestations on chain. On startup, CronRecoveryScheduler detects any missed
+// windows since `oracle_cron_state.last_successful_run_at` and executes
+// bounded catch-up runs up to ORACLE_MAX_CATCHUP_RUNS (#2089).
+//
+// Environment variables:
+//   DAILY_STATS_CRON        — cron expression (e.g. "0 0 * * *") or "off" to disable.
+//   DAILY_STATS_INTERVAL_MS — window / tick interval in ms (default 24h).
+//   ORACLE_MAX_CATCHUP_RUNS — max missed runs to catch up on startup (default 7).
+
+function isCronEnabled(): boolean {
+  const cron = process.env["DAILY_STATS_CRON"] ?? "0 0 * * *";
+  return cron !== "off";
+}
+
+function getCronExpression(): string {
+  return process.env["DAILY_STATS_CRON"] ?? "0 0 * * *";
+}
+
+async function runDailyStatsWindow(window: CronWindow): Promise<void> {
+  const windowStartDate = new Date(window.windowStartMs);
+  const windowEndDate = new Date(window.windowEndMs);
+
+  logger.info(
+    {
+      cron: getCronExpression(),
+      windowStart: windowStartDate.toISOString(),
+      windowEnd: windowEndDate.toISOString(),
+      isCatchUp: window.isCatchUp,
+    },
+    "Running daily creator stats window"
+  );
+
+  const creatorUpdates = await fetchDailyCreatorTips(db, windowStartDate, windowEndDate);
+
+  // Submit daily stats for each creator via Soroban
+  const windowStartBig = BigInt(window.windowStartMs);
+  const windowEndBig = BigInt(window.windowEndMs);
+
+  for (const update of creatorUpdates) {
+    try {
+      const report: AnalyticsReport = {
+        version: 1,
+        creator: Keypair.fromPublicKey(update.creatorAddress).rawPublicKey(),
+        windowStart: windowStartBig,
+        windowEnd: windowEndBig,
+        totalTips: update.tipsReceived,
+        postCount: BigInt(0),
+        followerDelta: BigInt(0),
+        uniqueTippers: update.tipCount,
+      };
+
+      const reportCbor = encodeReport(report);
+      const { signature } = oracleSigner.signReport(reportCbor);
+
+      const txHash = await submitAttestation(
+        rpcServer,
+        NETWORK_PASSPHRASE,
+        CONTRACT_ID,
+        ORACLE_NAME,
+        reportCbor,
+        signature,
+        oracleSigner.keypair(),
+        update.creatorAddress,
+        windowStartBig,
+        windowEndBig
+      );
+
+      logger.info(
+        {
+          creatorAddress: update.creatorAddress,
+          txHash,
+          tipsReceived: update.tipsReceived.toString(),
+          isCatchUp: window.isCatchUp,
+        },
+        "Daily creator stats attestation submitted"
+      );
+    } catch (err) {
+      logger.error(
+        {
+          creatorAddress: update.creatorAddress,
+          err,
+        },
+        "Daily creator stats attestation submission failed"
+      );
+    }
+  }
+
+  logger.info(
+    {
+      windowStart: windowStartDate.toISOString(),
+      windowEnd: windowEndDate.toISOString(),
+      isCatchUp: window.isCatchUp,
+    },
+    "Daily creator stats window completed"
+  );
+}

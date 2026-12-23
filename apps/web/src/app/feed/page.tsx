@@ -23,7 +23,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 
 import { useWallet } from "@/hooks/useWallet";
 import { ReturnToTop } from "@/components/ReturnToTop";
-import { FeedSkeleton } from "./FeedList";
+import { FeedSkeleton } from "@/components/skeletons";
 import { FeedStream } from "./FeedStream";
 import { getFeedSnapshotPromise, type FeedSnapshot, type FeedTab } from "@/services/feed";
 

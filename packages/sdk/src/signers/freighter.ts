@@ -8,6 +8,7 @@ export const NETWORK_PASSPHRASES = {
   futurenet: "Test SDF Future Network ; October 2022",
 } as const;
 
+/** Name of a well-known Stellar network in {@link NETWORK_PASSPHRASES}. */
 export type KnownNetwork = keyof typeof NETWORK_PASSPHRASES;
 
 /**
@@ -30,6 +31,7 @@ declare const window:
 
 type FreighterApi = NonNullable<NonNullable<typeof window>["freighter"]>;
 
+/** Configuration for {@link FreighterSigner}. */
 export interface FreighterSignerConfig {
   /**
    * The Stellar network passphrase this signer is bound to.

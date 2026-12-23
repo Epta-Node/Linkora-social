@@ -8,7 +8,7 @@ describe("validateManifest", () => {
       description: "A description",
       entryPoint: "https://example.com/mini",
       icon: "https://example.com/icon.png",
-      permissions: ["wallet.read", "post.create"],
+      permissions: ["wallet.read", "post.create", "pools.list"],
     };
     const result = validateManifest(valid);
     expect(result).toEqual(valid);

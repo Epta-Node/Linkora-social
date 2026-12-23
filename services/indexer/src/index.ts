@@ -36,12 +36,13 @@ import { HealthMonitor } from "./services/health-monitor";
 import { BackfillCoordinator } from "./services/backfill-coordinator";
 import { loadConfig } from "./config";
 import { GracefulShutdown } from "./graceful-shutdown";
-import { logger } from "./logger";
+import { logger, newRequestId, runWithLogContext } from "./logger";
 import { initRateLimiter } from "./middleware/rateLimit";
 import { RawEventsRetentionManager } from "./retention";
 import { assertSchemaVersion } from "./schema-version";
-import { streamHealth } from "./metrics";
+import { eventsIngestedTotal, eventsProcessedTotal, recordLedgerProgress } from "./metrics";
 import { postgresDomainCursorStore } from "./state";
+import { CacheService, NoopCacheService } from "./cache";
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -133,7 +134,25 @@ const healthMonitor = new HealthMonitor(pgPool, STELLAR_RPC_URL);
 const abortController = new AbortController();
 const shutdownFlag = { active: false };
 
-const apiApp = createApp(new PostgresDatabase(pgPool), pgPool, healthMonitor, shutdownFlag);
+// ── Response cache ────────────────────────────────────────────────────────────
+// When REDIS_CACHE_URL is set, boot an ioredis client and wrap it in
+// CacheService. Otherwise fall back to the no-op implementation so the API
+// still starts without Redis.
+let responseCache: CacheService;
+if (cfg.redisCacheUrl) {
+  // Dynamic require keeps ioredis out of the ESM boundary issues in tests.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const IORedis = require("ioredis") as typeof import("ioredis").default;
+  const redisClient = new IORedis(cfg.redisCacheUrl, { lazyConnect: true });
+  redisClient.on("error", (err: Error) => logger.warn({ err }, "Redis cache client error"));
+  responseCache = new CacheService(redisClient);
+  logger.info({ url: cfg.redisCacheUrl }, "Redis response cache enabled");
+} else {
+  responseCache = new NoopCacheService();
+  logger.info("Redis response cache disabled (REDIS_CACHE_URL not set)");
+}
+
+const apiApp = createApp(new PostgresDatabase(pgPool), pgPool, healthMonitor, shutdownFlag, cfg.mediaUpload, responseCache);
 const httpServer = http.createServer(apiApp);
 
 const wsHandle = attachWebSocketServer(httpServer, bus, { path: "/ws" });
@@ -148,6 +167,7 @@ const gracefulShutdown = new GracefulShutdown({
   abortController,
   scoreRefreshStop: () => scoreRefreshService.stop(),
   detachNotificationDispatcher,
+  ingestPipeline,
   shutdownTimeoutMs: cfg.shutdownTimeoutMs,
   onSignal: (signal) => {
     logger.info({ signal }, "Graceful shutdown initiated");
@@ -200,12 +220,29 @@ async function main(): Promise<void> {
   });
 
   const processBatch: BatchProcessor = async (events) => {
-    const result = await pipeline.processBatch(events.map(toIngestEvent));
-    if (events.length > 0) {
-      healthMonitor.recordEvent();
-      streamHealth.lastIngestedLedger = result.cursor;
-    }
-    return result.cursor;
+    // Each batch is one ingest "request": every log line it produces (pipeline,
+    // domain processor, DB helpers) carries the same requestId plus the ledger
+    // range, so it can be joined with API lines via their indexedLedger (#2041).
+    const ledgers = events.map((e) => e.ledger);
+    const context = {
+      requestId: newRequestId("ingest"),
+      component: "ingest",
+      ...(ledgers.length > 0 && {
+        ledgerFrom: Math.min(...ledgers),
+        ledgerTo: Math.max(...ledgers),
+      }),
+    };
+    return runWithLogContext(context, async () => {
+      eventsIngestedTotal.inc(events.length);
+      const result = await pipeline.processBatch(events.map(toIngestEvent));
+      if (events.length > 0) {
+        healthMonitor.recordEvent();
+        eventsProcessedTotal.inc(events.length);
+        recordLedgerProgress({ cursor: result.cursor });
+        logger.debug({ events: events.length, cursor: result.cursor }, "Ingest batch committed");
+      }
+      return result.cursor;
+    });
   };
 
   // Resume gap detection from the last committed cursor.
@@ -266,8 +303,10 @@ async function main(): Promise<void> {
         const currentLedger = rpcJson.result?.sequence ?? 0;
         if (currentLedger > initialCursor + 1) {
           const gapSize = currentLedger - initialCursor;
-          console.log(
-            `[indexer] Startup gap detected: processed=${initialCursor}, current=${currentLedger}, gapSize=${gapSize}. Backfilling…`
+          recordLedgerProgress({ cursor: initialCursor, tip: currentLedger });
+          logger.info(
+            { component: "ingest", processedLedger: initialCursor, currentLedger, gapSize },
+            "Startup gap detected, backfilling"
           );
           // Use the coordinator for startup gap recovery as well, so depth
           // limits and circuit breaker apply consistently.
@@ -278,8 +317,9 @@ async function main(): Promise<void> {
             abortController.signal
           );
           if (!recovered) {
-            console.warn(
-              "[indexer] Startup gap exceeds max backfill depth — starting live stream without full recovery."
+            logger.warn(
+              { component: "ingest", processedLedger: initialCursor, currentLedger },
+              "Startup gap exceeds max backfill depth; starting live stream without full recovery"
             );
           }
         }
@@ -290,7 +330,7 @@ async function main(): Promise<void> {
   }
 
   httpServer.listen(PORT, () => {
-    console.log(`[indexer] HTTP + WS listening on :${PORT} (ws path /ws)`);
+    logger.info({ port: PORT, wsPath: "/ws" }, "HTTP + WS listening");
     healthMonitor.markStarted();
   });
 
@@ -305,7 +345,7 @@ async function main(): Promise<void> {
     rpcUrl: STELLAR_RPC_URL,
     contractId: CONTRACT_ID,
     processBatch,
-  }).catch((err) => console.error("[gossip] Fatal error:", err));
+  }).catch((err) => logger.error({ component: "gossip", err }, "Gossip fatal error"));
 
   await streamEvents(
     {
