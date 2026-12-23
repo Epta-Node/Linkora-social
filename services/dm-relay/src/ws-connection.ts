@@ -20,6 +20,7 @@ import type { MessageDelivery } from "./message-delivery";
 import { isWsAddressRateLimited, isWsIpRateLimited } from "./middleware/rateLimit";
 import { registerWsClient } from "./routes";
 import { ConnectionMessageLimiter, type WsMessageLimitSettings } from "./ws-message-limits";
+import type { PresenceTracker } from "./presence";
 
 export const DEFAULT_WS_AUTH_TIMEOUT_MS = 10_000;
 const MAX_CONNECTIONS_PER_ADDRESS = 5;
@@ -30,6 +31,7 @@ export interface WsConnectionDeps {
   delivery: MessageDelivery;
   messageLimits: WsMessageLimitSettings;
   inflightCounter: InflightCounter;
+  presence: PresenceTracker;
   maxMessageBytes: number;
   authTimeoutMs?: number;
 }
@@ -81,7 +83,7 @@ function authenticate(
 }
 
 export function createWsConnectionHandler(deps: WsConnectionDeps) {
-  const { authService, delivery, messageLimits, inflightCounter, maxMessageBytes } = deps;
+  const { authService, delivery, messageLimits, inflightCounter, presence, maxMessageBytes } = deps;
   const authTimeoutMs = deps.authTimeoutMs ?? DEFAULT_WS_AUTH_TIMEOUT_MS;
   const connectionCounts = new Map<string, number>();
 
@@ -143,9 +145,15 @@ export function createWsConnectionHandler(deps: WsConnectionDeps) {
       const remaining = (connectionCounts.get(address) ?? 1) - 1;
       if (remaining > 0) connectionCounts.set(address, remaining);
       else connectionCounts.delete(address);
+      // Emits the offline transition only when this was the address's last
+      // socket and presence was opted in (#2081).
+      void presence.disconnected(address);
       logger.info({ address, ip }, "WebSocket client disconnected");
     });
     void delivery.flush(address);
+    // Emits the online transition only for the address's first socket and
+    // only when presence is opted in (#2081).
+    void presence.connected(address);
 
     logger.info({ address, ip, connections: count + 1 }, "WebSocket client connected");
   }

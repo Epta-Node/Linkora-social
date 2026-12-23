@@ -67,6 +67,15 @@ export const AddressParamSchema = z.object({
   address: stellarAddressSchema,
 });
 
+// #2081 — Body of PUT /presence/settings/:address. The flag only controls
+// whether the relay may share the address's online/offline transitions with
+// conversation peers; it is honored at connect time.
+export const PresenceSettingsBodySchema = z.object({
+  share_presence: z.boolean(),
+});
+
+export type PresenceSettingsRequest = z.infer<typeof PresenceSettingsBodySchema>;
+
 export const ConversationIdParamSchema = z.object({
   conversationId: conversationIdSchema,
 });

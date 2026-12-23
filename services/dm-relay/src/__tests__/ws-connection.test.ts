@@ -12,6 +12,7 @@ import { InflightCounter } from "../inflight-counter";
 import { MessageDelivery } from "../message-delivery";
 import { resetWsRateLimit, WS_ADDRESS_BURST } from "../middleware/rateLimit";
 import { InMemoryOfflineQueue, type OfflineQueue } from "../offline-queue";
+import { PresenceTracker, type PresenceStore } from "../presence";
 import { createConversationId } from "../utils";
 import { isOnline } from "../ws-registry";
 import { createWsConnectionHandler } from "../ws-connection";
@@ -70,6 +71,8 @@ describe("WebSocket connection", () => {
   let limits: WsMessageLimits;
   let queue: OfflineQueue;
   let delivery: MessageDelivery;
+  let presenceOptIn: Set<string>;
+  let presencePeers: Map<string, string[]>;
   let alice: Keypair;
   let bob: Keypair;
 
@@ -81,6 +84,14 @@ describe("WebSocket connection", () => {
     queue = new InMemoryOfflineQueue(CAP);
     const inflightCounter = new InflightCounter();
     delivery = new MessageDelivery(queue, undefined, inflightCounter);
+    // Presence test state: opted out by default, peers supplied per test.
+    presenceOptIn = new Set<string>();
+    presencePeers = new Map<string, string[]>();
+    const presenceStore: PresenceStore = {
+      getPresenceOptIn: async (address) => presenceOptIn.has(address),
+      getConversationPeers: async (address) => presencePeers.get(address) ?? [],
+    };
+    const presence = new PresenceTracker(presenceStore);
 
     wss = new WebSocketServer({ port: 0, host: "127.0.0.1", maxPayload: 4096 });
     wss.on(
@@ -94,6 +105,7 @@ describe("WebSocket connection", () => {
           },
         } as WsMessageLimitSettings,
         inflightCounter,
+        presence,
         maxMessageBytes: 4096,
         authTimeoutMs: AUTH_TIMEOUT_MS,
       })
@@ -455,6 +467,43 @@ describe("WebSocket connection", () => {
       await settle();
       expect(peer.frames.map((f) => f.type)).toEqual(["auth_challenge", "auth_ok"]);
       expect(sender.ofType("typing_start")).toEqual([]);
+    });
+  });
+
+  describe("opt-in presence (#2081)", () => {
+    it("emits no presence frames while the address has not opted in", async () => {
+      presencePeers.set(alice.publicKey(), [bob.publicKey()]);
+
+      const peer = await connect(bob);
+      const sender = await connect(alice);
+      await settle(200);
+
+      expect(sender.ofType("presence")).toEqual([]);
+      expect(peer.ofType("presence")).toEqual([]);
+
+      await disconnect(sender, alice);
+      await settle(200);
+      expect(peer.ofType("presence")).toEqual([]);
+    });
+
+    it("emits online and offline transitions to the opted-in user's peers only", async () => {
+      presenceOptIn.add(alice.publicKey());
+      presencePeers.set(alice.publicKey(), [bob.publicKey()]);
+
+      const peer = await connect(bob);
+      const stranger = Keypair.random();
+      const strangerClient = await connect(stranger);
+      const sender = await connect(alice);
+
+      const online = await peer.waitFor("presence");
+      expect(online).toMatchObject({ address: alice.publicKey(), status: "online" });
+
+      await disconnect(sender, alice);
+      const offline = await peer.waitFor("presence", 2);
+      expect(offline).toMatchObject({ address: alice.publicKey(), status: "offline" });
+
+      await settle();
+      expect(strangerClient.ofType("presence")).toEqual([]);
     });
   });
 });

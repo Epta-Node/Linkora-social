@@ -32,6 +32,7 @@ import { createWsConnectionHandler } from "./ws-connection";
 import { WsMessageLimitSettings } from "./ws-message-limits";
 import { MessageDelivery } from "./message-delivery";
 import { InMemoryOfflineQueue, RedisOfflineQueue } from "./offline-queue";
+import { PresenceTracker } from "./presence";
 
 export { InflightCounter };
 
@@ -127,6 +128,12 @@ async function createApp() {
   );
   messageLimits.start();
 
+  // Opt-in presence with privacy defaults (#2081). Backed by the same
+  // database: the opt-in flag and the conversation-peer list both live in
+  // Postgres, while online/offline state stays in memory and resets on
+  // restart.
+  const presence = new PresenceTracker(database);
+
   // Custom middleware
   app.use(requestIdMiddleware);
   app.use(requestLoggerMiddleware);
@@ -182,6 +189,7 @@ async function createApp() {
       delivery,
       messageLimits,
       inflightCounter,
+      presence,
       maxMessageBytes: config.maxMessageBytes,
       authTimeoutMs: config.wsAuthTimeoutMs,
     })

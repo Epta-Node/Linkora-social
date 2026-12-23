@@ -14,6 +14,7 @@ import {
   type PoolHealthResult,
 } from "./db-pool-monitor";
 import { optionalInt } from "./config";
+import type { PresenceStore } from "./presence";
 
 export interface DbMessage {
   id: string;
@@ -60,7 +61,7 @@ export type IdempotencyClaimResult =
   | { status: "cached"; responseStatus: number; responseBody: unknown }
   | { status: "conflict" };
 
-class Database {
+class Database implements PresenceStore {
   private pool: Pool;
   private stopPoolMonitoring: () => void;
 
@@ -167,7 +168,15 @@ class Database {
       RETURNING id
     `;
 
-    const values = [conversationId, sender, recipient, ciphertextB64, messageIndex, timestamp, ttlSeconds];
+    const values = [
+      conversationId,
+      sender,
+      recipient,
+      ciphertextB64,
+      messageIndex,
+      timestamp,
+      ttlSeconds,
+    ];
 
     try {
       const result = await this.pool.query(query, values);
@@ -470,6 +479,45 @@ class Database {
       logger.info({ deleted, total }, "Expired idempotency-key cleanup batch deleted");
       await sleep(CLEANUP_BATCH_PAUSE_MS);
     }
+  }
+
+  /**
+   * Whether `address` opted into presence sharing (#2081). Absence of a row
+   * means opted out: privacy is the default, so the setting must exist and be
+   * explicitly true for any presence frame to be emitted.
+   */
+  async getPresenceOptIn(address: string): Promise<boolean> {
+    const query = "SELECT share_presence FROM dm_presence_settings WHERE address = $1";
+    const result = await this.pool.query(query, [address]);
+    return result.rows[0]?.share_presence === true;
+  }
+
+  /**
+   * Set the presence opt-in flag for `address` (#2081). Only the flag is
+   * stored — never the user's online/offline state itself.
+   */
+  async setPresenceOptIn(address: string, sharePresence: boolean): Promise<void> {
+    const query = `
+      INSERT INTO dm_presence_settings (address, share_presence)
+      VALUES ($1, $2)
+      ON CONFLICT (address)
+      DO UPDATE SET share_presence = EXCLUDED.share_presence, updated_at = NOW()
+    `;
+    await this.pool.query(query, [address, sharePresence]);
+  }
+
+  /**
+   * Distinct addresses `address` has exchanged direct messages with (#2081):
+   * the only peers presence transitions are ever shown to.
+   */
+  async getConversationPeers(address: string): Promise<string[]> {
+    const query = `
+      SELECT recipient AS peer FROM dm_messages WHERE sender = $1
+      UNION
+      SELECT sender AS peer FROM dm_messages WHERE recipient = $1
+    `;
+    const result = await this.pool.query(query, [address]);
+    return result.rows.map((row: { peer: string }) => row.peer);
   }
 
   async getHealthStats(): Promise<{

@@ -14,10 +14,12 @@ import {
   GetMessagesQuerySchema,
   AddressParamSchema,
   ConversationIdParamSchema,
+  PresenceSettingsBodySchema,
   parseCursor,
   createCursor,
   getMaxMessageBytes,
   type SendMessageRequest,
+  type PresenceSettingsRequest,
 } from "./validation";
 import { stellarAddressSchema } from "@linkora/types/src/schemas";
 import { createConversationId, sanitizeError } from "./utils";
@@ -559,6 +561,56 @@ export function createRouter(
         });
       } catch (error) {
         logger.error({ requestId: req.requestId, error }, "Message search error");
+        const { status, body } = handleRouteError(error, req.requestId);
+        res.status(status).json(body);
+      }
+    }
+  );
+
+  // ── Presence settings (#2081) ──────────────────────────────────────────────
+  //
+  // Presence is opt-in with privacy defaults: a user with no settings row
+  // never emits online/offline transitions to anyone, and the flag is honored
+  // at connect time — it changes what the next WebSocket session shares, not
+  // the current one. Both routes require address ownership, exactly like
+  // GET /messages/:address.
+
+  router.get(
+    "/presence/settings/:address",
+    addressAuth,
+    rateLimitMiddleware,
+    validateParams(AddressParamSchema),
+    async (req: Request, res: Response) => {
+      try {
+        const address = req.params.address;
+        const share_presence = await database.getPresenceOptIn(address);
+        res.json({ address, share_presence });
+      } catch (error) {
+        logger.error({ requestId: req.requestId, error }, "Presence settings read error");
+        const { status, body } = handleRouteError(error, req.requestId);
+        res.status(status).json(body);
+      }
+    }
+  );
+
+  router.put(
+    "/presence/settings/:address",
+    addressAuth,
+    rateLimitMiddleware,
+    validateParams(AddressParamSchema),
+    validateBody(PresenceSettingsBodySchema),
+    async (req: Request, res: Response) => {
+      try {
+        const address = req.params.address;
+        const { share_presence } = req.body as PresenceSettingsRequest;
+        await database.setPresenceOptIn(address, share_presence);
+        logger.info(
+          { requestId: req.requestId, address, share_presence },
+          "Presence opt-in setting updated"
+        );
+        res.json({ address, share_presence });
+      } catch (error) {
+        logger.error({ requestId: req.requestId, error }, "Presence settings write error");
         const { status, body } = handleRouteError(error, req.requestId);
         res.status(status).json(body);
       }

@@ -24,6 +24,9 @@ function fakeDatabase(overrides: Partial<Database> = {}): Database {
     claimIdempotencyKey: jest.fn().mockResolvedValue({ status: "claimed" }),
     completeIdempotencyKey: jest.fn().mockResolvedValue(undefined),
     getIdempotencyResponse: jest.fn().mockResolvedValue(null),
+    getPresenceOptIn: jest.fn().mockResolvedValue(false),
+    setPresenceOptIn: jest.fn().mockResolvedValue(undefined),
+    getConversationPeers: jest.fn().mockResolvedValue([]),
     isConversationParticipant: jest.fn().mockResolvedValue(false),
     getPoolHealth: jest.fn().mockResolvedValue({
       status: "healthy",
@@ -256,6 +259,118 @@ describe("GET /messages/conversation/:conversationId requires participant auth (
       const res = await fetch(`${url}/api/messages/conversation/${conversationId}`);
       expect(res.status).toBe(401);
       expect(database.isConversationParticipant).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("presence settings routes require ownership auth (#2081)", () => {
+  it("GET returns the stored opt-in flag for the authenticated address", async () => {
+    const database = fakeDatabase({
+      getPresenceOptIn: jest.fn().mockResolvedValue(true),
+    });
+    const { url, close } = await startServer(database);
+    try {
+      const kp = Keypair.random();
+      const res = await fetch(`${url}/api/presence/settings/${kp.publicKey()}`, {
+        headers: { Authorization: AuthService.createAuthHeader(kp) },
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { address: string; share_presence: boolean };
+      expect(body).toEqual({ address: kp.publicKey(), share_presence: true });
+      expect(database.getPresenceOptIn).toHaveBeenCalledWith(kp.publicKey());
+    } finally {
+      await close();
+    }
+  });
+
+  it("GET defaults to opted out when no settings row exists", async () => {
+    const database = fakeDatabase();
+    const { url, close } = await startServer(database);
+    try {
+      const kp = Keypair.random();
+      const res = await fetch(`${url}/api/presence/settings/${kp.publicKey()}`, {
+        headers: { Authorization: AuthService.createAuthHeader(kp) },
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { share_presence: boolean };
+      expect(body.share_presence).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  it("PUT stores the flag for the authenticated address and echoes it", async () => {
+    const database = fakeDatabase();
+    const { url, close } = await startServer(database);
+    try {
+      const kp = Keypair.random();
+      const res = await fetch(`${url}/api/presence/settings/${kp.publicKey()}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: AuthService.createAuthHeader(kp),
+        },
+        body: JSON.stringify({ share_presence: true }),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { address: string; share_presence: boolean };
+      expect(body).toEqual({ address: kp.publicKey(), share_presence: true });
+      expect(database.setPresenceOptIn).toHaveBeenCalledWith(kp.publicKey(), true);
+    } finally {
+      await close();
+    }
+  });
+
+  it("rejects PUT without an Authorization header before touching the database", async () => {
+    const database = fakeDatabase();
+    const { url, close } = await startServer(database);
+    try {
+      const address = Keypair.random().publicKey();
+      const res = await fetch(`${url}/api/presence/settings/${address}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ share_presence: true }),
+      });
+      expect(res.status).toBe(401);
+      expect(database.setPresenceOptIn).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it("rejects PUT with a body that is not a boolean flag", async () => {
+    const database = fakeDatabase();
+    const { url, close } = await startServer(database);
+    try {
+      const kp = Keypair.random();
+      const res = await fetch(`${url}/api/presence/settings/${kp.publicKey()}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: AuthService.createAuthHeader(kp),
+        },
+        body: JSON.stringify({ share_presence: "yes" }),
+      });
+      expect(res.status).toBe(400);
+      expect(database.setPresenceOptIn).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it("rejects a signed caller requesting someone else's presence settings", async () => {
+    const database = fakeDatabase();
+    const { url, close } = await startServer(database);
+    try {
+      const caller = Keypair.random();
+      const other = Keypair.random().publicKey();
+      const res = await fetch(`${url}/api/presence/settings/${other}`, {
+        headers: { Authorization: AuthService.createAuthHeader(caller) },
+      });
+      expect(res.status).toBe(403);
+      expect(database.getPresenceOptIn).not.toHaveBeenCalled();
     } finally {
       await close();
     }
