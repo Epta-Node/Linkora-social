@@ -1871,6 +1871,171 @@ fn test_reveal_post_rejects_post_that_was_never_committed() {
     client.reveal_post(&author, &post_id, &String::from_str(&env, "hello"));
 }
 
+// ── Post edit hash history (issue #2013) ─────────────────────────────────────
+
+#[test]
+fn test_edit_post_two_consecutive_edits_keep_prior_hashes_in_order() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let v1 = String::from_str(&env, "first version");
+    let v2 = String::from_str(&env, "second version");
+    let v3 = String::from_str(&env, "third version");
+    let post_id = client.create_post(&author, &v1);
+    assert_eq!(client.get_post_edit_history(&post_id).len(), 0);
+
+    let h2 = client.edit_post(&author, &post_id, &v2);
+    assert_eq!(h2, sha256_of(&env, &v2));
+    assert_eq!(
+        client.get_post_edit_history(&post_id),
+        vec![&env, sha256_of(&env, &v1)]
+    );
+
+    let h3 = client.edit_post(&author, &post_id, &v3);
+    assert_eq!(h3, sha256_of(&env, &v3));
+    assert_eq!(
+        client.get_post_edit_history(&post_id),
+        vec![&env, sha256_of(&env, &v1), sha256_of(&env, &v2)]
+    );
+
+    // The post holds the latest content; everything else is unchanged.
+    let post = client.get_post(&post_id).unwrap();
+    assert_eq!(post.content, v3);
+    assert_eq!(post.author, author);
+    assert_eq!(post.id, post_id);
+}
+
+#[test]
+fn test_edit_post_publishes_event_with_post_id_and_new_hash() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let v1 = String::from_str(&env, "first version");
+    let v2 = String::from_str(&env, "second version");
+    let post_id = client.create_post(&author, &v1);
+    client.edit_post(&author, &post_id, &v2);
+
+    let expected = PostEditedEvent {
+        version: EVENT_VERSION,
+        post_id,
+        author: author.clone(),
+        content_hash: sha256_of(&env, &v2),
+        previous_hash: sha256_of(&env, &v1),
+    };
+    let expected_xdr = expected.to_xdr(&env, &client.address);
+    let events = env.events().all();
+    assert!(events.events().iter().any(|event| *event == expected_xdr));
+}
+
+#[test]
+fn test_edit_post_history_drops_oldest_beyond_cap() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let original = String::from_str(&env, "v0");
+    let post_id = client.create_post(&author, &original);
+
+    // One more edit than the cap: v0 .. v(cap) are replaced in turn.
+    let mut versions = alloc::vec![original];
+    for i in 1..=(MAX_POST_EDIT_HISTORY + 1) {
+        let next = String::from_str(&env, &format!("v{i}"));
+        client.edit_post(&author, &post_id, &next);
+        versions.push(next);
+    }
+
+    let history = client.get_post_edit_history(&post_id);
+    assert_eq!(history.len(), MAX_POST_EDIT_HISTORY);
+    // v0 was dropped; v1 is now the oldest and v(cap) the newest prior hash.
+    assert_eq!(history.get_unchecked(0), sha256_of(&env, &versions[1]));
+    for (i, hash) in history.iter().enumerate() {
+        assert_eq!(hash, sha256_of(&env, &versions[i + 1]));
+    }
+    assert!(!history.contains(&sha256_of(&env, &versions[0])));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #145)")]
+fn test_edit_post_rejects_non_author() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let other = Address::generate(&env);
+    let post_id = client.create_post(&author, &String::from_str(&env, "hello"));
+    client.edit_post(&other, &post_id, &String::from_str(&env, "hijacked"));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #110)")]
+fn test_edit_post_rejects_missing_post() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    client.edit_post(&author, &42, &String::from_str(&env, "hello"));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #106)")]
+fn test_edit_post_rejects_empty_content() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let post_id = client.create_post(&author, &String::from_str(&env, "hello"));
+    client.edit_post(&author, &post_id, &String::from_str(&env, ""));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #213)")]
+fn test_edit_post_rejects_removed_post() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let post_id = client.create_post(&author, &String::from_str(&env, "hello"));
+    client.remove_post(&author, &post_id);
+    client.edit_post(&author, &post_id, &String::from_str(&env, "edited"));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #213)")]
+fn test_edit_post_rejects_unrevealed_committed_post() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let hash = sha256_of(&env, &String::from_str(&env, "the real content"));
+    let post_id = client.commit_post(&author, &hash, &1_000);
+    client.edit_post(&author, &post_id, &String::from_str(&env, "sneaky edit"));
+}
+
+#[test]
+fn test_delete_post_clears_edit_history() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+
+    let author = Address::generate(&env);
+    let post_id = client.create_post(&author, &String::from_str(&env, "v1"));
+    client.edit_post(&author, &post_id, &String::from_str(&env, "v2"));
+    assert_eq!(client.get_post_edit_history(&post_id).len(), 1);
+
+    client.delete_post(&author, &post_id);
+    assert_eq!(client.get_post_edit_history(&post_id).len(), 0);
+}
+
 #[test]
 #[should_panic(expected = "Error(Contract, #125)")]
 fn test_tip_rejects_zero_amount() {

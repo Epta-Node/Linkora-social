@@ -133,6 +133,7 @@
 //! | 210  | InvalidVoteWindow         | vote window must be positive |
 //! | 211  | IndexCorrupted            | storage index entry missing |
 //! | 212  | BatchTotalMismatch        | batch amounts must sum to the deposit |
+//! | 213  | PostNotEditable           | post cannot be edited |
 
 use soroban_sdk::contracterror;
 
@@ -377,6 +378,8 @@ pub enum ContractError {
     IndexCorrupted = 211,
     /// Batch amounts must sum to the deposit.
     BatchTotalMismatch = 212,
+    /// Post cannot be edited (removed by moderation, or committed and not revealed).
+    PostNotEditable = 213,
 }
 
 impl ContractError {
@@ -495,6 +498,7 @@ impl ContractError {
         ContractError::InvalidVoteWindow,
         ContractError::IndexCorrupted,
         ContractError::BatchTotalMismatch,
+        ContractError::PostNotEditable,
     ];
 
     /// Stable numeric code (the `#[repr(u32)]` discriminant).
@@ -623,6 +627,7 @@ impl ContractError {
             ContractError::InvalidVoteWindow => "vote window must be positive",
             ContractError::IndexCorrupted => "storage index entry missing",
             ContractError::BatchTotalMismatch => "batch amounts must sum to the deposit",
+            ContractError::PostNotEditable => "post cannot be edited",
         }
     }
 }
