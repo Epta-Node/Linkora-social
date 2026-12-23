@@ -1531,6 +1531,10 @@ where
 impl LinkoraContract {
     // ── Initialization ────────────────────────────────────────────────────────
 
+    /// Initializes the contract with an admin, treasury, and protocol fee.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `treasury`: Treasury address receiving protocol fees.
+    /// - `fee_bps`: Fee in basis points.
     pub fn initialize(env: Env, admin: Address, treasury: Address, fee_bps: u32) {
         Self::bump_instance(&env);
         if env
@@ -1588,6 +1592,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Grants a role to an account.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `account`: Account to update.
+    /// - `role`: Role to grant or revoke.
     pub fn grant_role(env: Env, admin: Address, account: Address, role: Role) {
         Self::bump_instance(&env);
         admin.require_auth();
@@ -1610,6 +1618,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Revokes a role from an account.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `account`: Account to update.
+    /// - `role`: Role to grant or revoke.
     pub fn revoke_role(env: Env, admin: Address, account: Address, role: Role) {
         Self::bump_instance(&env);
         admin.require_auth();
@@ -1647,6 +1659,11 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Returns whether an account holds the given role.
+    /// - `account`: Account to update.
+    /// - `role`: Role to grant or revoke.
+    ///
+    /// Returns: `bool`.
     pub fn has_role(env: Env, account: Address, role: Role) -> bool {
         validate_non_default_address(&env, &account);
         Self::has_role_internal(&env, &account, role)
@@ -1779,6 +1796,10 @@ impl LinkoraContract {
 
     // ── Profiles ──────────────────────────────────────────────────────────────
 
+    /// Creates or updates a user profile.
+    /// - `user`: User address.
+    /// - `username`: Username to set or look up.
+    /// - `creator_token`: Creator token address associated with the profile.
     pub fn set_profile(env: Env, user: Address, username: String, creator_token: Address) {
         Self::bump_instance(&env);
         user.require_auth();
@@ -1858,6 +1879,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Returns a user profile, if present.
+    /// - `user`: User address.
+    ///
+    /// Returns: `Option<Profile>`.
     pub fn get_profile(env: Env, user: Address) -> Option<Profile> {
         validate_non_default_address(&env, &user);
         let key = StorageKey::Profile(user.clone());
@@ -1903,6 +1928,8 @@ impl LinkoraContract {
             .unwrap_or(0)
     }
 
+    /// Deletes a user profile and associated data.
+    /// - `user`: User address.
     pub fn delete_profile(env: Env, user: Address) {
         Self::bump_instance(&env);
         user.require_auth();
@@ -1994,6 +2021,9 @@ impl LinkoraContract {
         Self::bump(&env, &tombstone_key);
     }
 
+    /// Cleans up profile-related storage entries in batches.
+    /// - `user`: User address.
+    /// - `max_entries`: Maximum number of entries to process.
     pub fn batch_cleanup_profile(env: Env, user: Address, max_entries: u32) {
         Self::bump_instance(&env);
         let tombstone_key = StorageKey::DeletedProfile(user.clone());
@@ -2111,6 +2141,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Returns the address that owns a username, if any.
+    /// - `username`: Username to set or look up.
+    ///
+    /// Returns: `Option<Address>`.
     pub fn get_address_by_username(env: Env, username: String) -> Option<Address> {
         validate_username(&env, &username);
         let key = StorageKey::UsernameIndex(username);
@@ -2150,6 +2184,7 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+        /// Public contract entry point.
     pub fn update_credential_root(
         env: Env,
         user: Address,
@@ -2198,6 +2233,7 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+        /// Public contract entry point.
     pub fn verify_credential(
         env: Env,
         user: Address,
@@ -2270,6 +2306,10 @@ impl LinkoraContract {
         }
     }
 
+    /// Returns the credential root for a user, if set.
+    /// - `user`: User address.
+    ///
+    /// Returns: `Option<BytesN<32>>`.
     pub fn get_credential_root(env: Env, user: Address) -> Option<BytesN<32>> {
         validate_non_default_address(&env, &user);
         let key = StorageKey::CredentialRoot(user);
@@ -2313,6 +2353,9 @@ impl LinkoraContract {
 
     // ── Social Graph (ADR-001: adjacency-set with per-user counters) ────────
 
+    /// Creates a follow edge from follower to followee.
+    /// - `follower`: Address performing the follow.
+    /// - `followee`: Address being followed.
     pub fn follow(env: Env, follower: Address, followee: Address) {
         Self::bump_instance(&env);
         follower.require_auth();
@@ -2503,6 +2546,9 @@ impl LinkoraContract {
         }
     }
 
+    /// Removes a follow edge from follower to followee.
+    /// - `follower`: Address performing the follow.
+    /// - `followee`: Address being followed.
     pub fn unfollow(env: Env, follower: Address, followee: Address) {
         Self::bump_instance(&env);
         follower.require_auth();
@@ -2559,6 +2605,12 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Returns a paginated list of addresses a user follows.
+    /// - `user`: User address.
+    /// - `offset`: Pagination offset.
+    /// - `limit`: Maximum number of items to return.
+    ///
+    /// Returns: `Vec<Address>`.
     pub fn get_following(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address> {
         validate_non_default_address(&env, &user);
         require_with_error!(
@@ -2569,6 +2621,12 @@ impl LinkoraContract {
         Self::paginate_index(&env, &user, offset, limit, true)
     }
 
+    /// Returns a paginated list of a user's followers.
+    /// - `user`: User address.
+    /// - `offset`: Pagination offset.
+    /// - `limit`: Maximum number of items to return.
+    ///
+    /// Returns: `Vec<Address>`.
     pub fn get_followers(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address> {
         validate_non_default_address(&env, &user);
         require_with_error!(
@@ -2785,6 +2843,10 @@ impl LinkoraContract {
 
     // ── Block List ────────────────────────────────────────────────────────────
 
+    /// Blocks a user and records an optional reason.
+    /// - `blocker`: Address creating the block.
+    /// - `blocked`: Address being blocked.
+    /// - `reason`: Optional reason for the block.
     pub fn block_user(env: Env, blocker: Address, blocked: Address, reason: Option<String>) {
         Self::bump_instance(&env);
         blocker.require_auth();
@@ -2838,6 +2900,9 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Unblocks a previously blocked user.
+    /// - `blocker`: Address creating the block.
+    /// - `blocked`: Address being blocked.
     pub fn unblock_user(env: Env, blocker: Address, blocked: Address) {
         Self::bump_instance(&env);
         blocker.require_auth();
@@ -2881,6 +2946,11 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Returns whether one user has blocked another.
+    /// - `blocker`: Address creating the block.
+    /// - `blocked`: Address being blocked.
+    ///
+    /// Returns: `bool`.
     pub fn is_blocked(env: Env, blocker: Address, blocked: Address) -> bool {
         validate_non_default_address(&env, &blocker);
         validate_non_default_address(&env, &blocked);
@@ -2894,6 +2964,11 @@ impl LinkoraContract {
 
     // ── Posts ─────────────────────────────────────────────────────────────────
 
+    /// Creates a new post for the author.
+    /// - `author`: Post author address.
+    /// - `content`: Post content.
+    ///
+    /// Returns: `u64`.
     pub fn create_post(env: Env, author: Address, content: String) -> u64 {
         Self::bump_instance(&env);
         author.require_auth();
@@ -2999,6 +3074,10 @@ impl LinkoraContract {
         env.storage().instance().get(&POST_CT).unwrap_or(0u64)
     }
 
+    /// Returns a post by ID, if present.
+    /// - `id`: Post ID.
+    ///
+    /// Returns: `Option<Post>`.
     pub fn get_post(env: Env, id: u64) -> Option<Post> {
         require_with_error!(&env, id > 0, ContractError::InvalidPostId);
         let key = StorageKey::Post(id);
@@ -3280,6 +3359,9 @@ impl LinkoraContract {
         env.crypto().sha256(&Bytes::from_slice(env, &buf)).into()
     }
 
+    /// Deletes a post authored by the caller.
+    /// - `author`: Post author address.
+    /// - `post_id`: Post ID.
     pub fn delete_post(env: Env, author: Address, post_id: u64) {
         Self::bump_instance(&env);
         author.require_auth();
@@ -3321,6 +3403,9 @@ impl LinkoraContract {
         PostDeleted { post_id, author }.publish(&env);
     }
 
+    /// Removes a post through moderation.
+    /// - `caller`: Caller address.
+    /// - `post_id`: Post ID.
     pub fn remove_post(env: Env, caller: Address, post_id: u64) {
         Self::bump_instance(&env);
         caller.require_auth();
@@ -3354,6 +3439,9 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Sets the minimum interval between posts by the same author.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `interval`: Minimum interval in seconds.
     pub fn set_min_post_interval_seconds(env: Env, admin: Address, interval: u64) {
         Self::bump_instance(&env);
         admin.require_auth();
@@ -3364,10 +3452,16 @@ impl LinkoraContract {
             .set(&MIN_POST_INTERVAL_KEY, &interval);
     }
 
+    /// Sets the minimum post interval (legacy config entry point).
+    /// - `admin`: Admin address authorizing the action.
+    /// - `interval`: Minimum interval in seconds.
     pub fn set_config(env: Env, admin: Address, interval: u64) {
         Self::set_min_post_interval_seconds(env, admin, interval);
     }
 
+    /// Returns the minimum interval between posts.
+    ///
+    /// Returns: `u64`.
     pub fn get_min_post_interval_seconds(env: Env) -> u64 {
         env.storage()
             .instance()
@@ -3375,6 +3469,9 @@ impl LinkoraContract {
             .unwrap_or(DEFAULT_MIN_POST_INTERVAL_SECONDS)
     }
 
+    /// Cleans up post-related storage entries in batches.
+    /// - `post_id`: Post ID.
+    /// - `max_entries`: Maximum number of entries to process.
     pub fn batch_cleanup_post(env: Env, post_id: u64, max_entries: u32) {
         Self::bump_instance(&env);
         let tombstone_key = StorageKey::DeletedPost(post_id);
@@ -3478,6 +3575,12 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Returns a paginated list of post IDs for an author.
+    /// - `author`: Post author address.
+    /// - `offset`: Pagination offset.
+    /// - `limit`: Maximum number of items to return.
+    ///
+    /// Returns: `Vec<u64>`.
     pub fn get_posts_by_author(env: Env, author: Address, offset: u32, limit: u32) -> Vec<u64> {
         validate_non_default_address(&env, &author);
         require_with_error!(
@@ -3579,6 +3682,9 @@ impl LinkoraContract {
 
     // ── Reactions ─────────────────────────────────────────────────────────────
 
+    /// Likes a post on behalf of a user.
+    /// - `user`: User address.
+    /// - `post_id`: Post ID.
     pub fn like_post(env: Env, user: Address, post_id: u64) {
         Self::bump_instance(&env);
         user.require_auth();
@@ -3654,6 +3760,10 @@ impl LinkoraContract {
         applied
     }
 
+    /// Returns the like count for a post.
+    /// - `post_id`: Post ID.
+    ///
+    /// Returns: `u64`.
     pub fn get_like_count(env: Env, post_id: u64) -> u64 {
         require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::Post(post_id);
@@ -3661,6 +3771,11 @@ impl LinkoraContract {
         result.map(|p| p.like_count).unwrap_or(0)
     }
 
+    /// Returns whether a user has liked a post.
+    /// - `user`: User address.
+    /// - `post_id`: Post ID.
+    ///
+    /// Returns: `bool`.
     pub fn has_liked(env: Env, user: Address, post_id: u64) -> bool {
         validate_non_default_address(&env, &user);
         require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
@@ -3670,6 +3785,11 @@ impl LinkoraContract {
 
     // ── Tipping ───────────────────────────────────────────────────────────────
 
+    /// Transfers a tip from a tipper to a post author.
+    /// - `tipper`: Address sending the tip.
+    /// - `post_id`: Post ID.
+    /// - `token`: Token contract address.
+    /// - `amount`: Amount to transfer.
     pub fn tip(env: Env, tipper: Address, post_id: u64, token: Address, amount: i128) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Tips);
@@ -3868,6 +3988,7 @@ impl LinkoraContract {
         );
     }
 
+        /// Public contract entry point.
     pub fn create_pool_with_gate(
         env: Env,
         admin: Address,
@@ -3963,6 +4084,11 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Adds the caller as a member of an existing pool.
+    /// - `caller`: Caller address.
+    /// - `pool_id`: Pool identifier.
+    ///
+    /// Fails with `AlreadyMember` if the caller is already a pool member.
     pub fn join_pool(env: Env, caller: Address, pool_id: Symbol) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
@@ -4008,11 +4134,17 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Returns whether an address is a member of a pool.
+    /// - `pool_id`: Pool identifier.
+    /// - `member`: Address to check for membership.
+    ///
+    /// Returns: `bool`.
     pub fn is_pool_member(env: Env, pool_id: Symbol, member: Address) -> bool {
         let member_key = StorageKey::PoolMember(pool_id, member);
         env.storage().persistent().get(&member_key).unwrap_or(false)
     }
 
+        /// Public contract entry point.
     pub fn pool_deposit(
         env: Env,
         depositor: Address,
@@ -4473,6 +4605,10 @@ impl LinkoraContract {
         result
     }
 
+    /// Get pool.
+    /// - `pool_id`: Pool identifier.
+    ///
+    /// Returns: `Option<Pool>`.
     pub fn get_pool(env: Env, pool_id: Symbol) -> Option<Pool> {
         let key = StorageKey::Pool(pool_id);
         let result: Option<Pool> = env.storage().persistent().get(&key);
@@ -4482,6 +4618,10 @@ impl LinkoraContract {
         result
     }
 
+    /// Get pool admins.
+    /// - `pool_id`: Pool identifier.
+    ///
+    /// Returns: `Option<Vec<Address>>`.
     pub fn get_pool_admins(env: Env, pool_id: Symbol) -> Option<Vec<Address>> {
         let key = StorageKey::Pool(pool_id);
         let pool: Option<Pool> = env.storage().persistent().get(&key);
@@ -4491,6 +4631,10 @@ impl LinkoraContract {
         pool.map(|p| p.admins)
     }
 
+    /// Add pool admin.
+    /// - `signers`: Signers.
+    /// - `pool_id`: Pool identifier.
+    /// - `new_admin`: New admin.
     pub fn add_pool_admin(env: Env, signers: Vec<Address>, pool_id: Symbol, new_admin: Address) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
@@ -4535,6 +4679,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Remove pool admin.
+    /// - `signers`: Signers.
+    /// - `pool_id`: Pool identifier.
+    /// - `admin`: Admin address authorizing the action.
     pub fn remove_pool_admin(env: Env, signers: Vec<Address>, pool_id: Symbol, admin: Address) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
@@ -4592,6 +4740,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Update pool threshold.
+    /// - `signers`: Signers.
+    /// - `pool_id`: Pool identifier.
+    /// - `threshold`: Threshold.
     pub fn update_pool_threshold(env: Env, signers: Vec<Address>, pool_id: Symbol, threshold: u32) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Pools);
@@ -4646,6 +4798,9 @@ impl LinkoraContract {
 
     // ── Fee & Treasury ────────────────────────────────────────────────────────
 
+    /// Set fee.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `fee_bps`: Fee in basis points.
     pub fn set_fee(env: Env, admin: Address, fee_bps: u32) {
         Self::bump_instance(&env);
         admin.require_auth();
@@ -4665,6 +4820,9 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Set treasury.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `treasury`: Treasury address receiving protocol fees.
     pub fn set_treasury(env: Env, admin: Address, treasury: Address) {
         Self::bump_instance(&env);
         admin.require_auth();
@@ -4684,14 +4842,23 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Get fee bps.
+    ///
+    /// Returns: `u32`.
     pub fn get_fee_bps(env: Env) -> u32 {
         env.storage().instance().get(&FEE_BPS).unwrap_or(0u32)
     }
 
+    /// Get treasury.
+    ///
+    /// Returns: `Option<Address>`.
     pub fn get_treasury(env: Env) -> Option<Address> {
         env.storage().instance().get(&TREASURY)
     }
 
+    /// Set tip cooldown window.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `cooldown_ledgers`: Cooldown ledgers.
     pub fn set_tip_cooldown_window(env: Env, admin: Address, cooldown_ledgers: u32) {
         Self::bump_instance(&env);
         admin.require_auth();
@@ -4711,6 +4878,9 @@ impl LinkoraContract {
             .set(&TIP_COOLDOWN_WINDOW, &cooldown_ledgers);
     }
 
+    /// Get tip cooldown window.
+    ///
+    /// Returns: `u32`.
     pub fn get_tip_cooldown_window(env: Env) -> u32 {
         env.storage()
             .instance()
@@ -4745,6 +4915,9 @@ impl LinkoraContract {
         env.storage().instance().set(&CONTRACT_STATE, &state);
     }
 
+    /// Get upgrade timelock.
+    ///
+    /// Returns: `u32`.
     pub fn get_upgrade_timelock(env: Env) -> u32 {
         env.storage()
             .instance()
@@ -4768,6 +4941,7 @@ impl LinkoraContract {
 
     // ── Governance ────────────────────────────────────────────────────────────
 
+        /// Public contract entry point.
     pub fn gov_init_config(
         env: Env,
         admin: Address,
@@ -4818,6 +4992,9 @@ impl LinkoraContract {
         Self::bump(&env, &key);
     }
 
+    /// Gov get config.
+    ///
+    /// Returns: `GovConfig`.
     pub fn gov_get_config(env: Env) -> GovConfig {
         let key = StorageKey::GovConfig;
         let config: GovConfig = env
@@ -4863,6 +5040,7 @@ impl LinkoraContract {
         }
     }
 
+        /// Public contract entry point.
     pub fn gov_propose(
         env: Env,
         proposer: Address,
@@ -5033,6 +5211,10 @@ impl LinkoraContract {
         id
     }
 
+    /// Gov vote.
+    /// - `voter`: Voter.
+    /// - `proposal_id`: Proposal id.
+    /// - `support`: Support.
     pub fn gov_vote(env: Env, voter: Address, proposal_id: u64, support: bool) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
@@ -5127,6 +5309,10 @@ impl LinkoraContract {
         env.storage().persistent().get(&delegation_key)
     }
 
+    /// Effective quorum.
+    /// - `proposal_id`: Proposal id.
+    ///
+    /// Returns: `u32`.
     pub fn effective_quorum(env: Env, proposal_id: u64) -> u32 {
         let config_key = StorageKey::GovConfig;
         Self::bump(&env, &config_key);
@@ -5153,6 +5339,8 @@ impl LinkoraContract {
         }
     }
 
+    /// Gov execute.
+    /// - `proposal_id`: Proposal id.
     pub fn gov_execute(env: Env, proposal_id: u64) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
@@ -5304,6 +5492,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Gov veto.
+    /// - `signers`: Signers.
+    /// - `pool_id`: Pool identifier.
+    /// - `proposal_id`: Proposal id.
     pub fn gov_veto(env: Env, signers: Vec<Address>, pool_id: Symbol, proposal_id: u64) {
         Self::bump_instance(&env);
         Self::require_not_paused(&env, PauseModule::Governance);
@@ -5375,6 +5567,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Gov get proposal.
+    /// - `proposal_id`: Proposal id.
+    ///
+    /// Returns: `GovProposal`.
     pub fn gov_get_proposal(env: Env, proposal_id: u64) -> GovProposal {
         require_with_error!(&env, proposal_id > 0, ContractError::InvalidProposalId);
         let key = StorageKey::GovProposal(proposal_id);
@@ -5735,6 +5931,9 @@ impl LinkoraContract {
 
     // ── Upgradability ─────────────────────────────────────────────────────────
 
+    /// Upgrade.
+    /// - `upgrader`: Upgrader.
+    /// - `new_wasm_hash`: New wasm hash.
     pub fn upgrade(env: Env, upgrader: Address, new_wasm_hash: BytesN<32>) {
         Self::bump_instance(&env);
         let mut state: ContractState = env
@@ -5762,10 +5961,15 @@ impl LinkoraContract {
         ContractUpgraded { new_wasm_hash }.publish(&env);
     }
 
+    /// Propose upgrade.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `new_wasm_hash`: New wasm hash.
     pub fn propose_upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {
         Self::propose_upgrade_impl(env, admin, new_wasm_hash);
     }
 
+    /// Execute upgrade.
+    /// - `admin`: Admin address authorizing the action.
     pub fn execute_upgrade(env: Env, admin: Address) {
         let proposal = Self::get_upgrade_proposal_impl(env.clone())
             .unwrap_or_else(|| env.panic_with_error(ContractError::UpgradeNotProposed));
@@ -5774,6 +5978,10 @@ impl LinkoraContract {
 
     // ── Storage Rent Lifecycle Management ─────────────────────────────────────
 
+    /// Pay rent.
+    /// - `user`: User address.
+    /// - `token`: Token contract address.
+    /// - `amount`: Amount to transfer.
     pub fn pay_rent(env: Env, user: Address, token: Address, amount: i128) {
         Self::bump_instance(&env);
         user.require_auth();
@@ -5854,6 +6062,7 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+        /// Public contract entry point.
     pub fn report_post(
         env: Env,
         reporter: Address,
@@ -5959,6 +6168,9 @@ impl LinkoraContract {
             .set(&REPORT_EXPIRY, &expiry_ledgers);
     }
 
+    /// Get report expiry ledgers.
+    ///
+    /// Returns: `u32`.
     pub fn get_report_expiry_ledgers(env: Env) -> u32 {
         env.storage()
             .instance()
@@ -6019,6 +6231,10 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Get rent expiry.
+    /// - `user`: User address.
+    ///
+    /// Returns: `u32`.
     pub fn get_rent_expiry(env: Env, user: Address) -> u32 {
         validate_non_default_address(&env, &user);
         #[cfg(test)]
@@ -6056,6 +6272,9 @@ impl LinkoraContract {
         }
     }
 
+    /// Set rent rate bps.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `rate`: Rate.
     pub fn set_rent_rate_bps(env: Env, admin: Address, rate: u32) {
         admin.require_auth();
         validate_non_default_address(&env, &admin);
@@ -6064,6 +6283,9 @@ impl LinkoraContract {
         env.storage().instance().set(&RENT_RATE_BPS_KEY, &rate);
     }
 
+    /// Get rent rate bps.
+    ///
+    /// Returns: `u32`.
     pub fn get_rent_rate_bps(env: Env) -> u32 {
         env.storage()
             .instance()
@@ -6071,6 +6293,11 @@ impl LinkoraContract {
             .unwrap_or(100)
     }
 
+    /// Batch bump user graph.
+    /// - `admin`: Admin address authorizing the action.
+    /// - `user`: User address.
+    ///
+    /// Returns: `u32`.
     pub fn batch_bump_user_graph(env: Env, admin: Address, user: Address) -> u32 {
         admin.require_auth();
         validate_non_default_address(&env, &admin);
@@ -6187,6 +6414,7 @@ impl LinkoraContract {
         keys
     }
 
+        /// Public contract entry point.
     pub fn review_report(
         env: Env,
         moderator: Address,
@@ -6378,6 +6606,10 @@ impl LinkoraContract {
         Self::adjust_reporter_reputation(&env, &report, reputation_delta);
     }
 
+    /// Get reporter reputation.
+    /// - `reporter`: Reporter.
+    ///
+    /// Returns: `i32`.
     pub fn get_reporter_reputation(env: Env, reporter: Address) -> i32 {
         validate_non_default_address(&env, &reporter);
         env.storage()
@@ -6599,6 +6831,9 @@ impl LinkoraContract {
         );
     }
 
+    /// Get appeal config.
+    ///
+    /// Returns: `Option<AppealConfig>`.
     pub fn get_appeal_config(env: Env) -> Option<AppealConfig> {
         env.storage().instance().get(&APPEAL_CONFIG)
     }
@@ -6674,6 +6909,10 @@ impl LinkoraContract {
         );
     }
 
+    /// Get moderator bond.
+    /// - `moderator`: Moderator.
+    ///
+    /// Returns: `Option<ModeratorBond>`.
     pub fn get_moderator_bond(env: Env, moderator: Address) -> Option<ModeratorBond> {
         env.storage()
             .persistent()
@@ -6964,6 +7203,10 @@ impl LinkoraContract {
         vote.weight
     }
 
+    /// Get gov appeal.
+    /// - `appeal_id`: Appeal id.
+    ///
+    /// Returns: `Option<GovAppeal>`.
     pub fn get_gov_appeal(env: Env, appeal_id: u64) -> Option<GovAppeal> {
         env.storage()
             .persistent()
@@ -6977,6 +7220,11 @@ impl LinkoraContract {
             .get(&StorageKey::PostGovAppeal(post_id))
     }
 
+    /// Get appeal vote.
+    /// - `appeal_id`: Appeal id.
+    /// - `voter`: Voter.
+    ///
+    /// Returns: `Option<AppealVote>`.
     pub fn get_appeal_vote(env: Env, appeal_id: u64, voter: Address) -> Option<AppealVote> {
         env.storage()
             .persistent()
@@ -7070,6 +7318,11 @@ impl LinkoraContract {
             .remove(&StorageKey::ModerationModerator(post_id));
     }
 
+    /// Get report.
+    /// - `post_id`: Post ID.
+    /// - `reporter`: Reporter.
+    ///
+    /// Returns: `Option<Report>`.
     pub fn get_report(env: Env, post_id: u64, reporter: Address) -> Option<Report> {
         validate_non_default_address(&env, &reporter);
         require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
@@ -7081,6 +7334,10 @@ impl LinkoraContract {
         result
     }
 
+    /// Get report count.
+    /// - `post_id`: Post ID.
+    ///
+    /// Returns: `u32`.
     pub fn get_report_count(env: Env, post_id: u64) -> u32 {
         require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
         let key = StorageKey::ReportCount(post_id);
@@ -7125,6 +7382,7 @@ impl LinkoraContract {
 
     // ── Emergency Pause ──────────────────────────────────────────────────────
 
+    /// Pause.
     pub fn pause(env: Env) {
         Self::require_role(&env, &env.current_contract_address(), Role::Admin);
         if Self::is_paused(env.clone()) {
@@ -7139,6 +7397,7 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Unpause.
     pub fn unpause(env: Env) {
         Self::require_role(&env, &env.current_contract_address(), Role::Admin);
         if !Self::is_paused(env.clone()) {
@@ -7153,6 +7412,9 @@ impl LinkoraContract {
         .publish(&env);
     }
 
+    /// Is paused.
+    ///
+    /// Returns: `bool`.
     pub fn is_paused(env: Env) -> bool {
         env.storage()
             .instance()

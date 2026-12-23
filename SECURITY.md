@@ -26,6 +26,15 @@ Report security issues privately via GitHub's built-in private vulnerability rep
 Alternatively, email the security team at **security@linkora.social** with the subject line
 `[SECURITY] <short description>`.
 
+### Report channels
+
+Use one of these supported channels:
+
+- **GitHub private vulnerability reporting (preferred):** [Security tab](https://github.com/Epta-Node/Linkora-social/security) → **Report a vulnerability**
+- **Email:** **security@linkora.social** (subject: `[SECURITY] <short description>`)
+
+Do not report security vulnerabilities through public GitHub issues, discussions, or social media.
+
 ### What to include in your report
 
 - **Component affected** — contract, indexer, DM relay, frontend, SDK, or mobile app
@@ -36,24 +45,31 @@ Alternatively, email the security team at **security@linkora.social** with the s
 - **Impact** — what an attacker could achieve (fund drain, data exfiltration, DoS, etc.)
 - **Suggested fix** (optional but welcome)
 
-### Response timeline
+### Severity classification
 
-| Stage                   | Target time       |
-| ----------------------- | ----------------- |
-| Initial acknowledgement | ≤ 48 hours        |
-| Severity assessment     | ≤ 5 business days |
-| Patch / mitigation      | See table below   |
-| Public disclosure       | After patch ships |
+Use the following guidance when estimating severity (CVSS 3.1 scores are welcome):
 
-| Severity | Patch target         |
-| -------- | -------------------- |
-| Critical | 3 business days      |
-| High     | 7 business days      |
-| Medium   | 30 days              |
-| Low      | Next planned release |
+| Severity | Typical CVSS | Guidance / examples |
+| -------- | ------------ | ------------------- |
+| Critical | 9.0–10.0     | Direct fund loss, contract takeover, auth bypass enabling widespread compromise, or private key/material exposure with no user interaction. |
+| High     | 7.0–8.9      | Significant data exposure, privilege escalation, unauthorized state-changing actions, or reliable exploit with meaningful impact. |
+| Medium   | 4.0–6.9      | Limited-scope exploit requiring specific conditions, partial data leak, or security control bypass with constrained impact. |
+| Low      | 0.1–3.9      | Hard-to-exploit issues, defense-in-depth gaps, or low-impact misconfigurations with minimal security impact. |
 
-We follow a **coordinated disclosure** model. We ask that you give us reasonable time to
-investigate and fix the issue before publishing details publicly.
+If you are unsure, pick the closest tier and explain your reasoning; maintainers will confirm the final severity during triage.
+
+### Response and resolution windows
+
+We aim to meet the following response windows from the time a private report is received:
+
+| Stage                   | Critical        | High             | Medium           | Low                  |
+| ----------------------- | --------------- | ---------------- | ---------------- | -------------------- |
+| Initial acknowledgement | ≤ 24 hours      | ≤ 48 hours       | ≤ 48 hours       | ≤ 5 business days    |
+| Severity assessment     | ≤ 2 business days | ≤ 5 business days | ≤ 7 business days | ≤ 10 business days |
+| Patch / mitigation target | ≤ 3 business days | ≤ 7 business days | ≤ 30 days        | Next planned release |
+| Public disclosure       | After patch ships / coordinated date | After patch ships / coordinated date | After patch ships / coordinated date | After patch ships / coordinated date |
+
+We follow a **coordinated disclosure** model. Please give us reasonable time to investigate and fix the issue before publishing details publicly.
 
 ---
 
