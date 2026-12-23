@@ -23,6 +23,15 @@
  * OFFLINE_QUEUE_MAX_PER_CONVERSATION — Messages buffered per conversation for
  *                               an offline recipient.
  *
+ * Delivery retry (#2083)
+ * ─────────────────────
+ * DELIVERY_RETRY_MAX_ATTEMPTS — Push attempts per message, including the
+ *                               first (default 5).
+ * DELIVERY_RETRY_BASE_BACKOFF_MS — Delay before the first retry (default
+ *                               250 ms); doubles on every later retry.
+ * DELIVERY_RETRY_MAX_BACKOFF_MS — Cap on one backoff delay (default 8000 ms).
+ *                               Validated against the base at startup.
+ *
  * Connection pool settings (issue #888)
  * ──────────────────────────────────────
  * DB_POOL_MAX                 — Maximum PostgreSQL pool connections (default 20).
@@ -35,6 +44,7 @@
  */
 
 import { resolveRateLimitEnv } from "@linkora/types/src/rate-limit-env";
+import { resolveDeliveryRetryOptions } from "./delivery-retry";
 
 export function requireEnv(name: string): string {
   const value = process.env[name];
@@ -80,5 +90,7 @@ export function loadConfig() {
     },
     wsMessageLimitsFile: process.env.WS_MESSAGE_LIMITS_FILE || undefined,
     offlineQueueMaxPerConversation: positiveInt("OFFLINE_QUEUE_MAX_PER_CONVERSATION", 100),
+    // Validated here so an invalid retry setting fails the boot (#2083).
+    deliveryRetry: resolveDeliveryRetryOptions(),
   };
 }
