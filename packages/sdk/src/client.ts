@@ -357,6 +357,56 @@ export class LinkoraClient extends GeneratedLinkoraClient {
   }
 
   /**
+   * Simulate a transaction without submitting it (dry-run, issue #2025).
+   * Returns the simulation result including revert reason and estimated fee.
+   */
+  async dryRunTransaction(
+    xdrOrTx: string | Transaction
+  ): Promise<SimulationResult & { estimatedFee: string; contractErrorCode?: string }> {
+    const xdrString = typeof xdrOrTx === "string" ? xdrOrTx : xdrOrTx.toEnvelope().toXDR("base64");
+    const server = this.createRpcServer();
+    const tx = TransactionBuilder.fromXDR(xdrString, this._networkPassphrase);
+    const result = await server.simulateTransaction(tx as any);
+    if (isSimulationError(result)) {
+      const err = (result as any).error ?? "Simulation failed";
+      const m = String(err).match(/Error\(Contract,\s*#?(\d+)\)|#(\d+)/);
+      const code = m ? (m[1] ?? m[2]) : undefined;
+      return {
+        success: false,
+        resourceFee: "0",
+        estimatedFee: "0",
+        error: String(err),
+        ...(code ? { contractErrorCode: code } : {}),
+        eventLog: (result as any).events,
+      };
+    }
+    if (!isSimulationSuccess(result)) {
+      return { success: false, resourceFee: "0", estimatedFee: "0", error: "Unknown simulation error" };
+    }
+    const min = (result as any).minResourceFee ?? "0";
+    return {
+      success: true,
+      resourceFee: String(min),
+      estimatedFee: String(min),
+      sorobanData: (result as any).transactionData
+        ? (typeof (result as any).transactionData.toXDR === "function" ? (result as any).transactionData.toXDR("base64") : undefined)
+        : undefined,
+      eventLog: (result as any).events,
+    };
+  }
+
+  /** Read current fee stats and return a recommended inclusive fee (issue #2026). */
+  async estimateFee(options: { multiplier?: number; minFee?: string } = {}): Promise<import("./tx-fees.js").RecommendedFee & { stats: import("./tx-fees.js").FeeStatsLike }> {
+    const { estimateSorobanFee } = await import("./tx-fees.js");
+    return estimateSorobanFee(this.createRpcServer(), options);
+  }
+
+  /** Clone a signed/pending transaction as a fee-bump with a higher fee (issue #2026). */
+  bumpFee(innerTx: Transaction | string, feePayer: string, fee: string): FeeBumpTransaction {
+    return buildFeeBumpTransaction(innerTx, feePayer, fee, this._networkPassphrase);
+  }
+
+  /**
    * Ping the RPC endpoint once. Returns true if reachable.
    *
    * @returns A promise that resolves to true if the node responds successfully, false otherwise.
