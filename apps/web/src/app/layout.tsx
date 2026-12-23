@@ -25,11 +25,12 @@ export const metadata: Metadata = {
   description: "Decentralised social on Stellar",
   icons: {
     icon: [
-      { url: "/logo/logo-icon.svg", type: "image/svg+xml" },
+      { url: "/icon", type: "image/png", sizes: "64x64" },
       { url: "/favicon.ico", type: "image/x-icon" },
+      { url: "/logo/logo-icon.svg", type: "image/svg+xml" },
     ],
-    shortcut: "/logo/logo-icon.svg",
-    apple: "/logo/logo-icon.svg",
+    shortcut: "/icon",
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
   manifest: "/manifest.json",
   appleWebApp: {

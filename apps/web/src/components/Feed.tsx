@@ -5,6 +5,7 @@ import { PostCard, Post } from "./PostCard";
 import { isAboveTheFold } from "@/lib/responsiveImage";
 import { fetchIsPaused } from "../lib/api";
 import { OptimisticStore } from "../lib/optimisticStore";
+import { WEB_STRINGS } from "@/content/strings";
 
 /** How often to re-check the contract's pause status while the feed is mounted. */
 const PAUSE_POLL_INTERVAL_MS = 30_000;
@@ -114,8 +115,8 @@ export function Feed({ posts, loading, onLike, onTip, likedPosts = new Set() }: 
     return (
       <div style={styles.empty}>
         <div style={styles.emptyIcon}>📝</div>
-        <h3>No posts yet</h3>
-        <p style={styles.emptyText}>Be the first to share something!</p>
+        <h3>{WEB_STRINGS.feed.emptyTitle}</h3>
+        <p style={styles.emptyText}>{WEB_STRINGS.feed.emptyText}</p>
       </div>
     );
   }
@@ -132,7 +133,7 @@ export function Feed({ posts, loading, onLike, onTip, likedPosts = new Set() }: 
       </div>
       {paused && (
         <div style={styles.pausedBanner} role="alert">
-          Linkora is temporarily paused. Writes are disabled until the protocol resumes.
+          {WEB_STRINGS.feed.pausedBanner}
         </div>
       )}
       {posts.map((post, index) => (
@@ -152,10 +153,10 @@ export function Feed({ posts, loading, onLike, onTip, likedPosts = new Set() }: 
                   onClick={() => guardedWrite(() => onLike(Number(post.id)), Number(post.id))}
                 >
                   {pendingLikes.has(Number(post.id))
-                    ? "Liking..."
+                    ? WEB_STRINGS.feed.liking
                     : likedPosts.has(Number(post.id))
-                      ? "Liked"
-                      : "Like"}
+                      ? WEB_STRINGS.feed.liked
+                      : WEB_STRINGS.feed.like}
                 </button>
               )}
               {onTip && (
