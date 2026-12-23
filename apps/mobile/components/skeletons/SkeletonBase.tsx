@@ -40,7 +40,11 @@ function ShimmerOverlay() {
 
   useEffect(() => {
     if (!reduceMotion) {
-      translateX.value = withRepeat(withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.ease) }), -1, false);
+      translateX.value = withRepeat(
+        withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.ease) }),
+        -1,
+        false
+      );
       opacity.value = withRepeat(withTiming(0.28, { duration: 700 }), -1, true);
     } else {
       cancelAnimation(translateX);
@@ -67,7 +71,13 @@ function ShimmerOverlay() {
     [theme.colors.surface.surface2]
   );
 
-  return <Animated.View pointerEvents="none" accessibilityElementsHidden style={[styles.shimmer, shimmerStyle]} />;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      style={[styles.shimmer, shimmerStyle]}
+    />
+  );
 }
 
 export function SkeletonBase({ children, style, testID }: SkeletonBaseProps) {

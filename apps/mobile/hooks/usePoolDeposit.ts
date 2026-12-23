@@ -61,8 +61,7 @@ export function usePoolDeposit(): UsePoolDepositReturn {
         await notification("success");
       } catch (err) {
         await notification("error");
-        const message =
-          err instanceof Error ? err.message : "Deposit failed. Please try again.";
+        const message = err instanceof Error ? err.message : "Deposit failed. Please try again.";
         setError(message);
       } finally {
         setPending(false);

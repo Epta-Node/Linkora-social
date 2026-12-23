@@ -313,9 +313,7 @@ describe("WalletContext listener / unmount safety (#1196)", () => {
     });
 
     // No "Can't perform a React state update on an unmounted component" warning.
-    expect(spy).not.toHaveBeenCalledWith(
-      expect.stringContaining("unmounted")
-    );
+    expect(spy).not.toHaveBeenCalledWith(expect.stringContaining("unmounted"));
     spy.mockRestore();
   });
 
@@ -357,9 +355,7 @@ describe("WalletContext listener / unmount safety (#1196)", () => {
     });
 
     expect(connectDone).toBe(true);
-    expect(spy).not.toHaveBeenCalledWith(
-      expect.stringContaining("unmounted")
-    );
+    expect(spy).not.toHaveBeenCalledWith(expect.stringContaining("unmounted"));
     spy.mockRestore();
   });
 

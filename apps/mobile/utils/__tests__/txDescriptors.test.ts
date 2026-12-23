@@ -87,9 +87,7 @@ describe("buildTxXdr", () => {
   it("returns the XDR produced by the SDK prepare helper", async () => {
     mockPrepareLikePostTx.mockResolvedValue("REAL_BASE64_XDR");
 
-    await expect(buildTxXdr(`like_post:${ADDRESS_A}:42`, OPTIONS)).resolves.toBe(
-      "REAL_BASE64_XDR"
-    );
+    await expect(buildTxXdr(`like_post:${ADDRESS_A}:42`, OPTIONS)).resolves.toBe("REAL_BASE64_XDR");
   });
 
   it("maps like_post arguments in contract order", async () => {
@@ -180,12 +178,8 @@ describe("buildTxXdr", () => {
   });
 
   it("rejects a missing required field", async () => {
-    await expect(buildTxXdr(`like_post:${ADDRESS_A}`, OPTIONS)).rejects.toThrow(
-      /missing postId/i
-    );
-    await expect(buildTxXdr(`follow:${ADDRESS_A}`, OPTIONS)).rejects.toThrow(
-      /missing followee/i
-    );
+    await expect(buildTxXdr(`like_post:${ADDRESS_A}`, OPTIONS)).rejects.toThrow(/missing postId/i);
+    await expect(buildTxXdr(`follow:${ADDRESS_A}`, OPTIONS)).rejects.toThrow(/missing followee/i);
     expect(mockPrepareLikePostTx).not.toHaveBeenCalled();
   });
 
@@ -209,9 +203,9 @@ describe("buildTxXdr", () => {
   });
 
   it("rejects a negative amount", async () => {
-    await expect(buildTxXdr(`pool_deposit:${ADDRESS_A}:POOL1:${TOKEN}:-5`, OPTIONS)).rejects.toThrow(
-      /whole number of base units/i
-    );
+    await expect(
+      buildTxXdr(`pool_deposit:${ADDRESS_A}:POOL1:${TOKEN}:-5`, OPTIONS)
+    ).rejects.toThrow(/whole number of base units/i);
   });
 
   it("rejects malformed approval entries in pool_withdraw", async () => {
@@ -221,9 +215,9 @@ describe("buildTxXdr", () => {
   });
 
   it("rejects a pool_withdraw with no approvals", async () => {
-    await expect(
-      buildTxXdr(`pool_withdraw:POOL1:${ADDRESS_B}:750:`, OPTIONS)
-    ).rejects.toThrow(/missing approvals/i);
+    await expect(buildTxXdr(`pool_withdraw:POOL1:${ADDRESS_B}:750:`, OPTIONS)).rejects.toThrow(
+      /missing approvals/i
+    );
   });
 
   it("trims whitespace around descriptor fields", async () => {

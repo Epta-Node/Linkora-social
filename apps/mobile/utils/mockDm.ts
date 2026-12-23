@@ -142,7 +142,13 @@ export class DmService {
     await this.persistKeypair(keypair);
     publishedKeys.set(this.userAddress, keypair.publicKey);
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: "publish_key", address: this.userAddress, public_key: toBase64(keypair.publicKey) }));
+      this.ws.send(
+        JSON.stringify({
+          type: "publish_key",
+          address: this.userAddress,
+          public_key: toBase64(keypair.publicKey),
+        })
+      );
     }
   }
 
@@ -244,14 +250,25 @@ export class DmService {
     this.ws.onopen = () => {
       if (this.ws) {
         this.ws.send(JSON.stringify({ type: "subscribe", address: this.userAddress }));
-        if (this.keypair) this.ws.send(JSON.stringify({ type: "publish_key", address: this.userAddress, public_key: toBase64(this.keypair.publicKey) }));
+        if (this.keypair)
+          this.ws.send(
+            JSON.stringify({
+              type: "publish_key",
+              address: this.userAddress,
+              public_key: toBase64(this.keypair.publicKey),
+            })
+          );
       }
     };
 
     this.ws.onmessage = (event: MessageEvent) => {
       try {
         const payload = JSON.parse(event.data as string) as Record<string, unknown>;
-        if (payload.type === "new_message" && payload.recipient === this.userAddress && typeof payload.id === "string") {
+        if (
+          payload.type === "new_message" &&
+          payload.recipient === this.userAddress &&
+          typeof payload.id === "string"
+        ) {
           void this.persistMessage(conversationKey(String(payload.sender), this.userAddress), {
             id: payload.id,
             sender: String(payload.sender),

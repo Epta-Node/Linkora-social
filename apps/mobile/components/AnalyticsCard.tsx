@@ -46,7 +46,10 @@ export function AnalyticsCard({ creatorAddress, oracleApiUrl }: AnalyticsCardPro
   const [state, setState] = useState<State>({ status: "loading" });
 
   useEffect(() => {
-    if (!baseUrl || !creatorAddress) { setState({ status: "empty" }); return; }
+    if (!baseUrl || !creatorAddress) {
+      setState({ status: "empty" });
+      return;
+    }
     let cancelled = false;
     fetch(`${baseUrl}/attestations/${creatorAddress}`)
       .then((res) => {
@@ -57,8 +60,12 @@ export function AnalyticsCard({ creatorAddress, oracleApiUrl }: AnalyticsCardPro
       .then((data) => {
         if (!cancelled) setState(data ? { status: "loaded", data } : { status: "empty" });
       })
-      .catch(() => { if (!cancelled) setState({ status: "empty" }); });
-    return () => { cancelled = true; };
+      .catch(() => {
+        if (!cancelled) setState({ status: "empty" });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [baseUrl, creatorAddress]);
 
   if (state.status === "loading") {
@@ -78,7 +85,11 @@ export function AnalyticsCard({ creatorAddress, oracleApiUrl }: AnalyticsCardPro
     <View style={styles.card} accessible accessibilityLabel="Creator analytics">
       <View style={styles.header}>
         <Text style={styles.badge}>✅ Verified by oracle</Text>
-        <TouchableOpacity onPress={() => Linking.openURL(explorerUrl)} accessibilityRole="link" accessibilityLabel="View on-chain attestation">
+        <TouchableOpacity
+          onPress={() => Linking.openURL(explorerUrl)}
+          accessibilityRole="link"
+          accessibilityLabel="View on-chain attestation"
+        >
           <Text style={styles.link}>On-chain ↗</Text>
         </TouchableOpacity>
       </View>
@@ -86,12 +97,19 @@ export function AnalyticsCard({ creatorAddress, oracleApiUrl }: AnalyticsCardPro
       <View style={styles.grid}>
         <Stat theme={theme} label="Total Tips" value={`${formatStroops(report.totalTips)} XLM`} />
         <Stat theme={theme} label="Posts" value={report.postCount} />
-        <Stat theme={theme} label="Follower Δ" value={Number(report.followerDelta) >= 0 ? `+${report.followerDelta}` : report.followerDelta} />
+        <Stat
+          theme={theme}
+          label="Follower Δ"
+          value={
+            Number(report.followerDelta) >= 0 ? `+${report.followerDelta}` : report.followerDelta
+          }
+        />
         <Stat theme={theme} label="Tippers" value={String(report.uniqueTippers)} />
       </View>
 
       <Text style={styles.window}>
-        Ledgers {report.windowStart}–{report.windowEnd} · {new Date(submittedAt).toLocaleDateString()}
+        Ledgers {report.windowStart}–{report.windowEnd} ·{" "}
+        {new Date(submittedAt).toLocaleDateString()}
       </Text>
     </View>
   );
