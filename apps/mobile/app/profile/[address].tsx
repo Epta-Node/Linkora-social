@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -19,16 +19,76 @@ import { PostCard } from "../../components/PostCard";
 import { AnalyticsCard } from "../../components/AnalyticsCard";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
+import { LinkNotFound } from "../../components/states/LinkNotFound";
+import { useI18n } from "../../i18n";
+import { resolveProfileHandle } from "../../utils/profileLookup";
 
 type ProfileParams = {
   address: string;
 };
 
+/** `/profile/<address>`, or `/profile/@<handle>` from a deep link (#2066). */
 export default function ProfileDetailScreen() {
+  const { address } = useLocalSearchParams<ProfileParams>();
+  return address?.startsWith("@") ? (
+    <ProfileByHandle key={address} handle={address} />
+  ) : (
+    <ProfileDetail address={address} />
+  );
+}
+
+/** Looks the handle up, then shows the profile it belongs to. */
+function ProfileByHandle({ handle }: { handle: string }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const { t } = useI18n();
+  const [attempt, setAttempt] = useState(0);
+  const [lookup, setLookup] = useState<"loading" | "missing" | "failed" | { address: string }>(
+    "loading"
+  );
+
+  useEffect(() => {
+    let active = true;
+    setLookup("loading");
+    resolveProfileHandle(handle)
+      .then((address) => {
+        if (active) setLookup(address ? { address } : "missing");
+      })
+      .catch((err) => {
+        console.warn("Failed to resolve profile handle:", err);
+        if (active) setLookup("failed");
+      });
+    return () => {
+      active = false;
+    };
+  }, [handle, attempt]);
+
+  if (lookup === "missing") return <LinkNotFound />;
+  if (lookup === "failed") {
+    return (
+      <View style={styles.container}>
+        <ErrorState
+          message={t("links.profileLookupFailed")}
+          onRetry={() => setAttempt((n) => n + 1)}
+          retryLabel={t("common.tryAgain")}
+        />
+      </View>
+    );
+  }
+  if (lookup === "loading") {
+    return (
+      <View style={styles.centered} testID="profile-handle-loading">
+        <ActivityIndicator size="large" color={theme.colors.brand.primary} />
+      </View>
+    );
+  }
+  return <ProfileDetail address={lookup.address} />;
+}
+
+function ProfileDetail({ address }: { address: string | undefined }) {
   const router = useRouter();
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { address } = useLocalSearchParams<ProfileParams>();
   const { address: me } = useWallet();
 
   const {

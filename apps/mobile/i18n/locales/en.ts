@@ -38,6 +38,13 @@ export const en = {
     pool: "Pool",
     directMessage: "Direct Message",
     messages: "Messages",
+    linkNotFound: "Link not found",
+  },
+  links: {
+    notFoundTitle: "This link doesn't open anything",
+    notFoundSubtitle: "It may be mistyped, or what it pointed to is gone.",
+    goToFeed: "Go to the feed",
+    profileLookupFailed: "Couldn't look up this profile. Check your connection and try again.",
   },
   header: {
     connect: "Connect",

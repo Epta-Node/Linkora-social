@@ -208,7 +208,11 @@ export async function fetchAndCachePosts(
   const indexerPosts = normalizeIndexerPosts(data.posts);
   const nextCursor =
     typeof data.next_cursor === "string" && data.next_cursor.length > 0 ? data.next_cursor : null;
-  const hasMore = typeof data.has_more === "boolean" ? data.has_more : nextCursor !== null;
+  // A cursor-paginated response ends at a null `next_cursor`, whatever
+  // `has_more` says: with no cursor the next request would start over (#2065).
+  const isTerminalCursor = "next_cursor" in data && nextCursor === null;
+  const hasMore =
+    !isTerminalCursor && (typeof data.has_more === "boolean" ? data.has_more : nextCursor !== null);
 
   // 2. Map to the cached-post shape. Remote content wins; local values are
   //    used only for fields the indexer did not supply.
@@ -272,7 +276,8 @@ export async function fetchAuthorPosts(
 export async function fetchPostById(id: string): Promise<Post | null> {
   const indexerUrl = getIndexerBaseUrl();
   const res = await fetch(`${indexerUrl}/api/posts/${encodeURIComponent(id)}`);
-  if (res.status === 404) return null;
+  // 400: the id is not one the indexer could ever have issued (#2066).
+  if (res.status === 404 || res.status === 400) return null;
   if (!res.ok) {
     throw new Error(`Failed to fetch post ${id} from indexer (status ${res.status})`);
   }

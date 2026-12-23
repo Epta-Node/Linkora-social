@@ -1,10 +1,16 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
-import { useFeed } from "./useFeed";
-import { getCachedPosts, getFeedLastSyncedAt, initDatabase } from "../utils/db";
+import { notifyFeedUpdate, useFeed, withOlderPosts } from "./useFeed";
+import {
+  getCachedPosts,
+  getCachedPostsByIds,
+  getFeedLastSyncedAt,
+  initDatabase,
+} from "../utils/db";
 import { fetchAndCachePosts, FetchedFeedPage, syncPendingPosts } from "../utils/sync";
 
 jest.mock("../utils/db", () => ({
   getCachedPosts: jest.fn(),
+  getCachedPostsByIds: jest.fn(() => Promise.resolve(new Map())),
   initDatabase: jest.fn(),
   evictStaleCache: jest.fn(),
   getFeedLastSyncedAt: jest.fn(() => Promise.resolve(null)),
@@ -25,6 +31,7 @@ jest.mock("../context/NetworkContext", () => ({
 }));
 
 const mockedGetCachedPosts = jest.mocked(getCachedPosts);
+const mockedGetCachedPostsByIds = jest.mocked(getCachedPostsByIds);
 const mockedGetFeedLastSyncedAt = jest.mocked(getFeedLastSyncedAt);
 const mockedInitDatabase = jest.mocked(initDatabase);
 const mockedFetchAndCachePosts = jest.mocked(fetchAndCachePosts);
@@ -267,6 +274,141 @@ describe("useFeed", () => {
     });
     await waitFor(() => expect(result.current.posts).toHaveLength(20));
     expect(mockedFetchAndCachePosts).toHaveBeenLastCalledWith(10, 10, true, "cursor-1");
+  });
+
+  // ── paging past the offline cache (#2065) ────────────────────────────────
+
+  /** Newest first, like the indexer: `newest`, `newest - 1`, ... */
+  const newestFirst = (newest: number, size = 10): FeedPost[] =>
+    Array.from({ length: size }, (_, index) => post(String(newest - index)));
+
+  /** An indexer with cursors, over a cache that keeps only the newest rows. */
+  function cappedBackend(total: number, cacheCap: number) {
+    let cache: FeedPost[] = [];
+    mockedFetchAndCachePosts.mockImplementation(async (limit, _offset, _evict, cursor) => {
+      const newest = cursor ? Number(cursor) : total;
+      const posts = newestFirst(newest, Math.min(limit, newest));
+      const last = newest - posts.length;
+      cache = [...cache.filter((c) => !posts.some((p) => p.id === c.id)), ...posts]
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, cacheCap);
+      return Object.assign([...posts], {
+        nextCursor: last > 0 ? String(last) : null,
+        hasMore: last > 0,
+      });
+    });
+    mockedGetCachedPosts.mockImplementation(async (limit, offset) =>
+      cache.slice(offset, offset + limit)
+    );
+    return { remove: (id: string) => (cache = cache.filter((p) => p.id !== id)) };
+  }
+
+  const idsOf = (posts: Array<{ id: string | number }>) => posts.map((p) => Number(p.id));
+
+  it("keeps older pages the cache has evicted, up to the terminal cursor", async () => {
+    cappedBackend(35, 15);
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+
+    for (const expected of [20, 30, 35]) {
+      await act(async () => {
+        result.current.loadMore();
+      });
+      await waitFor(() => expect(result.current.posts).toHaveLength(expected));
+    }
+
+    expect(idsOf(result.current.posts)).toEqual(idsOf(newestFirst(35, 35)));
+    expect(result.current.hasMore).toBe(false);
+
+    const calls = mockedFetchAndCachePosts.mock.calls.length;
+    await act(async () => {
+      result.current.loadMore();
+    });
+    expect(mockedFetchAndCachePosts.mock.calls.length).toBe(calls);
+  });
+
+  it("does not shorten the list when a feed update re-reads the cache", async () => {
+    const backend = cappedBackend(35, 15);
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+    await act(async () => {
+      result.current.loadMore();
+    });
+    await waitFor(() => expect(result.current.posts).toHaveLength(20));
+
+    await act(async () => {
+      notifyFeedUpdate();
+    });
+    expect(result.current.posts).toHaveLength(20);
+
+    // Deleted posts go, cached or not.
+    backend.remove("30");
+    await act(async () => {
+      notifyFeedUpdate("30");
+    });
+    await act(async () => {
+      notifyFeedUpdate("17");
+    });
+    expect(idsOf(result.current.posts)).not.toContain(30);
+    expect(idsOf(result.current.posts)).not.toContain(17);
+    expect(result.current.posts).toHaveLength(18);
+  });
+
+  it("stops when the cursor does not advance", async () => {
+    const stuck = (start: number) =>
+      Object.assign(page(start), { nextCursor: "same", hasMore: true });
+    fakeBackend([stuck(1), stuck(11)]);
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+
+    await act(async () => {
+      result.current.loadMore();
+    });
+    await waitFor(() => expect(result.current.hasMore).toBe(false));
+  });
+
+  it("shows the cached row of a fetched post, so a confirming like stays visible", async () => {
+    fakeBackend([page(1), page(11)]);
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.posts).toHaveLength(10));
+
+    mockedGetCachedPostsByIds.mockResolvedValueOnce(
+      new Map([["11", { ...post("11"), has_liked: true, like_count: 1 }]])
+    );
+    await act(async () => {
+      result.current.loadMore();
+    });
+    await waitFor(() => expect(result.current.posts).toHaveLength(20));
+    expect(result.current.posts[10]).toMatchObject({ id: "11", has_liked: true, like_count: 1 });
+  });
+
+  it("puts new posts on top when the first page only arrives through loadMore", async () => {
+    const cached = newestFirst(10);
+    let online = false;
+    mockedGetCachedPosts.mockImplementation(async (limit) =>
+      (online ? newestFirst(15, 15) : cached).slice(0, limit)
+    );
+    mockedFetchAndCachePosts.mockRejectedValueOnce(new Error("offline"));
+    mockedFetchAndCachePosts.mockImplementationOnce(async () => {
+      online = true;
+      return Object.assign(newestFirst(15), { nextCursor: "5", hasMore: true });
+    });
+
+    const { result } = renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    await act(async () => {
+      result.current.loadMore();
+    });
+    await waitFor(() => expect(result.current.posts).toHaveLength(15));
+    expect(idsOf(result.current.posts)).toEqual(idsOf(newestFirst(15, 15)));
+  });
+
+  it("withOlderPosts restores only posts older than the cached window", () => {
+    const failed = { ...post("2"), sync_status: "failed" as const };
+    expect(
+      idsOf(withOlderPosts([post("9"), post("7")], [post("9"), post("8"), post("5"), failed]))
+    ).toEqual([9, 7, 5]);
+    expect(withOlderPosts([], [post("1")])).toEqual([]);
   });
 
   // ── pull-to-refresh failure (#2064) ──────────────────────────────────────
