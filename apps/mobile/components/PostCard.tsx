@@ -4,22 +4,27 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   AccessibilityInfo,
 } from "react-native";
+import {
+  PanGestureHandler,
+  State,
+  type PanGestureHandlerStateChangeEvent,
+} from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { useRouter } from "expo-router";
 
 import { useLike } from "../hooks/useLike";
 import { useTheme } from "../theme/useTheme";
 import { useNetwork } from "../hooks/useNetwork";
-import { useToast } from "../context/ToastContext";
-import { useSubmitTx } from "../hooks/useSubmitTx";
+import { useTip, type TipToken } from "../hooks/useTip";
 import { useWallet } from "../hooks/useWallet";
 import { impact } from "../utils/haptics";
 import { useHapticSettings } from "../hooks/useHapticSettings";
 import { PostCardSkeleton as SharedPostCardSkeleton } from "./skeletons/PostCardSkeleton";
+import { ErrorState } from "./states/ErrorState";
+import { TipModal } from "./TipModal";
 
 export { SharedPostCardSkeleton as PostCardSkeleton };
 
@@ -96,6 +101,17 @@ function normalizePost(props: PostCardProps): { post: Post; timeLabel?: string }
 /** Quick-tip amounts in XLM. */
 const QUICK_TIPS = [0.1, 1, 5];
 
+const QUICK_TIP_TOKEN: TipToken = {
+  symbol: "XLM",
+  name: "Stellar Lumens",
+  address: "XLM",
+  decimals: 7,
+};
+
+/** Horizontal drag, in points, that opens or closes the tip panel. */
+const SWIPE_DISTANCE = 50;
+const TIP_PANEL_WIDTH = 300;
+
 export function PostCard(props: PostCardProps) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -118,10 +134,23 @@ export function PostCard(props: PostCardProps) {
   const { hapticsEnabled } = useHapticSettings();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  // Hooks for tip transaction
-  const { showPending, showSuccess, showError } = useToast();
-  const submitTx = useSubmitTx();
+  // Quick tip: swiping the card left uncovers the panel.
   const { address, connected } = useWallet();
+  const { pending: tipPending, error: tipError, unconfirmed, tip, retry, reset } = useTip();
+  const [tipPanelOpen, setTipPanelOpen] = useState(false);
+  const [customTipOpen, setCustomTipOpen] = useState(false);
+  const [tipAmount, setTipAmount] = useState<number | null>(null);
+
+  const closeTipPanel = useCallback(() => {
+    setTipPanelOpen(false);
+    setTipAmount(null);
+    reset();
+  }, [reset]);
+
+  // A tip belongs to the wallet it was started with.
+  useEffect(() => {
+    closeTipPanel();
+  }, [address, connected, closeTipPanel]);
 
   if ("isLoading" in props && props.isLoading) {
     return <SharedPostCardSkeleton />;
@@ -135,128 +164,49 @@ export function PostCard(props: PostCardProps) {
     void like();
   };
 
-  // Reset swipe state when wallet connection changes
-  useEffect(() => {
-    setIsSwiped(false);
-    setTipSucceeded(false);
-  }, [address, connected]);
-
-  const [isSwiped, setIsSwiped] = useState(false);
-  const [tipAmount, setTipAmount] = useState(0);
-  const [tipInProgress, setTipInProgress] = useState(false);
-  const [tipSucceeded, setTipSucceeded] = useState(false);
-
-  const onSwipeStart = useCallback(() => {
-    setIsSwiped(false);
-  }, []);
-
-  const onSwipeEnd = useCallback((event: { translationX: number }) => {
-    if (event.translationX < -50) {
-      setIsSwiped(true);
-    } else {
-      setIsSwiped(false);
-    }
-  }, []);
-
-  const handleQuickTip = (amount: number) => {
-    setTipAmount(amount);
-    setIsSwiped(false);
+  const handleSwipe = ({ nativeEvent }: PanGestureHandlerStateChangeEvent) => {
+    if (nativeEvent.oldState !== State.ACTIVE || tipPending) return;
+    if (nativeEvent.translationX < -SWIPE_DISTANCE) setTipPanelOpen(true);
+    else if (nativeEvent.translationX > SWIPE_DISTANCE) closeTipPanel();
   };
+
+  const selectTipAmount = (amount: number) => {
+    // Retry repeats the tip that failed, so drop it when the amount changes.
+    if (tipError && !unconfirmed) reset();
+    setTipAmount(amount);
+  };
+
+  const canTip = tipAmount !== null && !tipPending && !isOffline && !unconfirmed;
 
   const handleConfirmTip = async () => {
-    if (tipInProgress || tipSucceeded) return;
-    setTipInProgress(true);
-
-    const amount = tipAmount || 0;
-    if (amount <= 0) {
-      setTipInProgress(false);
-      setIsSwiped(false);
-      return;
-    }
-
-    try {
-      // Use biometric authentication if enabled, otherwise fall back to passphrase
-      const { success } = await biometricAuthenticate();
-      if (!success) {
-        setTipInProgress(false);
-        setIsSwiped(false);
-        return;
-      }
-
-      // Trigger the tip transaction
-      if (!connected || !address) {
-        setTipInProgress(false);
-        setIsSwiped(false);
-        return;
-      }
-
-      const token: TipToken = {
-        symbol: "XLM",
-        name: "Stellar Lumens",
-        address: "XLM",
-        decimals: 7,
-      };
-
-      const hash = await submitTx(`tip:${address}:${post.id}:${token.address}:${amount}`);
-      setTipSucceeded(true);
-      setTipInProgress(false);
-      setIsSwiped(false);
-
-      // Success haptic + brief overlay confirms the amount
-      if (hapticsEnabled) void impact("heavy");
-      showSuccess(`Tip of ${amount} XLM submitted successfully`);
-
-      // Animate row back to rest after a short delay
-      setTimeout(() => setTipSucceeded(false), 2000);
-    } catch (err) {
-      console.error("Tip failed:", err);
-      setTipInProgress(false);
-      setIsSwiped(false);
-    }
+    if (!canTip || tipAmount === null) return;
+    const sent = await tip({ postId: post.id, amount: tipAmount, token: QUICK_TIP_TOKEN });
+    if (sent) closeTipPanel();
   };
 
-  const biometricAuthenticate = async (): Promise<{ success: boolean }> => {
-    try {
-      const isAvailable = true; // Simulates biometric sensor hardware availability
-      if (!isAvailable) {
-        return { success: false };
-      }
-      return { success: true };
-    } catch {
-      return { success: false };
-    }
+  const handleRetryTip = async () => {
+    const sent = await retry();
+    if (sent) closeTipPanel();
   };
-
-  const handleSwipeCancel = useCallback(() => {
-    setTipSucceeded(false);
-    setIsSwiped(false);
-  }, []);
 
   return (
-    <View style={styles.wrapper} onTouchStart={onSwipeStart}>
+    <View
+      style={[
+        styles.wrapper,
+        tipPanelOpen && styles.wrapperWithPanel,
+        tipPanelOpen && tipError ? styles.wrapperWithError : null,
+      ]}
+    >
       <PanGestureHandler
-        onGestureEvent={(event) => {
-          if (event.stateNumber === 1) {
-            const translationX = event.translationX;
-            if (translationX < 0) {
-              setIsSwiped(true);
-            }
-          }
-        }}
-        onEnded={(event) => {
-          if (event.translationX < -50) {
-            setIsSwiped(true);
-          } else {
-            setIsSwiped(false);
-          }
-        }}
-        onBegin={onSwipeStart}
+        activeOffsetX={[-20, 20]}
+        failOffsetY={[-10, 10]}
+        onHandlerStateChange={handleSwipe}
       >
         <Animated.View
-          style={[
-            styles.card,
-            isSwiped && { transform: [{ translateX: -isSwiped * 300 }] },
-          ]}
+          style={[styles.card, tipPanelOpen && { transform: [{ translateX: -TIP_PANEL_WIDTH }] }]}
+          // The open tip panel covers the card, so keep focus out of it.
+          accessibilityElementsHidden={tipPanelOpen}
+          importantForAccessibility={tipPanelOpen ? "no-hide-descendants" : "auto"}
         >
           <View style={styles.header}>
             <Pressable
@@ -284,12 +234,20 @@ export function PostCard(props: PostCardProps) {
             </View>
             <View style={styles.timeContainer}>
               <Text style={styles.time}>{timeLabel ?? formatTimestamp(post.timestamp)}</Text>
-              {post.sync_status === "pending" && <Text style={styles.pendingBadge}>⏳ Syncing</Text>}
+              {post.sync_status === "pending" && (
+                <Text style={styles.pendingBadge}>⏳ Syncing</Text>
+              )}
               {post.sync_status === "failed" && <Text style={styles.failedBadge}>⚠️ Failed</Text>}
             </View>
           </View>
 
-          <Text style={styles.content}>{post.content}</Text>
+          <Pressable
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={`Open post by ${post.username}: ${post.content}`}
+          >
+            <Text style={styles.content}>{post.content}</Text>
+          </Pressable>
 
           <View style={styles.footer}>
             <Pressable
@@ -326,49 +284,96 @@ export function PostCard(props: PostCardProps) {
                 </View>
               </View>
             </Pressable>
-            <Text style={styles.stat}>💰 {post.tip_total.toFixed(2)}</Text>
+            {/* The swipe gesture is not available to screen readers; this is. */}
+            <Pressable
+              onPress={() => setTipPanelOpen(true)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`Tip post, ${post.tip_total.toFixed(2)} XLM received`}
+            >
+              <Text style={styles.stat}>💰 {post.tip_total.toFixed(2)}</Text>
+            </Pressable>
           </View>
           {isOffline && <Text style={styles.offlineHint}>Unavailable while offline</Text>}
         </Animated.View>
-
-        {isSwiped && (
-          <View style={styles.tipPanel}>
-            <View style={styles.tipPanelHeader}>
-              <Text style={styles.tipPanelTitle}>Tip this post</Text>
-              <Pressable style={styles.tipPanelClose} onPress={handleSwipeCancel}>
-                ✕
-              </Pressable>
-            </View>
-            <View style={styles.tipPanelOptions}>
-              {QUICK_TIPS.map((amount) => (
-                <Pressable
-                  key={amount}
-                  style={styles.tipOption}
-                  onPress={() => handleQuickTip(amount)}
-                >
-                  <Text style={styles.tipOptionText}>{amount} XLM</Text>
-                </Pressable>
-              ))}
-              <Pressable
-                style={styles.tipOptionCustom}
-                onPress={() => {
-                  const customAmount = prompt("Enter custom tip amount (XLM):");
-                  if (customAmount && Number(customAmount) > 0) {
-                    handleQuickTip(Number(customAmount));
-                  }
-                }}
-              >
-                <Text style={styles.tipOptionText}>Custom</Text>
-              </Pressable>
-            </View>
-            <View style={styles.tipPanelConfirm}>
-              <Pressable onPress={handleConfirmTip} disabled={tipInProgress}>
-                {tipInProgress ? "Confirming..." : "Tip"}
-              </Pressable>
-            </View>
-          </View>
-        )}
       </PanGestureHandler>
+
+      {tipPanelOpen && (
+        <View style={styles.tipPanel} testID="tip-panel">
+          <View style={styles.tipPanelHeader}>
+            <Text style={styles.tipPanelTitle} accessibilityRole="header">
+              Tip this post
+            </Text>
+            <Pressable
+              onPress={closeTipPanel}
+              disabled={tipPending}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close tip options"
+              accessibilityState={{ disabled: tipPending }}
+            >
+              <Text style={styles.tipPanelClose}>✕</Text>
+            </Pressable>
+          </View>
+          <View style={styles.tipPanelOptions} accessibilityRole="radiogroup">
+            {QUICK_TIPS.map((amount) => (
+              <Pressable
+                key={amount}
+                style={[styles.tipOption, amount === tipAmount && styles.tipOptionSelected]}
+                onPress={() => selectTipAmount(amount)}
+                disabled={tipPending}
+                accessibilityRole="radio"
+                accessibilityLabel={`Tip ${amount} XLM`}
+                accessibilityState={{ checked: amount === tipAmount, disabled: tipPending }}
+              >
+                <Text style={styles.tipOptionText}>{amount} XLM</Text>
+              </Pressable>
+            ))}
+            <Pressable
+              style={styles.tipOption}
+              onPress={() => {
+                closeTipPanel();
+                setCustomTipOpen(true);
+              }}
+              disabled={tipPending}
+              accessibilityRole="button"
+              accessibilityLabel="Enter a custom tip amount"
+              accessibilityState={{ disabled: tipPending }}
+            >
+              <Text style={styles.tipOptionText}>Custom</Text>
+            </Pressable>
+          </View>
+          {tipError ? (
+            <ErrorState
+              variant="inline"
+              message={tipError}
+              onRetry={unconfirmed ? undefined : () => void handleRetryTip()}
+              retryAccessibilityLabel="Retry sending tip"
+              testID="quick-tip-error"
+            />
+          ) : null}
+          <Pressable
+            style={[styles.tipPanelConfirm, !canTip && styles.tipPanelConfirmDisabled]}
+            onPress={() => void handleConfirmTip()}
+            disabled={!canTip}
+            accessibilityRole="button"
+            accessibilityLabel={tipAmount === null ? "Send tip" : `Send ${tipAmount} XLM tip`}
+            accessibilityHint={tipAmount === null ? "Choose an amount first" : undefined}
+            accessibilityState={{ disabled: !canTip, busy: tipPending }}
+          >
+            <Text style={styles.tipPanelConfirmText}>{tipPending ? "Confirming..." : "Tip"}</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {customTipOpen && (
+        <TipModal
+          visible
+          postId={post.id}
+          authorName={post.username}
+          onClose={() => setCustomTipOpen(false)}
+        />
+      )}
     </View>
   );
 }
@@ -377,6 +382,13 @@ function createStyles(theme: ReturnType<typeof useTheme>["theme"]) {
   return StyleSheet.create({
     wrapper: {
       overflow: "hidden",
+    },
+    // The panel overlays the card, so a short post must grow to fit it.
+    wrapperWithPanel: {
+      minHeight: 200,
+    },
+    wrapperWithError: {
+      minHeight: 330,
     },
     card: {
       backgroundColor: theme.colors.surface.surface1,
@@ -525,7 +537,7 @@ function createStyles(theme: ReturnType<typeof useTheme>["theme"]) {
       top: 0,
       right: 0,
       bottom: 0,
-      width: 300,
+      width: TIP_PANEL_WIDTH,
       backgroundColor: theme.colors.surface.surface2,
       borderLeftWidth: 1,
       borderLeftColor: theme.colors.surface.border,
@@ -538,6 +550,7 @@ function createStyles(theme: ReturnType<typeof useTheme>["theme"]) {
       marginBottom: 16,
     },
     tipPanelTitle: {
+      color: theme.colors.text.primary,
       fontSize: 18,
       fontWeight: "600",
     },
@@ -555,25 +568,24 @@ function createStyles(theme: ReturnType<typeof useTheme>["theme"]) {
       backgroundColor: theme.colors.surface.surface1,
       borderRadius: 20,
       minWidth: 50,
-      textAlign: "center",
+      borderWidth: 1,
+      borderColor: "transparent",
+    },
+    tipOptionSelected: {
+      borderColor: theme.colors.brand.primary,
     },
     tipOptionText: {
       color: theme.colors.text.primary,
       fontSize: 12,
-    },
-    tipOptionCustom: {
-      paddingVertical: 6,
-      paddingHorizontal: 12,
-      backgroundColor: theme.colors.surface.surface1,
-      borderRadius: 20,
-      minWidth: 50,
-      textAlign: "center",
     },
     tipPanelConfirm: {
       marginTop: 16,
       paddingVertical: 8,
       backgroundColor: theme.colors.brand.primary,
       borderRadius: 8,
+    },
+    tipPanelConfirmDisabled: {
+      opacity: 0.55,
     },
     tipPanelConfirmText: {
       color: "white",

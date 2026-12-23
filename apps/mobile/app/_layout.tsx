@@ -1,6 +1,8 @@
 import { Home } from "lucide-react-native";
 import { Stack, useRouter } from "expo-router";
 import { useEffect } from "react";
+import { Linking, StyleSheet } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { ColorValue, Pressable } from "react-native";
 
 import { isPushEnabled } from "../notifications/featureFlag";
@@ -158,16 +160,24 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <I18nProvider>
-        <NetworkProvider>
-          <WalletProvider>
-            <ToastProvider>
-              <RootNavigator />
-            </ToastProvider>
-          </WalletProvider>
-        </NetworkProvider>
-      </I18nProvider>
-    </ThemeProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <ThemeProvider>
+        <I18nProvider>
+          <NetworkProvider>
+            <WalletProvider>
+              <ToastProvider>
+                <RootNavigator />
+              </ToastProvider>
+            </WalletProvider>
+          </NetworkProvider>
+        </I18nProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+});

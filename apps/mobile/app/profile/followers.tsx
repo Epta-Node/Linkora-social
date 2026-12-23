@@ -1,7 +1,8 @@
 import React, { useMemo } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
+import { ErrorState } from "../../components/states/ErrorState";
 import { UserListItem } from "../../components/UserListItem";
 import { useFollowers, type FollowUser } from "../../hooks/useFollowers";
 import { useTheme } from "../../theme/useTheme";
@@ -21,13 +22,17 @@ export default function FollowersScreen() {
     () => (user: FollowUser) => {
       router.push(`/profile/${user.address}` as Parameters<typeof router.push>[0]);
     },
-    [router],
+    [router]
   );
 
   if (loading && users.length === 0) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color={theme.colors.brand.primary} />
+        <ActivityIndicator
+          size="large"
+          color={theme.colors.brand.primary}
+          accessibilityLabel="Loading followers"
+        />
       </View>
     );
   }
@@ -35,15 +40,11 @@ export default function FollowersScreen() {
   if (error) {
     return (
       <View style={styles.centered}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Pressable
-          style={styles.retryButton}
-          onPress={refresh}
-          accessibilityRole="button"
-          accessibilityLabel="Retry loading followers"
-        >
-          <Text style={styles.retryText}>Try again</Text>
-        </Pressable>
+        <ErrorState
+          message={error}
+          onRetry={refresh}
+          retryAccessibilityLabel="Retry loading followers"
+        />
       </View>
     );
   }
@@ -61,9 +62,7 @@ export default function FollowersScreen() {
     <FlatList
       data={users}
       keyExtractor={(item) => item.address}
-      renderItem={({ item }) => (
-        <UserListItem user={item} onPress={handleUserPress} />
-      )}
+      renderItem={({ item }) => <UserListItem user={item} onPress={handleUserPress} />}
       onEndReached={loadMore}
       onEndReachedThreshold={0.5}
       onRefresh={refresh}
@@ -94,22 +93,6 @@ function createStyles(theme: ReturnType<typeof useTheme>["theme"]) {
       justifyContent: "center",
       paddingHorizontal: 24,
       gap: 12,
-    },
-    errorText: {
-      color: theme.colors.semantic.error,
-      fontSize: 14,
-      textAlign: "center",
-    },
-    retryButton: {
-      borderRadius: theme.radius.full,
-      backgroundColor: theme.colors.brand.primary,
-      paddingHorizontal: 20,
-      paddingVertical: 10,
-    },
-    retryText: {
-      color: theme.colors.text.onBrand,
-      fontSize: 14,
-      fontWeight: "700",
     },
     emptyTitle: {
       color: theme.colors.text.primary,

@@ -3,7 +3,13 @@
  * CI runs over every screen and component.
  */
 import path from "path";
-import { contrastRatio, findInaccessibleTouchables, meetsWcagAA, relativeLuminance } from "../a11y";
+import {
+  contrastRatio,
+  findInaccessibleTouchables,
+  getFocusOrder,
+  meetsWcagAA,
+  relativeLuminance,
+} from "../a11y";
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 const { auditFile, collectFiles } = require("../../scripts/a11y-lint.js") as {
@@ -67,6 +73,60 @@ describe("findInaccessibleTouchables", () => {
   it("ignores elements hidden from assistive tech", () => {
     const tree = { type: "View", props: { onClick: press, accessible: false }, children: [] };
     expect(findInaccessibleTouchables(tree)).toEqual([]);
+  });
+});
+
+describe("getFocusOrder", () => {
+  const press = () => undefined;
+  const button = (label: string) => ({
+    type: "View",
+    props: { onClick: press, accessibilityLabel: label, accessibilityRole: "button" },
+    children: [],
+  });
+
+  it("lists interactive elements by name in render order", () => {
+    const tree = {
+      type: "View",
+      props: {},
+      children: [
+        {
+          type: "TextInput",
+          props: { onChangeText: press, accessibilityLabel: "A" },
+          children: [],
+        },
+        { type: "View", props: {}, children: [button("B")] },
+        {
+          type: "View",
+          props: { onClick: press },
+          children: [{ type: "Text", props: {}, children: ["C"] }],
+        },
+      ],
+    };
+    expect(getFocusOrder(tree)).toEqual(["A", "B", "C"]);
+  });
+
+  it("skips subtrees hidden from assistive tech", () => {
+    const tree = {
+      type: "View",
+      props: {},
+      children: [
+        { type: "View", props: { accessibilityElementsHidden: true }, children: [button("A")] },
+        button("B"),
+      ],
+    };
+    expect(getFocusOrder(tree)).toEqual(["B"]);
+  });
+});
+
+describe("a11y matchers (jest.setup.ts)", () => {
+  const bare = { type: "View", props: { onClick: () => undefined }, children: [] };
+
+  it("fails with the violations it found", () => {
+    expect(() => expect(bare).toHaveNoA11yViolations()).toThrow(/without a label or role/);
+  });
+
+  it("fails when the focus order differs", () => {
+    expect(() => expect(bare).toHaveFocusOrder(["Send"])).toThrow(/Expected/);
   });
 });
 

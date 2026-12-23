@@ -1,5 +1,6 @@
 // Jest setup for React Native testing
 import "react-native-gesture-handler/jestSetup";
+import { findInaccessibleTouchables, getFocusOrder, type A11yNode } from "./utils/a11y";
 
 // react-native-reanimated v4's own mock.js pulls in react-native-worklets' real
 // native-module bootstrap, which throws outside a device/simulator. Stub both
@@ -114,6 +115,37 @@ jest.mock(
     )
 );
 
+// Native modules without a Jest build. SQLite gets the in-memory fake.
+jest.mock("react-native-webview", () => ({ WebView: () => null }));
+jest.mock("expo-sqlite", () => ({
+  openDatabaseSync: () => jest.requireActual("./jest.sqlite-fake").createFakeDb(),
+}));
+
+// Expo's ReadableStream polyfill does not work with Node's Request. axios probes
+// the pair on import, and the unhandled rejection can kill the Jest process.
+Object.defineProperty(globalThis, "ReadableStream", {
+  configurable: true,
+  writable: true,
+  value: jest.requireActual("node:stream/web").ReadableStream,
+});
+
+// React Native always has a WebSocket, but Node 20 does not. Only the state
+// constants are needed: no test should open a real connection.
+Object.defineProperty(globalThis, "WebSocket", {
+  configurable: true,
+  writable: true,
+  value: class {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+
+    constructor() {
+      throw new Error("Tests must mock WebSocket before opening a connection");
+    }
+  },
+});
+
 // Global test timeout
 jest.setTimeout(10000);
 
@@ -164,3 +196,24 @@ jest.mock(
   }),
   { virtual: true }
 );
+
+// Accessibility assertions, available in every suite (types/jest-a11y.d.ts).
+expect.extend({
+  toHaveNoA11yViolations(root: A11yNode) {
+    const violations = findInaccessibleTouchables(root);
+    return {
+      pass: violations.length === 0,
+      message: () =>
+        violations.length === 0
+          ? "Expected unlabelled interactive elements, but found none"
+          : `Found interactive elements without a label or role:\n${this.utils.printReceived(violations)}`,
+    };
+  },
+  toHaveFocusOrder(root: A11yNode, expected: string[]) {
+    const order = getFocusOrder(root);
+    return {
+      pass: this.equals(order, expected),
+      message: () => this.utils.printDiffOrStringify(expected, order, "Expected", "Received", true),
+    };
+  },
+});

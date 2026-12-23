@@ -11,23 +11,34 @@ import { findInaccessibleTouchables } from "../../utils/a11y";
 
 const mockReset = jest.fn();
 const mockTip = jest.fn();
+const mockRetry = jest.fn();
 let mockPending = false;
+let mockError: string | null = null;
+let mockUnconfirmed = false;
 
 jest.mock("../../hooks/useTip", () => ({
   useTip: () => ({
     pending: mockPending,
     status: "idle",
-    error: null,
+    error: mockError,
     result: null,
     estimateProtocolFee: (amount: number) => amount * 0.01,
     tip: mockTip,
+    retry: mockRetry,
+    unconfirmed: mockUnconfirmed,
     reset: mockReset,
   }),
+}));
+
+jest.mock("../../hooks/useNetwork", () => ({
+  useNetwork: () => ({ isOffline: false }),
 }));
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockPending = false;
+  mockError = null;
+  mockUnconfirmed = false;
 });
 
 describe("TipModal", () => {
@@ -91,6 +102,35 @@ describe("TipModal", () => {
         token: expect.objectContaining({ symbol: "XLM" }),
       })
     );
+  });
+
+  it("retries a failed tip from the shared error view (#2071)", () => {
+    mockError = "We couldn't send your tip. Please try again.";
+    render(<TipModal visible postId={7} authorName="alice" onClose={jest.fn()} />);
+
+    expect(screen.getByTestId("tip-error")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Retry sending tip" }));
+    expect(mockRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the failed tip when the amount is edited (#2071)", () => {
+    mockError = "We couldn't send your tip. Please try again.";
+    render(<TipModal visible postId={7} authorName="alice" onClose={jest.fn()} />);
+
+    fireEvent.changeText(screen.getByLabelText("Tip amount"), "9");
+    expect(mockReset).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let an unconfirmed tip be sent again (#2071)", () => {
+    mockError = "Your tip was sent, but we couldn't confirm it.";
+    mockUnconfirmed = true;
+    render(<TipModal visible postId={7} authorName="alice" onClose={jest.fn()} />);
+
+    fireEvent.changeText(screen.getByLabelText("Tip amount"), "5");
+    fireEvent.press(screen.getByRole("button", { name: "Confirm tip" }));
+    expect(screen.queryByRole("button", { name: "Retry sending tip" })).toBeNull();
+    expect(mockTip).not.toHaveBeenCalled();
+    expect(mockReset).not.toHaveBeenCalled();
   });
 
   it("has no unlabelled interactive elements", () => {

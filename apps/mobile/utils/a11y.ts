@@ -113,3 +113,46 @@ export function findInaccessibleTouchables(root: A11yNode): A11yViolation[] {
   visit(root);
   return violations;
 }
+
+function isHidden(props: Record<string, unknown>): boolean {
+  return (
+    props.accessibilityElementsHidden === true ||
+    props.importantForAccessibility === "no-hide-descendants"
+  );
+}
+
+function textOf(node: A11yNode | string): string {
+  if (typeof node === "string") return node;
+  return node.children.map(textOf).join("");
+}
+
+/**
+ * The names a screen reader announces while swiping through the interactive
+ * elements of a rendered tree, in order. React Native focuses elements in
+ * render order, so this is what the focus-order tests assert on.
+ */
+export function getFocusOrder(root: A11yNode): string[] {
+  const names: string[] = [];
+
+  const visit = (node: A11yNode | string) => {
+    if (typeof node === "string") return;
+    const { props } = node;
+    if (typeof node.type === "string") {
+      if (isHidden(props)) return;
+      const interactive =
+        props.accessible !== false &&
+        (typeof props.onClick === "function" ||
+          typeof props.onResponderRelease === "function" ||
+          typeof props.onChangeText === "function");
+      if (interactive) {
+        const label = props.accessibilityLabel ?? props["aria-label"];
+        names.push(typeof label === "string" ? label : textOf(node));
+        return;
+      }
+    }
+    node.children.forEach(visit);
+  };
+
+  visit(root);
+  return names;
+}

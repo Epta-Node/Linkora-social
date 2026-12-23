@@ -160,6 +160,13 @@ export default function CreatePostScreen() {
             accessibilityHint={`Maximum ${POST_CONTENT_FALLBACK_MAX_BYTES} bytes`}
           />
 
+          {/* Over-limit error: before the footer, so it is read before Publish */}
+          {overLimit && (
+            <Text style={styles.errorMsg} accessibilityRole="alert">
+              {postContentTooLongMessage(POST_CONTENT_FALLBACK_MAX_BYTES, contentBytes)}
+            </Text>
+          )}
+
           {/* Footer: counter + submit */}
           <View style={styles.footer}>
             {/* Character counter */}
@@ -189,13 +196,6 @@ export default function CreatePostScreen() {
             </TouchableOpacity>
           </View>
           {isOffline && <Text style={styles.offlineHint}>Unavailable while offline</Text>}
-
-          {/* Over-limit error */}
-          {overLimit && (
-            <Text style={styles.errorMsg} accessibilityRole="alert">
-              {postContentTooLongMessage(POST_CONTENT_FALLBACK_MAX_BYTES, contentBytes)}
-            </Text>
-          )}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

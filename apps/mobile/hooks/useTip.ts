@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { useToast } from "../context/ToastContext";
 import { useWallet } from "./useWallet";
 import { useSubmitTx } from "./useSubmitTx";
 import { impact } from "../utils/haptics";
+import { isTransactionUnconfirmed, logNetworkError } from "../utils/networkErrors";
 import { useNetwork } from "./useNetwork";
 
 export type TipStatus = "idle" | "pending" | "success" | "error";
@@ -35,10 +36,21 @@ export interface UseTipResult {
   result: TipResult | null;
   estimateProtocolFee: (amount: number) => number;
   tip: (options: SubmitTipOptions) => Promise<boolean>;
+  /** Submits the tip that failed again, with the same post, amount and token. */
+  retry: () => Promise<boolean>;
+  /**
+   * True when the failed tip may already be on-chain. Repeating it could pay
+   * twice, so callers must not offer a retry.
+   */
+  unconfirmed: boolean;
   reset: () => void;
 }
 
 const PROTOCOL_FEE_BPS = 100;
+
+const TIP_FAILED_MESSAGE = "We couldn't send your tip. Please try again.";
+const TIP_UNCONFIRMED_MESSAGE =
+  "Your tip was sent, but we couldn't confirm it. Check your wallet activity before tipping again.";
 
 export function useTip(): UseTipResult {
   const { address, connected } = useWallet();
@@ -48,6 +60,8 @@ export function useTip(): UseTipResult {
   const [status, setStatus] = useState<TipStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TipResult | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const lastRequestRef = useRef<SubmitTipOptions | null>(null);
 
   const estimateProtocolFee = useCallback((amount: number) => {
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -61,6 +75,8 @@ export function useTip(): UseTipResult {
     setStatus("idle");
     setError(null);
     setResult(null);
+    setUnconfirmed(false);
+    lastRequestRef.current = null;
   }, []);
 
   const tip = useCallback(
@@ -68,6 +84,9 @@ export function useTip(): UseTipResult {
       if (status === "pending") {
         return false;
       }
+
+      lastRequestRef.current = { postId, amount, token };
+      setUnconfirmed(false);
 
       if (isOffline) {
         const message =
@@ -111,8 +130,11 @@ export function useTip(): UseTipResult {
         showSuccess(hash);
         return true;
       } catch (err) {
+        logNetworkError(err, { operation: "tip.submit", postId, amount, token: token.symbol });
         await impact("heavy");
-        const message = err instanceof Error ? err.message : "Failed to submit tip.";
+        const mayBeOnChain = isTransactionUnconfirmed(err);
+        const message = mayBeOnChain ? TIP_UNCONFIRMED_MESSAGE : TIP_FAILED_MESSAGE;
+        setUnconfirmed(mayBeOnChain);
         setStatus("error");
         setError(message);
         showError(message);
@@ -132,6 +154,11 @@ export function useTip(): UseTipResult {
     ]
   );
 
+  const retry = useCallback(async (): Promise<boolean> => {
+    if (!lastRequestRef.current || unconfirmed) return false;
+    return tip(lastRequestRef.current);
+  }, [tip, unconfirmed]);
+
   const pending = status === "pending";
 
   return useMemo(
@@ -142,9 +169,11 @@ export function useTip(): UseTipResult {
       result,
       estimateProtocolFee,
       tip,
+      retry,
+      unconfirmed,
       reset,
     }),
-    [error, estimateProtocolFee, pending, reset, result, status, tip]
+    [error, estimateProtocolFee, pending, reset, result, retry, status, tip, unconfirmed]
   );
 }
 

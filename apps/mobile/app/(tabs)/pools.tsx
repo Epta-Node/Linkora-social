@@ -5,6 +5,7 @@ import { PoolCard } from "../../components/PoolCard";
 import { PoolCardSkeleton } from "../../components/skeletons/PoolCardSkeleton";
 import { usePools } from "../../hooks/usePools";
 import { EmptyState } from "../../components/states/EmptyState";
+import { ErrorState } from "../../components/states/ErrorState";
 import { poolDetailRoute } from "../../utils/poolCatalog";
 import { useI18n } from "../../i18n";
 
@@ -43,17 +44,12 @@ export default function PoolsScreen() {
           <Text style={styles.title}>{t("pools.title")}</Text>
           <Text style={styles.subtitle}>{t("pools.subtitle")}</Text>
         </View>
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity
-            style={styles.retryButton}
-            onPress={refresh}
-            accessibilityRole="button"
-            accessibilityLabel={t("pools.retryLoading")}
-          >
-            <Text style={styles.retryButtonText}>{t("common.retry")}</Text>
-          </TouchableOpacity>
-        </View>
+        <ErrorState
+          message={error}
+          onRetry={refresh}
+          retryLabel={t("common.retry")}
+          retryAccessibilityLabel={t("pools.retryLoading")}
+        />
       </View>
     );
   }
@@ -145,29 +141,6 @@ const styles = StyleSheet.create({
   listContainer: {
     paddingHorizontal: 16,
     gap: 8,
-  },
-  errorContainer: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 24,
-  },
-  errorText: {
-    color: "#fca5a5",
-    fontSize: 14,
-    marginBottom: 16,
-    textAlign: "center",
-  },
-  retryButton: {
-    backgroundColor: "#6366f1",
-    borderRadius: 8,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-  },
-  retryButtonText: {
-    color: "#fff",
-    fontSize: 14,
-    fontWeight: "600",
   },
   noticeContainer: {
     flexDirection: "row",

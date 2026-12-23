@@ -46,6 +46,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   and deprecations; the versioning and deprecation policy is in
   `docs/mini-apps/BRIDGE_VERSIONING.md` (#2098)
 - Docs: review checklist template for submitted mini apps (#2097)
+- Mobile: network screens and tips share one error view whose retry repeats the
+  failed request, and failures are logged once with their context (#2071)
+- Mobile: `toHaveNoA11yViolations()` and `toHaveFocusOrder()` Jest matchers, and
+  labels for the tip panel, message input and loading spinners (#2072)
+- Mobile: tests for post cards, empty states and the network hooks; CI runs the
+  suite in its own job, so a lint or type error no longer skips it (#2073)
 
 ### Fixed
 
@@ -55,6 +61,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Web: the copied post link pointed at `/post/<id>`, which had no page; it now
   redirects to `/posts/<id>`, so the same link opens the post on the web and in
   the mobile app (#2057)
+- Mobile: the tip sheet did not compile and the post card could not render; a tip
+  whose outcome is unknown can no longer be sent twice (#2071)
+- Mobile: a syntax error in `utils/biometric-signer.ts`; a transaction that fails
+  when biometrics are unavailable and optional now returns an error (#2073)
 
 ---
 

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 
 import { getIndexerBaseUrl } from "../utils/indexerConfig";
+import { logNetworkError } from "../utils/networkErrors";
 import {
   formatPoolBalance,
   getPoolCatalogEntry,
@@ -98,7 +99,8 @@ export function usePools(): UsePoolsReturn {
             };
           })
       );
-    } catch {
+    } catch (err) {
+      logNetworkError(err, { operation: "pools.load" });
       // Keep the pool list navigable offline; `error` tells the tab the
       // balances it is showing are not live.
       setPools(catalogPools());

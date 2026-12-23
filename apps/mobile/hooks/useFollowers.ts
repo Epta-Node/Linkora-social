@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 
+import { logNetworkError } from "../utils/networkErrors";
+
 const PAGE_SIZE = 50;
 
 export interface FollowUser {
@@ -10,7 +12,7 @@ export interface FollowUser {
 async function fetchFollowersPage(
   address: string,
   offset: number,
-  limit: number,
+  limit: number
 ): Promise<FollowUser[]> {
   const ALL_FOLLOWERS: FollowUser[] = [
     { address: "GABCD1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ", username: "stellar_dev" },
@@ -60,14 +62,15 @@ export function useFollowers(address: string): UseFollowersReturn {
         setUsers((prev) => (replace ? fetched : [...prev, ...fetched]));
         setHasMore(fetched.length >= PAGE_SIZE);
         offsetRef.current = offset + fetched.length;
-      } catch {
+      } catch (err) {
+        logNetworkError(err, { operation: "followers.load", address, offset });
         setError("Failed to load followers. Please try again.");
       } finally {
         setLoading(false);
         loadingRef.current = false;
       }
     },
-    [address],
+    [address]
   );
 
   useEffect(() => {

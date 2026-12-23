@@ -7,6 +7,7 @@ import { useNetwork } from "../hooks/useNetwork";
 import { impact } from "../utils/haptics";
 import { useHapticSettings } from "../hooks/useHapticSettings";
 import { BottomSheet, SheetTextInput } from "./BottomSheet";
+import { ErrorState } from "./states/ErrorState";
 
 const DEFAULT_TOKEN: TipToken = {
   symbol: "XLM",
@@ -48,7 +49,8 @@ export function TipModal({ visible, postId, authorName, onClose }: TipModalProps
   const [amount, setAmount] = useState("");
   const [selectedToken, setSelectedToken] = useState<TipToken>(DEFAULT_TOKEN);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const { pending, status, error, result, estimateProtocolFee, tip, reset } = useTip();
+  const { pending, status, error, result, unconfirmed, estimateProtocolFee, tip, retry, reset } =
+    useTip();
   const { hapticsEnabled } = useHapticSettings();
 
   // ImpactFeedbackStyle.Rigid on contract / network error — gated by user setting.
@@ -61,7 +63,14 @@ export function TipModal({ visible, postId, authorName, onClose }: TipModalProps
   const parsedAmount = parseAmount(amount);
   const protocolFee = estimateProtocolFee(parsedAmount);
   const creatorAmount = Math.max(0, parsedAmount - protocolFee);
-  const canSubmit = !pending && !isOffline && Number.isFinite(parsedAmount) && parsedAmount > 0;
+  // An unconfirmed tip may already be on-chain, so it must not be sent again.
+  const canSubmit =
+    !pending && !isOffline && !unconfirmed && Number.isFinite(parsedAmount) && parsedAmount > 0;
+
+  // Retry repeats the tip that failed, so drop it once the user edits the form.
+  const clearFailedTip = () => {
+    if (error && !unconfirmed) reset();
+  };
 
   const handleClose = () => {
     reset();
@@ -102,7 +111,6 @@ export function TipModal({ visible, postId, authorName, onClose }: TipModalProps
             Tipping @{authorName} on post #{postId}
           </Text>
         </View>
-        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close tip sheet"
@@ -124,7 +132,10 @@ export function TipModal({ visible, postId, authorName, onClose }: TipModalProps
               accessibilityRole="radio"
               accessibilityLabel={`Tip with ${token.name} (${token.symbol})`}
               accessibilityState={{ checked: selected, selected }}
-              onPress={() => setSelectedToken(token)}
+              onPress={() => {
+                clearFailedTip();
+                setSelectedToken(token);
+              }}
               style={[styles.tokenButton, selected && styles.tokenButtonSelected]}
             >
               <Text style={[styles.tokenSymbol, selected && styles.tokenSymbolSelected]}>
@@ -142,7 +153,10 @@ export function TipModal({ visible, postId, authorName, onClose }: TipModalProps
           accessibilityLabel="Tip amount"
           keyboardType="decimal-pad"
           value={amount}
-          onChangeText={setAmount}
+          onChangeText={(value) => {
+            clearFailedTip();
+            setAmount(value);
+          }}
           editable={!pending}
           placeholder="0.00"
           placeholderTextColor={theme.colors.text.disabled}
@@ -151,8 +165,15 @@ export function TipModal({ visible, postId, authorName, onClose }: TipModalProps
         <Text style={styles.inputToken}>{selectedToken.symbol}</Text>
       </View>
 
-      {validationError || error ? (
-        <Text style={styles.errorText}>{validationError ?? error}</Text>
+      {validationError ? <Text style={styles.errorText}>{validationError}</Text> : null}
+      {error && !validationError ? (
+        <ErrorState
+          variant="inline"
+          message={error}
+          onRetry={unconfirmed ? undefined : () => void retry()}
+          retryAccessibilityLabel="Retry sending tip"
+          testID="tip-error"
+        />
       ) : null}
 
       <View style={styles.feeBox}>

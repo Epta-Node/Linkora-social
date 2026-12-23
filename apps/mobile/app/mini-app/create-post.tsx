@@ -73,6 +73,7 @@ export default function CreatePostScreen() {
         <TextInput
           style={styles.input}
           placeholder="What's on your mind?"
+          accessibilityLabel="Post content"
           placeholderTextColor="#64748b"
           value={content}
           onChangeText={setContent}

@@ -401,6 +401,11 @@ export function createFakeDb() {
         return;
       }
 
+      if (sql.trim() === "DELETE FROM cached_posts") {
+        cachedPosts.clear();
+        return;
+      }
+
       throw new Error(`sqliteFake: unhandled runAsync statement: ${sql}`);
     }),
 

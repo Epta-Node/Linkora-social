@@ -4,11 +4,14 @@ on:
   pull_request:
     paths:
       - "apps/mobile/**"
+      # The app and its tests compile these packages from source.
+      - "packages/sdk/**"
+      - "packages/types/**"
       - ".github/workflows/mobile-check.yml"
 
 jobs:
   mobile-check:
-    name: Type Check & Tests
+    name: Accessibility & Type Check
     runs-on: ubuntu-latest
 
     steps:
@@ -36,8 +39,28 @@ jobs:
         working-directory: apps/mobile
         run: pnpm exec tsc --noEmit
 
+  # Its own job, so a lint or type error cannot skip the tests.
+  mobile-tests:
+    name: Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Jest test suite
         working-directory: apps/mobile
-        run: pnpm exec jest --forceExit --passWithNoTests
+        run: pnpm exec jest --forceExit
         env:
           CI: true

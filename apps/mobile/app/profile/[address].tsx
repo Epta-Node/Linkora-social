@@ -1,3 +1,5 @@
+import React, { useCallback, useMemo, useState } from "react";
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -109,6 +111,7 @@ function ProfileDetail({ address }: { address: string | undefined }) {
     posts: userPosts,
     error: postsError,
     refresh: refreshPosts,
+    retry: retryPosts,
     loadMore,
   } = useAuthorPosts(address);
 
@@ -127,7 +130,11 @@ function ProfileDetail({ address }: { address: string | undefined }) {
   if (loading) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color={theme.colors.brand.primary} />
+        <ActivityIndicator
+          size="large"
+          color={theme.colors.brand.primary}
+          accessibilityLabel="Loading profile"
+        />
       </View>
     );
   }
@@ -135,15 +142,12 @@ function ProfileDetail({ address }: { address: string | undefined }) {
   if (error) {
     return (
       <View style={styles.centered}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Pressable
-          onPress={refresh}
-          style={styles.retryButton}
-          accessibilityRole="button"
-          accessibilityLabel="Retry loading profile"
-        >
-          <Text style={styles.retryText}>Retry</Text>
-        </Pressable>
+        <ErrorState
+          message={error}
+          onRetry={refresh}
+          retryAccessibilityLabel="Retry loading profile"
+          testID="profile-error"
+        />
       </View>
     );
   }
@@ -198,7 +202,7 @@ function ProfileDetail({ address }: { address: string | undefined }) {
           postsError ? (
             <ErrorState
               message={postsError}
-              onRetry={refreshPosts}
+              onRetry={retryPosts}
               retryLabel="Try loading posts again"
             />
           ) : (
@@ -212,19 +216,13 @@ function ProfileDetail({ address }: { address: string | undefined }) {
         // A later page that fails to load must not look like the end of the list.
         ListFooterComponent={
           postsError && userPosts.length > 0 ? (
-            <View style={styles.postsErrorRow}>
-              <Text style={styles.postsErrorText} accessibilityRole="alert">
-                {postsError}
-              </Text>
-              <Pressable
-                onPress={refreshPosts}
-                style={styles.retryButton}
-                accessibilityRole="button"
-                accessibilityLabel="Try loading posts again"
-              >
-                <Text style={styles.retryText}>Retry</Text>
-              </Pressable>
-            </View>
+            <ErrorState
+              variant="inline"
+              message={postsError}
+              onRetry={retryPosts}
+              retryAccessibilityLabel="Try loading posts again"
+              testID="profile-posts-error"
+            />
           ) : null
         }
       />
@@ -244,36 +242,9 @@ function createStyles(theme: ReturnType<typeof useTheme>["theme"]) {
       justifyContent: "center",
       backgroundColor: theme.colors.surface.background,
     },
-    errorText: {
-      color: theme.colors.semantic.error,
-    },
-    retryButton: {
-      marginTop: 12,
-      backgroundColor: theme.colors.brand.primary,
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-      borderRadius: theme.radius.full,
-    },
-    retryText: {
-      color: theme.colors.text.onBrand,
-      fontWeight: "700",
-    },
     list: {
       paddingBottom: 48,
       backgroundColor: theme.colors.surface.background,
-    },
-    postsErrorRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 12,
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-    },
-    postsErrorText: {
-      flex: 1,
-      color: theme.colors.semantic.error,
-      fontSize: 13,
     },
   });
 }
