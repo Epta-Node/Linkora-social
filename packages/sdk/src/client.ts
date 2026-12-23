@@ -202,32 +202,100 @@ function ensureMaxBytes(value: Uint8Array, fieldName: string, maxBytes: number =
   }
 }
 
-/** Configuration for {@link LinkoraClient}. */
+/**
+ * Configuration for {@link LinkoraClient}.
+ *
+ * @example
+ * ```ts
+ * import type { ClientConfig } from "linkora-sdk";
+ *
+ * const config: ClientConfig = {
+ *   contractId: "C...YOUR_CONTRACT_ID...",
+ *   rpcUrl: "https://soroban-testnet.stellar.org",
+ *   networkPassphrase: "Test SDF Network ; September 2015",
+ *   timeoutMs: 30_000,
+ *   allowHttp: false,
+ *   // tokenFactoryId: "C...TOKEN_FACTORY_ID...",
+ *   // multicallContractId: "C...MULTICALL_CONTRACT_ID...",
+ *   // horizonUrl: "https://horizon-testnet.stellar.org",
+ *   // healthCheck: { autoStart: true },
+ *   // retryPolicy: { maxAttempts: 3 },
+ * };
+ * ```
+ */
 export interface ClientConfig {
+  /**
+   * Soroban contract ID for the deployed Linkora contract.
+   * Required. Format: Stellar contract address (`C...`).
+   */
   contractId: string;
+
+  /**
+   * Soroban RPC endpoint URL used for simulations, reads, and transaction submission.
+   * Required. Use an `https://` URL for remote endpoints.
+   * Example: `"https://soroban-testnet.stellar.org"`.
+   */
   rpcUrl: string;
+
+  /**
+   * Stellar network passphrase used to build/sign transactions.
+   * Optional. Default: `"Test SDF Network ; September 2015"` (testnet).
+   * Mainnet example: `"Public Global Stellar Network ; September 2015"`.
+   */
   networkPassphrase?: string;
-  /** Contract ID of the token factory contract */
+
+  /**
+   * Contract ID of the token factory contract.
+   * Optional. Default: `undefined` (token-factory operations are unavailable until set).
+   * Format: Stellar contract address (`C...`).
+   */
   tokenFactoryId?: string;
-  /** Contract ID of the `LinkoraMulticall` contract, needed for {@link LinkoraClient.batch}. */
+
+  /**
+   * Contract ID of the `LinkoraMulticall` contract, needed for {@link LinkoraClient.batch}.
+   * Optional. Default: `undefined` (batch/multicall helpers requiring it will throw if missing).
+   * Format: Stellar contract address (`C...`).
+   */
   multicallContractId?: string;
-  /** Connection health-check options */
+
+  /**
+   * Connection health-check options.
+   * Optional. Default: disabled unless configured.
+   * Set `autoStart: true` to begin periodic health checks immediately after construction.
+   */
   healthCheck?: HealthCheckConfig & { autoStart?: boolean };
-  /** Timeout in ms for HTTP requests (default 30 000). */
+
+  /**
+   * Timeout in milliseconds for HTTP requests made by the client.
+   * Optional. Default: `30000` (30 seconds). Must be a positive number when provided.
+   */
   timeoutMs?: number;
+
   /**
    * Allow insecure `http://` RPC connections (local development networks only).
    *
-   * Insecure HTTP is **disabled by default**. To use a local development RPC
-   * over plaintext `http://` (e.g. `http://localhost:8000`), explicitly set
-   * this to `true`. Non-localhost `http://` RPC URLs are always rejected
-   * (even with this flag set) to keep sensitive transaction/XDR data from
-   * transiting in the clear — see {@link ClientConfig.allowHttp}.
+   * Optional. Default: `false`.
+   * - `false` (default): `http://` RPC URLs are rejected unless you explicitly opt in.
+   * - `true`: allowed only for loopback hosts (e.g. `http://localhost:8000`).
+   *
+   * Non-loopback `http://` RPC URLs are always rejected, even when `allowHttp` is `true`,
+   * to prevent plaintext transmission of transaction/XDR data.
    */
   allowHttp?: boolean;
-  /** Horizon URL for account sequence fetching. If not provided, defaults based on networkPassphrase. */
+
+  /**
+   * Horizon URL for account sequence fetching.
+   * Optional. Default: derived from `networkPassphrase` (testnet/public defaults in the client).
+   * Example: `"https://horizon-testnet.stellar.org"`.
+   */
   horizonUrl?: string;
-  /** Retry policy for transient RPC and submission failures. */
+
+  /**
+   * Retry policy for transient RPC and submission failures.
+   * Optional. Default: `DEFAULT_RETRY_POLICY` (`{ maxAttempts: 3, baseDelayMs: 500, maxDelayMs: 10000 }`),
+   * merged with any provided fields.
+   * Accepted values are the fields of `RetryPolicy`: `maxAttempts`, `baseDelayMs`, and `maxDelayMs`.
+   */
   retryPolicy?: Partial<RetryPolicy>;
 }
 
