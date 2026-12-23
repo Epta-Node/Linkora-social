@@ -18,6 +18,7 @@ import {
   deleteConnectionState,
   type ConnectionState as StoredConnectionState,
 } from "../utils/secureStorage";
+import { authorizeSigning } from "../utils/biometric-signer";
 import { clearAllCachedPosts } from "../utils/db";
 import { deregisterTokenFromIndexer } from "../notifications/registerForPushNotifications";
 import {
@@ -76,7 +77,12 @@ interface WalletConnectLike {
   disconnect: () => Promise<void>;
   getPublicKey?: () => Promise<string>;
   isConnected?: () => Promise<boolean>;
-  connectWithUri?: (uri: string, network: NetworkPreset) => Promise<{ publicKey?: string; address?: string }>;
+  /** Points signing at another network without ending the session. */
+  setNetwork?: (network: NetworkPreset) => void;
+  connectWithUri?: (
+    uri: string,
+    network: NetworkPreset
+  ) => Promise<{ publicKey?: string; address?: string }>;
   signTransaction?: (payload: { txXdr: string }) => Promise<WalletSignResult>;
   signAndSubmitTransaction?: (payload: {
     txXdr: string;
@@ -111,16 +117,26 @@ type LinkoraGlobal = typeof globalThis & {
   __LINKORA_FREIGHTER_API__?: Record<string, unknown>;
 };
 
-async function createWalletConnectAdapter(): Promise<WalletConnectLike> {
+const loadSignClient = () => import("@walletconnect/sign-client");
+
+/** `load` is a test seam: Jest cannot run a dynamic `import()`. */
+export async function createWalletConnectAdapter(
+  load: typeof loadSignClient = loadSignClient
+): Promise<WalletConnectLike> {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
     ?.env;
   const projectId = env?.EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID;
 
-  const { default: SignClient } = await import("@walletconnect/sign-client");
+  const { default: SignClient } = await load();
   let client: Awaited<ReturnType<typeof SignClient.init>> | null = null;
   let topic: string | null = null;
   let currentAddress: string | null = null;
   let connectedNetwork: NetworkPreset | null = null;
+  // Chains the wallet approved for this session.
+  let approvedChains: string[] = [];
+
+  const readApprovedChains = (accounts: string[] = []) =>
+    accounts.map((account) => account.split(":").slice(0, 2).join(":"));
 
   const adapter: WalletConnectLike = {
     async connect(network: NetworkPreset) {
@@ -148,6 +164,14 @@ async function createWalletConnectAdapter(): Promise<WalletConnectLike> {
             events: ["accountsChanged"],
           },
         },
+        // Lets the user switch networks later without pairing again.
+        optionalNamespaces: {
+          stellar: {
+            methods: ["stellar_signXDR"],
+            chains: Object.values(NETWORK_PRESETS).map((preset) => preset.chain),
+            events: ["accountsChanged"],
+          },
+        },
       });
 
       if (uri) await Linking.openURL(uri);
@@ -156,6 +180,7 @@ async function createWalletConnectAdapter(): Promise<WalletConnectLike> {
       topic = session.topic;
       const account = session.namespaces.stellar?.accounts?.[0];
       currentAddress = account?.split(":").pop() ?? null;
+      approvedChains = readApprovedChains(session.namespaces.stellar?.accounts);
       connectedNetwork = network;
 
       if (!currentAddress) throw new Error("No Stellar account returned from WalletConnect");
@@ -165,10 +190,17 @@ async function createWalletConnectAdapter(): Promise<WalletConnectLike> {
 
     async connectWithUri(uri: string, network: NetworkPreset) {
       if (!projectId) throw new Error("WalletConnect project id not configured");
-      client = client ?? (await SignClient.init({
-        projectId,
-        metadata: { name: "Linkora", description: "Linkora SocialFi mobile app", url: "https://linkora.social", icons: [] },
-      }));
+      client =
+        client ??
+        (await SignClient.init({
+          projectId,
+          metadata: {
+            name: "Linkora",
+            description: "Linkora SocialFi mobile app",
+            url: "https://linkora.social",
+            icons: [],
+          },
+        }));
       if (!uri.startsWith("wc:")) throw new Error("Invalid WalletConnect pairing URI");
       await client.pair({ uri });
       const deadline = Date.now() + 120000;
@@ -179,6 +211,7 @@ async function createWalletConnectAdapter(): Promise<WalletConnectLike> {
         if (session && account) {
           topic = session.topic;
           currentAddress = account;
+          approvedChains = readApprovedChains(session.namespaces.stellar?.accounts);
           connectedNetwork = network;
           return { publicKey: account };
         }
@@ -194,6 +227,11 @@ async function createWalletConnectAdapter(): Promise<WalletConnectLike> {
       topic = null;
       currentAddress = null;
       connectedNetwork = null;
+      approvedChains = [];
+    },
+
+    setNetwork(network: NetworkPreset) {
+      if (connectedNetwork) connectedNetwork = network;
     },
 
     async getPublicKey() {
@@ -207,6 +245,13 @@ async function createWalletConnectAdapter(): Promise<WalletConnectLike> {
 
     async signTransaction({ txXdr }: { txXdr: string }) {
       if (!client || !topic || !connectedNetwork) throw new Error("Wallet not connected");
+      if (!approvedChains.includes(connectedNetwork.chain)) {
+        throw new Error(
+          `Your wallet is not connected to ${connectedNetwork.label}. Reconnect it to sign on this network.`
+        );
+      }
+
+      await authorizeSigning();
 
       const request = {
         topic,
@@ -311,6 +356,10 @@ export function WalletProvider({ children }: { children: ReactNode }): JSX.Eleme
   useEffect(() => {
     selectedNetworkIdRef.current = selectedNetwork.id;
   });
+
+  useEffect(() => {
+    walletKit?.setNetwork?.(selectedNetwork);
+  }, [walletKit, selectedNetwork]);
 
   const persistSession = useCallback(async (address: string, provider: WalletProviderKind) => {
     const connState: StoredConnectionState = {
@@ -652,23 +701,30 @@ export function WalletProvider({ children }: { children: ReactNode }): JSX.Eleme
     [persistSession, requestFreighterAddress, selectedNetwork, walletKit]
   );
 
-  const connectWithPairingUri = useCallback(async (uri: string) => {
-    if (!walletKit?.connectWithUri) throw new Error("WalletConnect QR pairing is not available");
-    try {
-      setState("connecting");
-      setError(null);
-      const result = await walletKit.connectWithUri(uri, selectedNetwork);
-      const address = result.publicKey ?? result.address ?? (walletKit.getPublicKey ? await walletKit.getPublicKey() : null);
-      if (!address || !isStellarAddress(address)) throw new Error("WalletConnect returned no Stellar address");
-      await persistSession(address, "walletconnect");
-      setWallet({ address, network: selectedNetwork.id, provider: "walletconnect" });
-      setState("connected");
-    } catch (err) {
-      setState("error");
-      setError(err instanceof Error ? err.message : "WalletConnect QR pairing failed");
-      throw err;
-    }
-  }, [persistSession, selectedNetwork, walletKit]);
+  const connectWithPairingUri = useCallback(
+    async (uri: string) => {
+      if (!walletKit?.connectWithUri) throw new Error("WalletConnect QR pairing is not available");
+      try {
+        setState("connecting");
+        setError(null);
+        const result = await walletKit.connectWithUri(uri, selectedNetwork);
+        const address =
+          result.publicKey ??
+          result.address ??
+          (walletKit.getPublicKey ? await walletKit.getPublicKey() : null);
+        if (!address || !isStellarAddress(address))
+          throw new Error("WalletConnect returned no Stellar address");
+        await persistSession(address, "walletconnect");
+        setWallet({ address, network: selectedNetwork.id, provider: "walletconnect" });
+        setState("connected");
+      } catch (err) {
+        setState("error");
+        setError(err instanceof Error ? err.message : "WalletConnect QR pairing failed");
+        throw err;
+      }
+    },
+    [persistSession, selectedNetwork, walletKit]
+  );
 
   const disconnect = useCallback(async () => {
     const currentAddress = wallet.address;

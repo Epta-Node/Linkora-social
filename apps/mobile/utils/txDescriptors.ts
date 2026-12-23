@@ -17,7 +17,7 @@ import type { StellarNetworkId } from "../context/NetworkContext";
 
 /** Network passphrases must match the RPC the client talks to. */
 const NETWORK_PASSPHRASE: Record<StellarNetworkId, string> = {
-  TESTNET: "Test SDF Network ; September 2022",
+  TESTNET: "Test SDF Network ; September 2015",
   MAINNET: "Public Global Stellar Network ; September 2015",
 };
 
@@ -92,7 +92,9 @@ function parseApprovalList(raw: string, method: string): string[] {
     .map((entry) => {
       const [address, signature] = entry.split("=");
       if (!address || !signature) {
-        throw new Error(`Malformed "${method}" descriptor: approval entries must be "address=hash"`);
+        throw new Error(
+          `Malformed "${method}" descriptor: approval entries must be "address=hash"`
+        );
       }
       return address.trim();
     });
@@ -112,7 +114,10 @@ function parseApprovalList(raw: string, method: string): string[] {
  * only `pool_withdraw`), so an "approval" can only be a real, wallet-signed
  * `pool_withdraw` invocation.
  */
-const DESCRIPTOR_BUILDERS: Record<string, (client: LinkoraClient, args: string[]) => Promise<string>> = {
+const DESCRIPTOR_BUILDERS: Record<
+  string,
+  (client: LinkoraClient, args: string[]) => Promise<string>
+> = {
   like_post: async (client, args) =>
     client.prepareLikePostTx(
       requireField(args, 0, "like_post", "user"),
@@ -217,10 +222,7 @@ export const SUPPORTED_TX_METHODS = Object.keys(DESCRIPTOR_BUILDERS);
  * Throws on an unknown method or a malformed descriptor — a signing path must
  * never receive something that is not a real transaction.
  */
-export async function buildTxXdr(
-  descriptor: string,
-  options: BuildTxOptions
-): Promise<string> {
+export async function buildTxXdr(descriptor: string, options: BuildTxOptions): Promise<string> {
   const { method, args } = parseTxDescriptor(descriptor);
   const build = DESCRIPTOR_BUILDERS[method];
 

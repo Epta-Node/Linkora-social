@@ -3,6 +3,7 @@ import { Stack, useRouter } from "expo-router";
 import { useEffect } from "react";
 import { ColorValue, Pressable } from "react-native";
 
+import { isPushEnabled } from "../notifications/featureFlag";
 import { setupNotificationListeners } from "../notifications/notificationHandler";
 import { registerForPushNotificationsAsync } from "../notifications/registerForPushNotifications";
 

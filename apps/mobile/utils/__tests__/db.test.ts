@@ -14,6 +14,7 @@ jest.mock("expo-sqlite", () => ({
 import {
   addOutboxDmMessage,
   addOptimisticPost,
+  getPendingPosts,
   clearFeedAction,
   evictStaleCache,
   FEED_CACHE_LIMIT,
@@ -197,7 +198,7 @@ describe("reconcilePosts batching", () => {
   it("removes an optimistic row once its chain-confirmed counterpart lands, batched across the whole feed", async () => {
     const author = "GAUTHOR-BATCH";
     const content = "hello from chain";
-    const localId = await addOptimisticPost(author, content, "local_user");
+    const localId = await addOptimisticPost(author, content, "local_user", "TESTNET");
 
     await reconcilePosts([
       makePost("chain-confirmed-1", { author, content }),
@@ -244,6 +245,15 @@ describe("getCachedPostsByIds", () => {
     expect(result.size).toBe(2);
     expect(result.has("missing-id")).toBe(false);
     expect(result.get("batch-lookup-1")).toMatchObject({ id: "batch-lookup-1" });
+  });
+});
+
+describe("queued posts (#2069)", () => {
+  it("are only returned for the network they were written on", async () => {
+    const localId = await addOptimisticPost("GNET", "draft", "me", "TESTNET");
+
+    expect((await getPendingPosts("MAINNET")).map((post) => post.id)).not.toContain(localId);
+    expect((await getPendingPosts("TESTNET")).map((post) => post.id)).toContain(localId);
   });
 });
 

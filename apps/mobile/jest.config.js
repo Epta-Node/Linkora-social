@@ -12,6 +12,9 @@ module.exports = {
     "^linkora-sdk$": "<rootDir>/../../packages/sdk/src/index.ts",
     // Same for the shared types/schemas package.
     "^@linkora/types$": "<rootDir>/../../packages/types/src/index.ts",
+    // Jest prefers .js, so it would load the outdated secureStorage.js instead
+    // of the TypeScript module the app is bundled with.
+    "^(\\.{1,2}(?:/.*)?)/secureStorage$": "$1/secureStorage.ts",
   },
   collectCoverage: true,
   coverageReporters: ["json", "lcov", "text", "clover"],

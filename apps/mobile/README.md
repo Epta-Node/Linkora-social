@@ -7,6 +7,11 @@
 | `EXPO_PUBLIC_INDEXER_URL` | Yes      | Base URL of the indexer API. Must be `https://`.                                                                               |
 | `EXPO_PUBLIC_LOCAL_DEV`   | No       | Set to `1` to allow an `http://` `EXPO_PUBLIC_INDEXER_URL` for local development only. Never set this in a real build profile. |
 
+Optional: `EXPO_PUBLIC_PUSH_NOTIFICATIONS=1` turns on push notifications, which
+are off by default. See
+[Mobile Push Notifications](../../docs/mobile/PUSH_NOTIFICATIONS.md) for what the
+server needs first.
+
 There is no default/fallback indexer URL. Starting the app or building without
 `EXPO_PUBLIC_INDEXER_URL` set fails fast with an error naming the missing
 variable, rather than silently trying `http://localhost:3001` (which only
