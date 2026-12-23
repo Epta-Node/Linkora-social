@@ -167,7 +167,7 @@ EOF
 pnpm --filter apps-web dev
 ```
 
-**Check:** <http://localhost:3000> loads the Linkora web app.
+**Check:** `http://localhost:3000` loads the Linkora web app.
 
 The DM relay (`@linkora/dm-relay`, port 3001), analytics oracle
 (`@linkora/analytics-oracle`, port 4000) and mobile app (`@linkora/mobile`)

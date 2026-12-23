@@ -3,6 +3,12 @@ import { logger } from "./logger";
 import type { OfflineQueue, QueuedMessage } from "./offline-queue";
 import { trackPendingMessage } from "./receipts";
 import { isOnline, pushToAddress } from "./ws-registry";
+import {
+  backoffDelayMs,
+  deliveryRetrySleep,
+  resolveDeliveryRetryOptions,
+  type DeliveryRetryOptions,
+} from "./delivery-retry";
 
 const DEFAULT_MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const FLUSH_BATCH_SIZE = 50;
@@ -10,8 +16,9 @@ const FLUSH_BATCH_SIZE = 50;
 export type OutgoingMessage = Omit<QueuedMessage, "expiresAt"> & { ttlSeconds?: number };
 
 /**
- * Delivers stored messages in real time, or buffers them until the recipient
- * reconnects (#2079).
+ * Delivers stored messages in real time, with bounded retries for transient
+ * recipient failures (#2083), or buffers them until the recipient reconnects
+ * (#2079).
  *
  * Work for one recipient runs strictly one task at a time. Without that, a
  * message sent while the buffer is being flushed would overtake older ones.
@@ -25,12 +32,62 @@ export class MessageDelivery {
   /**
    * @param maxTtlMs Upper bound on how long a message is buffered, normally the
    *   retention period. A shorter per-message `ttl_seconds` wins.
+   * @param retry Backoff bounds for transient recipient failures (#2083).
+   *   Defaults resolve from the environment, so `loadConfig()` validates them
+   *   once at startup for deployments that construct this directly.
    */
   constructor(
     private readonly queue: OfflineQueue,
     private readonly maxTtlMs: number = DEFAULT_MAX_TTL_MS,
-    private readonly inflight?: InflightCounter
+    private readonly inflight?: InflightCounter,
+    private readonly retry: DeliveryRetryOptions = resolveDeliveryRetryOptions()
   ) {}
+
+  /**
+   * Push one frame with bounded exponential-backoff retries (#2083).
+   *
+   * An offline recipient is not a transient failure: `isOnline` gates the loop,
+   * so buffering (#2079) happens immediately instead of burning the retry
+   * budget on sleeps. A recipient whose socket is open but fails the write
+   * retries up to `maxAttempts` with doubling backoff. Every retry-path log
+   * carries the message id and the attempt count, and the caller receives
+   * `false` when the budget is exhausted so it can buffer the message.
+   */
+  private async pushWithRetry(
+    recipient: string,
+    payload: object,
+    messageId: string
+  ): Promise<boolean> {
+    const sleep = this.retry.sleep ?? deliveryRetrySleep;
+    const { maxAttempts } = this.retry;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (!isOnline(recipient)) return false;
+      if ((await pushToAddress(recipient, payload)) > 0) {
+        if (attempt > 1) {
+          logger.info(
+            { messageId, recipient, attempt, maxAttempts },
+            "Message push recovered within retry budget"
+          );
+        }
+        return true;
+      }
+      if (attempt === maxAttempts) break;
+
+      const retryInMs = backoffDelayMs(attempt, this.retry);
+      logger.warn(
+        { messageId, recipient, attempt, maxAttempts, retryInMs },
+        "Transient message push failure — retrying with backoff"
+      );
+      await sleep(retryInMs);
+    }
+
+    logger.warn(
+      { messageId, recipient, attempts: maxAttempts },
+      "Message push retry budget exhausted — buffering for the next connection"
+    );
+    return false;
+  }
 
   /** Push to the recipient if online, otherwise buffer. Never rejects. */
   deliver({ ttlSeconds, ...message }: OutgoingMessage): Promise<void> {
@@ -39,7 +96,7 @@ export class MessageDelivery {
 
     return this.run(message.recipient, async () => {
       if (this.needsFlush.has(message.recipient)) await this.drain(message.recipient);
-      if ((await pushToAddress(message.recipient, toFrame(queued))) > 0) return;
+      if (await this.pushWithRetry(message.recipient, toFrame(queued), message.id)) return;
       if (queued.expiresAt <= Date.now()) return;
 
       const evicted = await this.queue.enqueue(queued);
@@ -70,16 +127,23 @@ export class MessageDelivery {
         const batch = await this.queue.take(address, FLUSH_BATCH_SIZE);
         if (batch.length === 0) break;
 
+        let stalled = false;
         for (let i = 0; i < batch.length; i++) {
           const { message } = batch[i];
           if (message.expiresAt <= Date.now()) continue;
           // Tracked again so receipts still reach the sender after a long wait.
           trackPendingMessage(message.id, message.sender);
-          if ((await pushToAddress(address, toFrame(message))) === 0) {
+          if (!(await this.pushWithRetry(address, toFrame(message), message.id))) {
             await this.queue.requeue(address, batch.slice(i));
+            stalled = true;
             break;
           }
         }
+        // Retrying the requeued batch in the same breath would spin — the next
+        // take returns the same messages and fails the same way. Return with
+        // the flush marker still set, so the recipient's next deliver() or
+        // flush() retries the remaining buffer.
+        if (stalled) return;
       }
       this.needsFlush.delete(address);
     } catch (err) {

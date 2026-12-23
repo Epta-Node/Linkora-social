@@ -114,7 +114,12 @@ async function createApp() {
   const offlineQueue = redis
     ? new RedisOfflineQueue(redis, config.offlineQueueMaxPerConversation, retentionMs)
     : new InMemoryOfflineQueue(config.offlineQueueMaxPerConversation);
-  const delivery = new MessageDelivery(offlineQueue, retentionMs, inflightCounter);
+  const delivery = new MessageDelivery(
+    offlineQueue,
+    retentionMs,
+    inflightCounter,
+    config.deliveryRetry
+  );
 
   const messageLimits = new WsMessageLimitSettings(
     config.wsMessageLimits,

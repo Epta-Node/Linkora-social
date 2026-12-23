@@ -62,6 +62,8 @@ import { Button } from "@/components/Button";
 </Button>
 ```
 
+<a name="textarea"></a>
+
 ### Input
 
 **Path:** `apps/web/src/components/Input.tsx`
@@ -102,6 +104,10 @@ import { Input } from "@/components/Input";
 />;
 ```
 
+<a name="profile-card"></a>
+<a name="post-card"></a>
+<a name="pool-card"></a>
+
 ### Card
 
 **Path:** `apps/web/src/components/Card.tsx`
@@ -137,6 +143,9 @@ import { Card } from "@/components/Card";
   </Card.Footer>
 </Card>;
 ```
+
+<a name="modal-shell"></a>
+<a name="compose-modal"></a>
 
 ### Modal
 
@@ -278,6 +287,8 @@ import { Spinner } from "@/components/Spinner";
 }
 ```
 
+<a name="toast-notification"></a>
+
 ### Toast
 
 **Path:** `apps/web/src/components/Toast.tsx`
@@ -338,6 +349,36 @@ Tabs<TabValue>
   onChange={setTab}
 />
 ```
+
+<a name="feed-list"></a>
+
+### Feed List
+
+See the web component source for props and usage.
+
+<a name="navigation-bar"></a>
+
+### Navigation Bar
+
+See the web component source for props and usage.
+
+<a name="wallet-connect-header"></a>
+
+### Wallet Connect Header
+
+See the web component source for props and usage.
+
+<a name="tip-modal"></a>
+
+### Tip Modal
+
+See the web component source for props and usage.
+
+<a name="transaction-status"></a>
+
+### Transaction Status
+
+See the web component source for props and usage.
 
 ---
 
@@ -428,6 +469,8 @@ hard-code hex values in component styles.
 > When reduced motion is requested, durations collapse to `0ms`.
 
 ---
+
+<a name="theming"></a>
 
 ## Theming (Light / Dark)
 
