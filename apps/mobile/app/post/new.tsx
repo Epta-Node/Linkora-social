@@ -72,7 +72,7 @@ export default function CreatePostScreen() {
       const username = profile?.username || `${address.slice(0, 8)}…${address.slice(-6)}`;
 
       // 1. Add optimistic post to SQLite
-      const localId = await addOptimisticPost(address, content.trim(), username);
+      const localId = await addOptimisticPost(address, content.trim(), username, network.id);
 
       // 2. Notify the feed hook that SQLite has changed
       notifyFeedUpdate();

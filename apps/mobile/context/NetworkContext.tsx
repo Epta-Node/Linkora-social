@@ -145,8 +145,10 @@ export function NetworkProvider({ children }: { children: ReactNode }): JSX.Elem
   }, []);
 
   const persist = useCallback(async (nextSettings: NetworkSettings) => {
-    setSettingsState(nextSettings);
+    // Saved first, so a failed write leaves the app on the network it will
+    // also start on next time.
     await setNetworkSettings(nextSettings);
+    setSettingsState(nextSettings);
   }, []);
 
   const setSelectedNetwork = useCallback(

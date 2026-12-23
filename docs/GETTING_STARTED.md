@@ -492,7 +492,7 @@ The indexer migrations have a dedicated test harness that verifies forward appli
 bash tests/migrations/test-migrations.sh
 ```
 
-See [`services/indexer/migrations/README.md`](./services/indexer/migrations/README.md) for migration authoring rules and how to refresh the schema snapshot.
+See [`services/indexer/migrations/README.md`](../services/indexer/migrations/README.md) for migration authoring rules and how to refresh the schema snapshot.
 
 ---
 
@@ -647,7 +647,7 @@ git push origin feat/your-feature-name
 | 💬 **Telegram**            | [t.me/+13csp8G4ccRhY2Zk](https://t.me/+13csp8G4ccRhY2Zk) — real-time chat, coordinate before PRs               |
 | 🐛 **GitHub Issues**       | [Epta-Node/Linkora-social/issues](https://github.com/Epta-Node/Linkora-social/issues) — bugs, feature requests |
 | 🔒 **Security**            | See [`SECURITY.md`](../SECURITY.md) for private vulnerability reporting                                        |
-| 📖 **Documentation Index** | [`docs/INDEX.md`](./INDEX.md) — master table of contents for all docs                                          |
+| 📖 **Documentation Index** | [`README.md`](../README.md#documentation) — master table of contents for the main developer docs                  |
 
 > **Pro tip:** Join Telegram and say hi! Maintainers and contributors hang out there and can unblock you quickly.
 
@@ -727,14 +727,14 @@ pnpm typecheck      # Verify
 
 ### Documentation
 
-- [Documentation Index](./INDEX.md)
+- [Documentation Index](../README.md#documentation)
 - [Architecture Overview](./ARCHITECTURE.md)
 - [Contract API Reference](./CONTRACT_API.md)
 - [SDK Reference](./SDK_REFERENCE.md)
 - [Design System](./design/README.md)
 - [Deployment Guide](./DEPLOYMENT_GUIDE.md)
 - [Security Audit](./SECURITY_AUDIT.md)
-- [Mini Apps Developer Guide](./mini-apps/DEVELOPER_GUIDE.md)
+- [Mini Apps Bridge API](./mini-apps/BRIDGE_API.md)
 
 ### External Resources
 

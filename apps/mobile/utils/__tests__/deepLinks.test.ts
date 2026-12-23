@@ -1,4 +1,11 @@
-import { isValidDeepLink, parseDeepLink, parseRoutePath } from "../deepLinks";
+import { redirectSystemPath } from "../../app/+native-intent";
+import {
+  isValidDeepLink,
+  LINK_NOT_FOUND_PATH,
+  parseDeepLink,
+  parseRoutePath,
+  resolveIncomingLink,
+} from "../deepLinks";
 
 const ADDRESS = "GCKFBEIYTKP6RCZNVPH73XL7XFWTEOAO4MKONX7HOILHDVBMW5EVPOPZ";
 
@@ -88,5 +95,73 @@ describe("parseRoutePath (#1555)", () => {
     const warm = parseDeepLink("linkora://post/abc-123");
     const cold = parseRoutePath("/post/abc-123");
     expect(cold).toEqual(warm);
+  });
+});
+
+describe("profile handles (#2066)", () => {
+  it("keeps an @ in the path so the screen knows to look the handle up", () => {
+    expect(parseDeepLink("linkora://profile/alice_01")).toEqual({
+      type: "profile",
+      path: "/profile/@alice_01",
+    });
+    expect(parseDeepLink("https://linkora.social/profile/@alice")?.path).toBe("/profile/@alice");
+    expect(parseDeepLink("https://linkora.social/profile/%40alice")?.path).toBe("/profile/@alice");
+  });
+
+  it("does not open a static profile screen for a user with that name", () => {
+    expect(parseDeepLink("linkora://profile/edit")?.path).toBe("/profile/@edit");
+  });
+
+  it("rejects names the contract could never have registered", () => {
+    for (const name of ["al", "1alice", "al.ice", "al-ice", "a".repeat(33), "@@alice"]) {
+      expect(parseDeepLink(`linkora://profile/${name}`)).toBeNull();
+    }
+  });
+
+  it("does not accept a handle where an address is required", () => {
+    expect(parseDeepLink("linkora://dm/alice")).toBeNull();
+  });
+});
+
+describe("resolveIncomingLink (#2066)", () => {
+  it("opens content links on their screens, cold or warm", () => {
+    for (const initial of [true, false]) {
+      expect(redirectSystemPath({ path: "linkora://post/42", initial })).toBe("/post/42");
+      expect(redirectSystemPath({ path: `linkora://profile/${ADDRESS}`, initial })).toBe(
+        `/profile/${ADDRESS}`
+      );
+      expect(redirectSystemPath({ path: "https://linkora.social/pool/7", initial })).toBe(
+        "/pools/7"
+      );
+    }
+  });
+
+  it("opens the web app's own post URL", () => {
+    expect(resolveIncomingLink("https://linkora.social/posts/42")).toBe("/post/42");
+  });
+
+  it("sends a malformed content link to the fallback screen", () => {
+    for (const url of [
+      "linkora://post/../../settings",
+      "linkora://post/42?a=b",
+      "linkora://post/42/likes",
+      "linkora://profile/not-an-address",
+      "https://www.linkora.social/dm/alice",
+    ]) {
+      expect(resolveIncomingLink(url)).toBe(LINK_NOT_FOUND_PATH);
+    }
+  });
+
+  it("leaves app screens and development URLs to the router", () => {
+    for (const url of [
+      "linkora://",
+      "linkora://feed",
+      "linkora://profile",
+      "linkora://dm",
+      "exp://192.168.0.2:8081/--/feed",
+      "exp+linkora-mobile://expo-development-client/?url=http%3A%2F%2F192.168.0.2%3A8081",
+    ]) {
+      expect(resolveIncomingLink(url)).toBe(url);
+    }
   });
 });

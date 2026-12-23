@@ -105,6 +105,15 @@ storage is reserved for counters, configuration, roles, pause flags, and contrac
 Persistent keys are bumped to `LEDGER_THRESHOLD`/`LEDGER_BUMP` on writes and reads.
 Temporary tip-cooldown keys use the same lifecycle helpers in temporary storage.
 
+#### Cursor-based global post feed
+
+`get_recent_posts_page(start_after, limit)` returns a tuple of post IDs and a next cursor.
+Pass `start_after = 0` to begin with the newest post, then pass the returned cursor to
+continue. The cursor tracks the last raw post ID scanned, so tombstoned posts are skipped
+without introducing repeats or gaps. A `limit` of zero selects the default page size of
+20; explicit page sizes may be from 1 through 50. The terminal cursor is zero, and a call
+with that cursor after exhaustion returns an empty page and zero again. Each invocation
+scans at most 500 raw IDs.
 ### 2.2 Contract version metadata
 
 `get_contract_version() -> ContractVersion` reports which build of `linkora-contracts` is
@@ -262,6 +271,7 @@ from the enum.
 | 210  | `InvalidVoteWindow`         | vote window must be positive                                                       | Configure a governance vote window of `0` ledgers.                                                                                        |
 | 211  | `IndexCorrupted`            | storage index entry missing                                                        | Internal invariant: a follow-graph index entry is missing during removal.                                                                 |
 | 212  | `BatchTotalMismatch`        | batch amounts must sum to the deposit                                              | Call `batch_tip` with payout amounts whose sum differs from `deposit`.                                                                    |
+| 213  | `PostNotEditable`           | post cannot be edited                                                              | Call `edit_post` on a post removed by moderation, or on a committed post before `reveal_post`.                                           |
 
 `RentError::Expired` (code `1`) is reserved for the storage-rent guard path when an entry's
 TTL lapsed before it could be bumped.

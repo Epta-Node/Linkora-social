@@ -258,6 +258,7 @@ describe("syncPendingPosts", () => {
     walletKit,
     contractId: "CONTRACT_ID",
     rpcUrl: "https://rpc.example.com",
+    networkId: "TESTNET",
     networkPassphrase: "Test SDF Network ; September 2015",
     indexerUrl: "http://localhost:3001",
   };

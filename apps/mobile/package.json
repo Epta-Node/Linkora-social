@@ -13,7 +13,8 @@
     "lint": "eslint . --ext .ts,.tsx",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "test": "jest",
-    "a11y:lint": "node scripts/a11y-lint.js"
+    "a11y:lint": "node scripts/a11y-lint.js",
+    "icons": "node scripts/generate-icons.js"
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
@@ -39,10 +40,13 @@
     "expo-camera": "~17.0.0",
     "expo-constants": "~57.0.7",
     "expo-haptics": "~57.0.1",
+    "expo-image-manipulator": "~57.0.6",
+    "expo-image-picker": "~57.0.6",
     "expo-linking": "~57.0.4",
     "expo-notifications": "~57.0.7",
     "expo-router": "~57.0.8",
     "expo-secure-store": "~57.0.1",
+    "expo-splash-screen": "~57.0.5",
     "expo-sqlite": "~57.0.1",
     "expo-local-authentication": "~57.0.1",
     "linkora-sdk": "workspace:*",

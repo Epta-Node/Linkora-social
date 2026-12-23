@@ -1,8 +1,11 @@
+import { Home } from "lucide-react-native";
 import { Stack, useRouter } from "expo-router";
 import { useEffect } from "react";
 import { Linking, StyleSheet } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { ColorValue, Pressable } from "react-native";
 
+import { isPushEnabled } from "../notifications/featureFlag";
 import { setupNotificationListeners } from "../notifications/notificationHandler";
 import { registerForPushNotificationsAsync } from "../notifications/registerForPushNotifications";
 
@@ -12,7 +15,6 @@ import { NetworkProvider } from "../context/NetworkContext";
 import { useNetwork } from "../hooks/useNetwork";
 import { OfflineBanner } from "../components/OfflineBanner";
 import { useWallet } from "../hooks/useWallet";
-import { parseDeepLink } from "../utils/deepLinks";
 import { HeaderActions } from "./(tabs)/_layout";
 import { ThemeProvider, useTheme } from "../theme/useTheme";
 import { I18nProvider, useI18n } from "../i18n";
@@ -20,12 +22,12 @@ import { I18nProvider, useI18n } from "../i18n";
 /**
  * Expo Router / React Navigation linking configuration.
  * Declares every deep-link pattern the app handles so the OS hands the URL
- * to the navigator rather than opening a browser.  The route handler in
- * RootNavigator still validates every URL through parseDeepLink before
- * navigating — this config is purely for OS-level intent registration.
+ * to the navigator rather than opening a browser.  app/+native-intent.ts
+ * still validates every URL through parseDeepLink before the router navigates —
+ * this config is purely for OS-level intent registration.
  *
  * Supported schemes:
- *   linkora://profile/<address>
+ *   linkora://profile/<address or handle>
  *   linkora://post/<id>
  *   linkora://pool/<id>
  *   linkora://dm/<address>
@@ -56,6 +58,25 @@ export const LINKING_CONFIG = {
 };
 
 /**
+ * Header button to the feed, for a screen with nothing behind it: a link that
+ * started the app opens its screen directly, so there is no back button (#2066).
+ */
+function HeaderHome({ tintColor }: { tintColor?: ColorValue }) {
+  const router = useRouter();
+  const { t } = useI18n();
+  return (
+    <Pressable
+      onPress={() => router.replace("/feed" as Parameters<typeof router.replace>[0])}
+      accessibilityRole="button"
+      accessibilityLabel={t("links.goToFeed")}
+      hitSlop={12}
+    >
+      <Home color={tintColor} size={22} />
+    </Pressable>
+  );
+}
+
+/**
  * Root layout — wraps the entire app in the providers and mounts a Stack
  * navigator. The bottom tabs live in the `(tabs)` group (app/(tabs)/_layout.tsx)
  * and are pushed as a single stack entry, while detail views (post/[id],
@@ -63,51 +84,15 @@ export const LINKING_CONFIG = {
  * onto a Stack is what gives detail screens the native iOS swipe-back gesture
  * and the Android header back button.
  *
- * Deep-link handling, notification listeners and push-token registration are
- * app-wide concerns and live here.
+ * Notification listeners and push-token registration are app-wide concerns and
+ * live here. Deep links are handled in app/+native-intent.ts: the router opens
+ * them itself, so a listener here would open the same screen twice (#2066).
  */
 function RootNavigator() {
-  const router = useRouter();
   const { address, connected } = useWallet();
   const { isOffline } = useNetwork();
   const { theme } = useTheme();
   const { t } = useI18n();
-
-  useEffect(() => {
-    let isMounted = true;
-
-    async function handleInitialUrl() {
-      let initialUrl: string | null = null;
-      try {
-        initialUrl = await Linking.getInitialURL();
-      } catch {
-        return;
-      }
-      if (isMounted && initialUrl) {
-        handleDeepLink(initialUrl);
-      }
-    }
-
-    function handleDeepLink(url: string) {
-      // #1555 — parseDeepLink is the single validator for every externally
-      // supplied route. A cold start and a warm `url` event take the identical
-      // path, and anything it rejects is not navigated to.
-      const deepLink = parseDeepLink(url);
-      if (!deepLink) return;
-      router.push(deepLink.path as Parameters<typeof router.push>[0]);
-    }
-
-    const subscription = Linking.addEventListener("url", ({ url }) => {
-      handleDeepLink(url);
-    });
-
-    handleInitialUrl();
-
-    return () => {
-      isMounted = false;
-      subscription.remove();
-    };
-  }, [router]);
 
   useEffect(() => setupNotificationListeners(), []);
 
@@ -123,7 +108,7 @@ function RootNavigator() {
     <>
       <OfflineBanner isOffline={isOffline} />
       <Stack
-        screenOptions={{
+        screenOptions={({ navigation }) => ({
           headerStyle: {
             backgroundColor: theme.colors.surface.surface1,
           },
@@ -133,7 +118,10 @@ function RootNavigator() {
           },
           headerTintColor: theme.colors.text.primary,
           headerRight: () => <HeaderActions />,
-        }}
+          ...(navigation.canGoBack()
+            ? {}
+            : { headerLeft: ({ tintColor }) => <HeaderHome tintColor={tintColor} /> }),
+        })}
       >
         {/* The tab navigator renders its own headers. */}
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -164,6 +152,7 @@ function RootNavigator() {
         <Stack.Screen name="pools/[id]" options={{ title: t("screens.pool") }} />
         <Stack.Screen name="dm/[address]" options={{ title: t("screens.directMessage") }} />
         <Stack.Screen name="dm/index" options={{ title: t("screens.messages") }} />
+        <Stack.Screen name="+not-found" options={{ title: t("screens.linkNotFound") }} />
       </Stack>
     </>
   );

@@ -19,7 +19,7 @@ import { useWallet } from "../../hooks/useWallet";
 export default function CreatePostScreen() {
   const { requestId } = useLocalSearchParams<{ requestId: string }>();
   const router = useRouter();
-  const { address } = useWallet();
+  const { address, network } = useWallet();
   const [content, setContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -41,7 +41,7 @@ export default function CreatePostScreen() {
     setSubmitting(true);
 
     try {
-      const localId = await addOptimisticPost(address, trimmed, "me");
+      const localId = await addOptimisticPost(address, trimmed, "me", network);
 
       if (requestId) {
         resolvePendingRequest(requestId, {

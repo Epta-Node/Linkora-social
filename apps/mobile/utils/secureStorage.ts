@@ -14,6 +14,8 @@ const StorageKey = {
   NetworkSettings: "network_settings",
   IndexerUrl: "indexer_url",
   InstalledMiniApps: "mini_apps_installed",
+  // Not in GENERIC_STORAGE_KEYS: a mini app must not be able to turn this off.
+  BiometricsEnabled: "biometrics_enabled",
   MasterKey: "secure_master_key_v2",
   SecretIndex: "secure_secret_index_v2",
   LastBackupReminder: "secure_last_backup_reminder_v2",
@@ -201,6 +203,14 @@ export async function getCustomIndexerUrl(): Promise<string | null> {
 
 export async function deleteCustomIndexerUrl(): Promise<void> {
   return deleteItem(StorageKey.IndexerUrl);
+}
+
+export async function setBiometricsEnabled(enabled: boolean): Promise<void> {
+  return setItem(StorageKey.BiometricsEnabled, enabled);
+}
+
+export async function getBiometricsEnabled(): Promise<boolean> {
+  return (await getItem<boolean>(StorageKey.BiometricsEnabled)) === true;
 }
 
 export { StorageKey };

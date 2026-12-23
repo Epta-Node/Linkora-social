@@ -18,6 +18,9 @@ module.exports = {
     // SDK sources import each other as "./x.js" although only "./x.ts" exists.
     // Real .js files, such as those in node_modules, still win.
     "^(\\.{1,2}/.*)\\.js$": ["$1.js", "$1.ts"],
+    // Jest prefers .js, so it would load the outdated secureStorage.js instead
+    // of the TypeScript module the app is bundled with.
+    "^(\\.{1,2}(?:/.*)?)/secureStorage$": "$1/secureStorage.ts",
   },
   collectCoverage: true,
   coverageReporters: ["json", "lcov", "text", "clover"],

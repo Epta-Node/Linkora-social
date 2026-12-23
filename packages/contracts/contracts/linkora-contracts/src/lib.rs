@@ -89,6 +89,7 @@ pub enum StorageKey {
 
     // ── Content-hash anchoring (off-chain media integrity) ────────────────
     PostContentHash(u64), // persistent: post_id -> BytesN<32> off-chain content hash
+    PostEditHistory(u64), // persistent: post_id -> Vec<BytesN<32>> prior content hashes, oldest first
 
     // ── Time-locked posts (commit-reveal) ──────────────────────────────────
     CommittedPost(u64), // persistent: post_id -> CommittedPost (hash + reveal time)
@@ -171,11 +172,16 @@ const MAX_PAGINATION_LIMIT: u32 = 50;
 
 /// Maximum number of posts accepted by `batch_create_post` in one call.
 const MAX_BATCH_POST_SIZE: u32 = 10;
+/// Prior-version content hashes kept per post by `edit_post`; the oldest is
+/// dropped once an edit would exceed this (issue #2013).
+pub const MAX_POST_EDIT_HISTORY: u32 = 10;
 const MAX_BATCH_FOLLOW_SIZE: u32 = 10;
 /// Most recipients a single `batch_tip` call may pay.
 const MAX_BATCH_TIP_SIZE: u32 = 10;
 /// Maximum raw post IDs scanned by `get_recent_posts` in one call.
 const MAX_RECENT_SCAN: u32 = 500;
+/// Default page size for cursor-based global post reads.
+const DEFAULT_RECENT_POST_PAGE_SIZE: u32 = 20;
 /// Maximum number of persistent storage keys accepted by one rent-bump call.
 const MAX_STORAGE_BUMP_BATCH_SIZE: u32 = 50;
 const MAX_CREDENTIAL_PROOF_DEPTH: u32 = 20;
@@ -693,6 +699,24 @@ pub struct UnfollowEvent {
     pub follower: Address,
     #[topic]
     pub followee: Address,
+}
+
+/// Emitted by `unfollow` only when a follow edge was actually removed, so
+/// indexers can drop the edge and update both counts without re-reading
+/// storage. A no-op unfollow still emits `UnfollowEvent` (unchanged) but never
+/// this event. `followers_count` is the followee's and `following_count` the
+/// follower's count after the removal.
+#[contractevent]
+#[derive(Clone)]
+pub struct FollowerRemovedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub followee: Address,
+    #[topic]
+    pub follower: Address,
+    pub followers_count: u32,
+    pub following_count: u32,
 }
 
 #[contractevent]
@@ -1381,6 +1405,22 @@ pub struct ReportDismissedEvent {
     #[topic]
     pub reporter: Address,
     pub reason: Symbol,
+}
+
+/// Published by `edit_post` (issue #2013). `content_hash` is the sha256 of the
+/// new content; `previous_hash` is the hash that was appended to the post's
+/// edit history.
+#[contractevent]
+#[derive(Clone)]
+pub struct PostEditedEvent {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub post_id: u64,
+    #[topic]
+    pub author: Address,
+    pub content_hash: BytesN<32>,
+    pub previous_hash: BytesN<32>,
 }
 
 #[contractevent]
@@ -2490,6 +2530,25 @@ impl LinkoraContract {
             Self::swap_remove_from_index(
                 &env, &followee, &follower, false, // is_followers side
             );
+
+            let followers_count: u32 = env
+                .storage()
+                .persistent()
+                .get(&StorageKey::FollowersCount(followee.clone()))
+                .unwrap_or(0);
+            let following_count: u32 = env
+                .storage()
+                .persistent()
+                .get(&StorageKey::FollowingCount(follower.clone()))
+                .unwrap_or(0);
+            FollowerRemovedEvent {
+                version: EVENT_VERSION,
+                followee: followee.clone(),
+                follower: follower.clone(),
+                followers_count,
+                following_count,
+            }
+            .publish(&env);
         }
 
         UnfollowEvent {
@@ -3005,6 +3064,88 @@ impl LinkoraContract {
         Self::get_post_content_hash(env, post_id) == Some(expected)
     }
 
+    /// Edit a post's content in place, keeping a hash chain of prior versions.
+    ///
+    /// The sha256 of the content being replaced is appended to the post's
+    /// edit history (oldest first) so earlier versions can be audited
+    /// without storing their text. The history holds at most
+    /// `MAX_POST_EDIT_HISTORY` hashes; beyond that the oldest is dropped.
+    /// Publishes `PostEditedEvent` and returns the new content hash.
+    ///
+    /// Only the author can edit. Posts removed by moderation and committed
+    /// posts that are not revealed yet cannot be edited (`PostNotEditable`).
+    pub fn edit_post(env: Env, author: Address, post_id: u64, content: String) -> BytesN<32> {
+        Self::bump_instance(&env);
+        validate_non_default_address(&env, &author);
+        author.require_auth();
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
+        Self::require_not_paused(&env, PauseModule::Posts);
+
+        let post_key = StorageKey::Post(post_id);
+        let mut post: Post = env
+            .storage()
+            .persistent()
+            .get(&post_key)
+            .unwrap_or_else(|| {
+                env.panic_with_error(ContractError::PostNotFound);
+            });
+        require_with_error!(&env, post.author == author, ContractError::NotPostAuthor);
+        require_with_error!(
+            &env,
+            !post.removed
+                && !env
+                    .storage()
+                    .persistent()
+                    .has(&StorageKey::CommittedPost(post_id)),
+            ContractError::PostNotEditable
+        );
+        validate_content(&env, &content);
+
+        let previous_hash = Self::post_content_hash(&env, &post.content);
+        let content_hash = Self::post_content_hash(&env, &content);
+
+        let history_key = StorageKey::PostEditHistory(post_id);
+        let mut history: Vec<BytesN<32>> = env
+            .storage()
+            .persistent()
+            .get(&history_key)
+            .unwrap_or(Vec::new(&env));
+        history.push_back(previous_hash.clone());
+        while history.len() > MAX_POST_EDIT_HISTORY {
+            history.pop_front();
+        }
+        env.storage().persistent().set(&history_key, &history);
+        Self::bump(&env, &history_key);
+
+        post.content = content;
+        env.storage().persistent().set(&post_key, &post);
+        Self::bump(&env, &post_key);
+
+        PostEditedEvent {
+            version: EVENT_VERSION,
+            post_id,
+            author,
+            content_hash: content_hash.clone(),
+            previous_hash,
+        }
+        .publish(&env);
+        content_hash
+    }
+
+    /// Content hashes of a post's prior versions, oldest first. Empty when
+    /// the post was never edited.
+    pub fn get_post_edit_history(env: Env, post_id: u64) -> Vec<BytesN<32>> {
+        require_with_error!(&env, post_id > 0, ContractError::InvalidPostId);
+        let key = StorageKey::PostEditHistory(post_id);
+        match env.storage().persistent().get::<_, Vec<BytesN<32>>>(&key) {
+            Some(history) => {
+                Self::bump(&env, &key);
+                history
+            }
+            None => Vec::new(&env),
+        }
+    }
+
     /// Commit to the content of a new post without publishing it yet.
     ///
     /// The author commits `content_hash` — the sha256 of the bytes that will be
@@ -3151,6 +3292,9 @@ impl LinkoraContract {
         });
         require_with_error!(&env, post.author == author, ContractError::NotPostAuthor);
         env.storage().persistent().remove(&key);
+        env.storage()
+            .persistent()
+            .remove(&StorageKey::PostEditHistory(post_id));
 
         let tombstone_key = StorageKey::DeletedPost(post_id);
         env.storage().persistent().set(&tombstone_key, &true);
@@ -3387,6 +3531,50 @@ impl LinkoraContract {
             scanned += 1;
         }
         page
+    }
+
+    /// Cursor-based global feed pagination, newest first. Pass `0` for the
+    /// first page and the returned cursor for each subsequent page. A zero limit
+    /// selects the default page size; explicit limits are capped at 50. The
+    /// returned cursor is zero when the scan has reached the beginning.
+    ///
+    /// The cursor tracks the last raw post ID scanned (including tombstones), so
+    /// deleted posts cannot cause gaps or repeats between pages. Each call scans
+    /// at most `MAX_RECENT_SCAN` IDs to keep execution bounded.
+    pub fn get_recent_posts_page(env: Env, start_after: u64, limit: u32) -> (Vec<u64>, u64) {
+        let page_limit = if limit == 0 {
+            DEFAULT_RECENT_POST_PAGE_SIZE
+        } else {
+            limit
+        };
+        assert!(
+            page_limit <= MAX_PAGE_LIMIT,
+            "limit must be between 1 and 50"
+        );
+
+        let post_count = Self::get_post_count(env.clone());
+        let mut id = if start_after == 0 {
+            post_count
+        } else {
+            start_after.saturating_sub(1).min(post_count)
+        };
+        let mut page = Vec::new(&env);
+        let mut scanned = 0u32;
+        let mut last_scanned = 0u64;
+
+        while id > 0 && page.len() < page_limit && scanned < MAX_RECENT_SCAN {
+            last_scanned = id;
+            let is_live = env.storage().persistent().has(&StorageKey::Post(id))
+                && !env.storage().persistent().has(&StorageKey::DeletedPost(id));
+            if is_live {
+                page.push_back(id);
+            }
+            id -= 1;
+            scanned += 1;
+        }
+
+        let next_cursor = if id == 0 { 0 } else { last_scanned };
+        (page, next_cursor)
     }
 
     // ── Reactions ─────────────────────────────────────────────────────────────
@@ -7436,13 +7624,13 @@ impl LinkoraContract {
         // Remove the target's position entry
         env.storage().persistent().remove(&pos_key);
 
-        // Decrement the count
-        if last == 0 {
-            env.storage().persistent().remove(&count_key);
-        } else {
-            env.storage().persistent().set(&count_key, &last);
-            Self::bump(env, &count_key);
-        }
+        // Decrement the count. Keep the key at 0 rather than removing it:
+        // `register` initialises both counts to 0 and `follow`'s graph-expiry
+        // guard treats a missing count as an expired entry, so removing it
+        // here made a registered user who unfollowed their last account
+        // unable to follow anyone again (GraphEntryExpired).
+        env.storage().persistent().set(&count_key, &last);
+        Self::bump(env, &count_key);
     }
 
     /// O(limit) pagination over a user's index entries.
