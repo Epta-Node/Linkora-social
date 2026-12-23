@@ -54,6 +54,7 @@ happen). It cannot see plaintext or session keys.
 | `src/offline-queue.ts`          | Redis and in-memory offline buffers                                           |
 | `src/typing-session.ts`         | Typing indicator state per connection                                         |
 | `src/receipts.ts`               | Routes delivery and read receipts back to senders                             |
+| `src/presence.ts`               | Opt-in online/offline transitions to conversation peers (#2081)               |
 | `src/routes/health.ts`          | `/health`, `/health/live`, `/health/ready`, `/health/startup`                 |
 | `src/auth.ts`                   | Signature verification, replay cache, challenge helpers                       |
 | `src/middleware/auth.ts`        | Per-route auth: message signature, address ownership, conversation membership |
@@ -156,6 +157,8 @@ envelope from `@linkora/types`. Success bodies are JSON.
 | `GET`  | `/api/messages/:address`                            | Address ownership | Inbox for the recipient                 |
 | `GET`  | `/api/messages/conversation/:conversationId`        | Participant       | Messages in one conversation            |
 | `GET`  | `/api/messages/conversation/:conversationId/search` | Participant       | Returns messages for client-side search |
+| `GET`  | `/api/presence/settings/:address`                   | Address ownership | Read the presence opt-in flag           |
+| `PUT`  | `/api/presence/settings/:address`                   | Address ownership | Set the presence opt-in flag            |
 
 Health endpoints sit at the root, outside `/api`: `/health`, `/health/live`,
 `/health/ready`, and `/health/startup`. The Dockerfile health check uses
@@ -238,6 +241,21 @@ conversation's messages with the same envelope as the conversation route, plus
 a `search` field that records the design decision. The client decrypts locally
 and filters. `q` is 1 to 500 characters, `limit` defaults to 20.
 
+### 4.4 Presence settings
+
+`GET /api/presence/settings/:address` returns `{ address, share_presence }`,
+where `share_presence` is `false` unless a settings row exists and is
+explicitly `true` (#2081).
+
+`PUT /api/presence/settings/:address` takes `{ "share_presence": true|false }`
+and stores exactly that flag — the online/offline state itself is never
+persisted. Both routes require address ownership, like the inbox route: a
+signed caller asking for someone else's settings gets `403`.
+
+The flag is honored at connect time. Changing it changes what the _next_
+WebSocket session shares; the current one neither starts nor stops emitting
+mid-session.
+
 ---
 
 ## 5. Storage and retrieval
@@ -280,6 +298,18 @@ Constraints and indexes:
 
 The primary key is `(sender_address, idempotency_key)`, so two senders who pick
 the same key do not collide.
+
+**`dm_presence_settings`** (`005_presence_settings.sql`)
+
+| Column           | Notes                                                       |
+| ---------------- | ----------------------------------------------------------- |
+| `address`        | Primary key, Stellar `G...` address                         |
+| `share_presence` | `BOOLEAN`, default `FALSE` — privacy is the default (#2081) |
+| `updated_at`     | Last change of the flag                                     |
+
+The row is absent until the owner sets the flag over
+`PUT /api/presence/settings/:address`; absence reads as opted out. Only the
+flag is stored — never the address's online/offline state.
 
 **Legacy tables.** `001_messages.sql` creates `messages` and `idempotency_keys`,
 and `index.ts` (a separate prototype entrypoint, described in section 9) uses
@@ -404,6 +434,7 @@ Frames larger than `MAX_MESSAGE_BYTES` are rejected with close code `1009`
 | `typing_stop`     | Recipient | `{ sender }`                                                                        |
 | `typing_status`   | Recipient | `{ sender }`. Legacy, has no matching stop.                                         |
 | `throttled`       | Client    | `{ retry_after_ms, limit: { rate_per_sec, burst } }`. See section 7.2.              |
+| `presence`        | Peers     | `{ address, status: "online" \| "offline" }`. Only for opted-in addresses (#2081).  |
 
 Only `new_message` is buffered for offline recipients. Every other frame goes
 only to sockets that are open at that moment and is never replayed.
@@ -434,6 +465,24 @@ Rules:
 - `typing_start` and `typing_status` are throttled to one per `(sender, recipient)` pair every
   3 seconds. The throttle map is capped at 50,000 pairs.
 - Frames that are not valid JSON are ignored without a response.
+
+### 6.4.1 Presence (#2081)
+
+`src/presence.ts` tracks connection liveness per address as a count of
+authenticated sockets, so a transition fires when the first socket opens and
+the last one closes — never per socket.
+
+- **Opt-in.** The relay reads `dm_presence_settings` at connect time. No row,
+  or a row with `share_presence = false`, means the session emits no presence
+  frame at all. Opt-out is the default.
+- **Peers only.** Transitions are pushed only to conversation peers — distinct
+  addresses the user has exchanged messages with — and only to their open
+  sockets. Strangers can never subscribe to an address's availability, and an
+  offline peer learns nothing later: presence frames are never buffered.
+- **Transitions.** An opted-in address emits `presence` with `online` when its
+  first socket authenticates and `offline` when its last socket closes.
+- **Restart.** Liveness state is in memory only. A relay restart begins from
+  an empty map, so no stale online/offline entries survive it.
 
 ### 6.5 Closing
 
