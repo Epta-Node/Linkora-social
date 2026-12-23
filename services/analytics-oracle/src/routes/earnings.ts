@@ -3,12 +3,10 @@
  *
  * GET /analytics/creators/:accountId/earnings
  *
- * Returns aggregate earnings for a creator broken down by:
- *   - totalTips        — tips received (7d / 30d / all-time)
- *   - poolFees         — fees earned from pools the creator deployed
- *   - governanceRewards — staking rewards from governance participation
+ * Returns aggregate earnings for a creator broken down by the configured
+ * aggregation windows (issue #2086), plus:
  *   - topTippers       — top 5 tippers by total amount
- *   - earningsByDay    — daily tip breakdown for the last 30 days
+ *   - earningsByDay    — daily tip breakdown over the configured series window
  *
  * Data is sourced from indexed contract events stored in the shared
  * indexer PostgreSQL database.
@@ -20,6 +18,11 @@ import { z } from "zod";
 import { logger } from "../logger.js";
 import { notFoundError, internalError, isAppError } from "@linkora/types/src/errors.js";
 import { validateParams } from "../middleware/validate.js";
+import {
+  resolveAggregationConfig,
+  windowStartDate,
+  type OracleAggregationConfig,
+} from "../aggregation-windows.js";
 
 // ── Param schema ──────────────────────────────────────────────────────────────
 
@@ -28,12 +31,6 @@ const accountParamsSchema = z.object({
 });
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-
-export interface PeriodBreakdown {
-  sevenDay: string;
-  thirtyDay: string;
-  allTime: string;
-}
 
 export interface TopTipper {
   address: string;
@@ -49,27 +46,33 @@ export interface DailyEarning {
 
 export interface EarningsDashboard {
   accountId: string;
-  totalTips: PeriodBreakdown;
-  poolFees: PeriodBreakdown;
-  governanceRewards: PeriodBreakdown;
+  /** Active window labels in ascending order. */
+  windows: string[];
+  /** Label of the series window (earningsByDay horizon). */
+  seriesWindow: string;
+  /** Tips received, keyed by window label plus `allTime`. */
+  totalTips: Record<string, string>;
+  /** Pool fees earned, keyed by window label plus `allTime`. */
+  poolFees: Record<string, string>;
+  /** Governance rewards, keyed by window label plus `allTime`. */
+  governanceRewards: Record<string, string>;
   topTippers: TopTipper[];
-  /** Daily tip totals for the last 30 days, suitable for charting. */
+  /** Daily tip totals over the series window, suitable for charting. */
   earningsByDay: DailyEarning[];
   computedAt: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function daysAgo(n: number, now: Date = new Date()): Date {
-  const d = new Date(now.getTime());
-  d.setUTCDate(d.getUTCDate() - n);
-  d.setUTCHours(0, 0, 0, 0);
-  return d;
-}
+const EPOCH = new Date(0);
 
 // ── Queries ───────────────────────────────────────────────────────────────────
 
-export async function queryTipsSince(db: Pool, creatorAddress: string, since: Date): Promise<string> {
+export async function queryTipsSince(
+  db: Pool,
+  creatorAddress: string,
+  since: Date
+): Promise<string> {
   const result = await db.query<{ total: string }>(
     `SELECT COALESCE(SUM(t.amount), 0) AS total
      FROM tips t
@@ -93,7 +96,6 @@ async function queryPoolFeesSince(db: Pool, creatorAddress: string, since: Date)
     );
     return (result.rows[0]?.total ?? "0").toString();
   } catch (err: unknown) {
-    // Table may not exist yet — return 0 gracefully.
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("does not exist") || msg.includes("relation")) return "0";
     throw err;
@@ -146,9 +148,8 @@ export async function queryTopTippers(db: Pool, creatorAddress: string): Promise
 export async function queryEarningsByDay(
   db: Pool,
   creatorAddress: string,
-  now: Date = new Date()
+  seriesSince: Date
 ): Promise<DailyEarning[]> {
-  const since = daysAgo(30, now);
   const result = await db.query<{ day: string; amount: string }>(
     `SELECT
        DATE_TRUNC('day', t.created_at)::date::text AS day,
@@ -160,7 +161,7 @@ export async function queryEarningsByDay(
        AND t.created_at >= ($2::timestamptz AT TIME ZONE 'UTC')
      GROUP BY day
      ORDER BY day ASC`,
-    [creatorAddress, since]
+    [creatorAddress, seriesSince]
   );
   return result.rows.map((r) => ({ date: r.day, amount: r.amount }));
 }
@@ -180,22 +181,30 @@ async function creatorExists(db: Pool, creatorAddress: string): Promise<boolean>
 
 // ── Router ────────────────────────────────────────────────────────────────────
 
-export function createEarningsRouter(db: Pool): Router {
+export interface EarningsRouterOptions {
+  /** Aggregation window configuration (issue #2086). Defaults to env config. */
+  aggregation?: OracleAggregationConfig;
+}
+
+export function createEarningsRouter(db: Pool, options: EarningsRouterOptions = {}): Router {
   const router = Router();
+  const aggregation = options.aggregation ?? resolveAggregationConfig();
 
   /**
    * GET /analytics/creators/:accountId/earnings
    *
    * Returns a full earnings dashboard for the given Stellar creator account.
-   * All three time-period breakdowns are returned in a single response.
-   * p95 latency target: <200 ms (all sub-queries run in parallel).
+   * All time-period breakdowns are keyed by the configured window labels plus
+   * `allTime`.  All sub-queries run in parallel.
    */
   router.get(
     "/creators/:accountId/earnings",
     validateParams(accountParamsSchema),
     async (req: Request, res: Response): Promise<void> => {
       const rawAccountId = req.params["accountId"];
-      const accountId = Array.isArray(rawAccountId) ? (rawAccountId[0] ?? "") : (rawAccountId ?? "");
+      const accountId = Array.isArray(rawAccountId)
+        ? (rawAccountId[0] ?? "")
+        : (rawAccountId ?? "");
       const requestId = (req as Request & { requestId?: string }).requestId;
 
       try {
@@ -206,39 +215,53 @@ export function createEarningsRouter(db: Pool): Router {
           return;
         }
 
-        const epoch = new Date(0);
-        const w7d = daysAgo(7);
-        const w30d = daysAgo(30);
+        const now = new Date();
+        const seriesSince = windowStartDate(aggregation.seriesWindow, now);
+        const windowSinces = aggregation.windows.map((w) => windowStartDate(w, now));
+        const windowLabels = aggregation.windows.map((w) => w.label);
 
-        // All queries run concurrently to hit the p95 <200 ms target.
-        const [
-          tips7d, tips30d, tipsAll,
-          fees7d, fees30d, feesAll,
-          gov7d, gov30d, govAll,
-          topTippers,
-          earningsByDay,
-        ] = await Promise.all([
-          queryTipsSince(db, accountId, w7d),
-          queryTipsSince(db, accountId, w30d),
-          queryTipsSince(db, accountId, epoch),
-          queryPoolFeesSince(db, accountId, w7d),
-          queryPoolFeesSince(db, accountId, w30d),
-          queryPoolFeesSince(db, accountId, epoch),
-          queryGovernanceRewardsSince(db, accountId, w7d),
-          queryGovernanceRewardsSince(db, accountId, w30d),
-          queryGovernanceRewardsSince(db, accountId, epoch),
+        // All queries run concurrently.
+        const [tipResults, feeResults, govResults, topTippers, earningsByDay] = await Promise.all([
+          Promise.all([
+            ...windowSinces.map((since) => queryTipsSince(db, accountId, since)),
+            queryTipsSince(db, accountId, EPOCH),
+          ]),
+          Promise.all([
+            ...windowSinces.map((since) => queryPoolFeesSince(db, accountId, since)),
+            queryPoolFeesSince(db, accountId, EPOCH),
+          ]),
+          Promise.all([
+            ...windowSinces.map((since) => queryGovernanceRewardsSince(db, accountId, since)),
+            queryGovernanceRewardsSince(db, accountId, EPOCH),
+          ]),
           queryTopTippers(db, accountId),
-          queryEarningsByDay(db, accountId),
+          queryEarningsByDay(db, accountId, seriesSince),
         ]);
+
+        // Build keyed breakdowns.
+        const totalTips: Record<string, string> = {};
+        const poolFees: Record<string, string> = {};
+        const governanceRewards: Record<string, string> = {};
+        for (let i = 0; i < windowLabels.length; i++) {
+          const label = windowLabels[i] as string;
+          totalTips[label] = tipResults[i] as string;
+          poolFees[label] = feeResults[i] as string;
+          governanceRewards[label] = govResults[i] as string;
+        }
+        totalTips["allTime"] = tipResults[windowLabels.length] as string;
+        poolFees["allTime"] = feeResults[windowLabels.length] as string;
+        governanceRewards["allTime"] = govResults[windowLabels.length] as string;
 
         const dashboard: EarningsDashboard = {
           accountId,
-          totalTips:         { sevenDay: tips7d, thirtyDay: tips30d, allTime: tipsAll },
-          poolFees:          { sevenDay: fees7d, thirtyDay: fees30d, allTime: feesAll },
-          governanceRewards: { sevenDay: gov7d,  thirtyDay: gov30d,  allTime: govAll  },
+          windows: windowLabels,
+          seriesWindow: aggregation.seriesWindow.label,
+          totalTips,
+          poolFees,
+          governanceRewards,
           topTippers,
           earningsByDay,
-          computedAt: new Date().toISOString(),
+          computedAt: now.toISOString(),
         };
 
         logger.info({ accountId, requestId }, "Creator earnings dashboard computed");
