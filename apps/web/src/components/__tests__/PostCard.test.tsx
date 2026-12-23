@@ -14,6 +14,21 @@ const mockPost: Post = {
   tip_total: 10,
 };
 
+describe("PostCard rendering", () => {
+  it("renders the card with fixture data and key fields/actions", () => {
+    render(<PostCard post={mockPost} />);
+
+    expect(screen.getByText(/This is a great update on Linkora!/)).toBeInTheDocument();
+    expect(screen.getByText(/By GALICE/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Like post" })).toBeInTheDocument();
+    expect(screen.getByText("5")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tip creator" })).toBeInTheDocument();
+    expect(screen.getByText("Tips: 10")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Share post" })).toBeInTheDocument();
+  });
+});
+
+
 const longContent =
   "This is a very long post content that exceeds the one hundred character threshold to ensure that text excerpting properly truncates with an ellipsis and does not overflow social share payloads.";
 
