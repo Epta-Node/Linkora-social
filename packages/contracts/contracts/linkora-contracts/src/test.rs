@@ -10212,6 +10212,73 @@ fn get_recent_posts_rejects_limit_over_max_page() {
 }
 
 #[test]
+fn get_recent_posts_page_walks_three_pages_without_gaps_or_repeats() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+
+    for i in 1..=7 {
+        client.create_post(&author, &String::from_str(&env, &format!("post {i}")));
+    }
+
+    let (first, cursor1) = client.get_recent_posts_page(&0, &3);
+    assert_eq!(first, vec![&env, 7u64, 6u64, 5u64]);
+    assert_eq!(cursor1, 5);
+
+    let (second, cursor2) = client.get_recent_posts_page(&cursor1, &3);
+    assert_eq!(second, vec![&env, 4u64, 3u64, 2u64]);
+    assert_eq!(cursor2, 2);
+
+    let (third, cursor3) = client.get_recent_posts_page(&cursor2, &3);
+    assert_eq!(third, vec![&env, 1u64]);
+    assert_eq!(cursor3, 0);
+
+    let (terminal, terminal_cursor) = client.get_recent_posts_page(&cursor3, &3);
+    assert!(terminal.is_empty());
+    assert_eq!(terminal_cursor, 0);
+}
+
+#[test]
+fn get_recent_posts_page_skips_deleted_posts_without_repeating_ids() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+
+    for i in 1..=5 {
+        client.create_post(&author, &String::from_str(&env, &format!("post {i}")));
+    }
+    client.delete_post(&author, &4);
+
+    let (first, cursor) = client.get_recent_posts_page(&0, &2);
+    assert_eq!(first, vec![&env, 5u64, 3u64]);
+    assert_eq!(cursor, 3);
+
+    let (second, next_cursor) = client.get_recent_posts_page(&cursor, &2);
+    assert_eq!(second, vec![&env, 2u64, 1u64]);
+    assert_eq!(next_cursor, 0);
+}
+
+#[test]
+fn get_recent_posts_page_uses_default_size_for_zero_limit() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup_contract(&env);
+    let author = Address::generate(&env);
+
+    for i in 1..=22 {
+        client.create_post(&author, &String::from_str(&env, &format!("post {i}")));
+    }
+
+    let (page, cursor) = client.get_recent_posts_page(&0, &0);
+    assert_eq!(page.len(), DEFAULT_RECENT_POST_PAGE_SIZE);
+    assert_eq!(page.get(0).unwrap(), 22);
+    assert_eq!(page.get(19).unwrap(), 3);
+    assert_eq!(cursor, 3);
+}
+
+#[test]
 fn bump_storage_entries_extends_existing_ttl_and_skips_missing_keys() {
     let env = Env::default();
     env.mock_all_auths();

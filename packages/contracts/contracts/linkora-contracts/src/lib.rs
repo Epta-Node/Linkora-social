@@ -180,6 +180,8 @@ const MAX_BATCH_FOLLOW_SIZE: u32 = 10;
 const MAX_BATCH_TIP_SIZE: u32 = 10;
 /// Maximum raw post IDs scanned by `get_recent_posts` in one call.
 const MAX_RECENT_SCAN: u32 = 500;
+/// Default page size for cursor-based global post reads.
+const DEFAULT_RECENT_POST_PAGE_SIZE: u32 = 20;
 /// Maximum number of persistent storage keys accepted by one rent-bump call.
 const MAX_STORAGE_BUMP_BATCH_SIZE: u32 = 50;
 const MAX_CREDENTIAL_PROOF_DEPTH: u32 = 20;
@@ -3529,6 +3531,50 @@ impl LinkoraContract {
             scanned += 1;
         }
         page
+    }
+
+    /// Cursor-based global feed pagination, newest first. Pass `0` for the
+    /// first page and the returned cursor for each subsequent page. A zero limit
+    /// selects the default page size; explicit limits are capped at 50. The
+    /// returned cursor is zero when the scan has reached the beginning.
+    ///
+    /// The cursor tracks the last raw post ID scanned (including tombstones), so
+    /// deleted posts cannot cause gaps or repeats between pages. Each call scans
+    /// at most `MAX_RECENT_SCAN` IDs to keep execution bounded.
+    pub fn get_recent_posts_page(env: Env, start_after: u64, limit: u32) -> (Vec<u64>, u64) {
+        let page_limit = if limit == 0 {
+            DEFAULT_RECENT_POST_PAGE_SIZE
+        } else {
+            limit
+        };
+        assert!(
+            page_limit <= MAX_PAGE_LIMIT,
+            "limit must be between 1 and 50"
+        );
+
+        let post_count = Self::get_post_count(env.clone());
+        let mut id = if start_after == 0 {
+            post_count
+        } else {
+            start_after.saturating_sub(1).min(post_count)
+        };
+        let mut page = Vec::new(&env);
+        let mut scanned = 0u32;
+        let mut last_scanned = 0u64;
+
+        while id > 0 && page.len() < page_limit && scanned < MAX_RECENT_SCAN {
+            last_scanned = id;
+            let is_live = env.storage().persistent().has(&StorageKey::Post(id))
+                && !env.storage().persistent().has(&StorageKey::DeletedPost(id));
+            if is_live {
+                page.push_back(id);
+            }
+            id -= 1;
+            scanned += 1;
+        }
+
+        let next_cursor = if id == 0 { 0 } else { last_scanned };
+        (page, next_cursor)
     }
 
     // ── Reactions ─────────────────────────────────────────────────────────────
