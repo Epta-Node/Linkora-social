@@ -12,6 +12,11 @@ import { logger } from "../logger.js";
 import { validateQuery } from "../middleware/validate.js";
 import { internalError, isAppError } from "@linkora/types/src/errors.js";
 import { offsetPaginationSchema } from "@linkora/types/src/schemas/common.js";
+import {
+  resolveAggregationConfig,
+  type OracleAggregationConfig,
+  type LeaderboardPeriod,
+} from "../aggregation-windows.js";
 
 export interface WeeklyTipper {
   address: string;
@@ -86,7 +91,6 @@ const creatorLeaderboardQuerySchema = offsetPaginationSchema.extend({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be formatted as YYYY-MM-DD")
     .refine((value) => {
-      // Round-trip so that overflowing days such as 2026-02-30 are rejected.
       const parsed = new Date(`${value}T00:00:00.000Z`);
       return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
     }, "date must be a valid calendar date")
@@ -109,6 +113,12 @@ export interface CreatorLeaderboardResponse {
 export interface LeaderboardRouterOptions {
   cache?: AttestationCache<CreatorLeaderboardResponse>;
   now?: () => Date;
+  /**
+   * Aggregation window configuration (issue #2086). Defaults to the env
+   * config.  Only the `leaderboardPeriods` field is consumed here; the
+   * calendar window logic remains in `leaderboard.ts`.
+   */
+  aggregation?: OracleAggregationConfig;
 }
 
 function sendFailure(res: Response, err: unknown, message: string, requestId?: string): void {
@@ -130,6 +140,10 @@ export function createLeaderboardRouter(db: Pool, options: LeaderboardRouterOpti
       statsIntervalMs: 0,
     });
 
+  // Resolve the active leaderboard periods from the injected config (or env).
+  const aggregation = options.aggregation ?? resolveAggregationConfig();
+  const activePeriods: readonly LeaderboardPeriod[] = aggregation.leaderboardPeriods;
+
   router.get("/leaderboard/weekly", async (req: Request, res: Response): Promise<void> => {
     const requestId = (req as Request & { requestId?: string }).requestId;
     try {
@@ -145,8 +159,14 @@ export function createLeaderboardRouter(db: Pool, options: LeaderboardRouterOpti
     }
   });
 
-  // GET /leaderboard/creators/weekly and GET /leaderboard/creators/monthly
-  for (const period of LEADERBOARD_PERIODS) {
+  // Register GET /leaderboard/creators/:period only for configured periods.
+  // Requests for a period that is not in the active config get a 404 from
+  // Express's default handler, satisfying the acceptance criterion that
+  // "leaderboard routes exist only for the configured periods".
+  for (const period of activePeriods) {
+    // Guard: only register routes for periods the leaderboard module supports.
+    if (!LEADERBOARD_PERIODS.includes(period)) continue;
+
     router.get(
       `/leaderboard/creators/${period}`,
       validateQuery(creatorLeaderboardQuerySchema),
@@ -163,8 +183,6 @@ export function createLeaderboardRouter(db: Pool, options: LeaderboardRouterOpti
           );
           const windowStart = window.start.toISOString();
 
-          // The window start is part of the key, so a new week or month never
-          // serves the previous period's page.
           const cacheKey = `${period}:${windowStart}:${limit}:${offset}`;
           const cached = cache.get(cacheKey);
           if (cached) {

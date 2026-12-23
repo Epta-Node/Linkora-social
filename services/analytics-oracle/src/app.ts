@@ -16,6 +16,7 @@ import { createEarningsRouter } from "./routes/earnings.js";
 import { createLeaderboardRouter } from "./routes/leaderboard.js";
 import { Keystore } from "./secrets.js";
 import { Signer } from "./signer.js";
+import { resolveAggregationConfig, type OracleAggregationConfig } from "./aggregation-windows.js";
 
 export interface OracleAppDeps {
   db: Pool;
@@ -38,6 +39,11 @@ export interface OracleAppDeps {
   authNow?: () => number;
   /** Optional custom rate-limit middleware override (for tests). */
   rateLimitMiddleware?: RequestHandler;
+  /**
+   * Aggregation window configuration (#2086).  Defaults to the startup-
+   * validated config from the process environment when omitted.
+   */
+  aggregation?: OracleAggregationConfig;
 }
 
 const creatorParamsSchema = z.object({
@@ -63,6 +69,8 @@ function requestIdMiddleware(req: Request, _res: Response, next: NextFunction): 
  *     and protected by `ADMIN_SECRET`
  */
 export function createOracleApp(deps: OracleAppDeps): Express {
+  const aggregation = deps.aggregation ?? resolveAggregationConfig();
+
   const app = express();
   app.use(helmet());
   app.use(express.json());
@@ -91,49 +99,59 @@ export function createOracleApp(deps: OracleAppDeps): Express {
     now: deps.authNow,
   });
 
-  app.get(
-    "/attestations/:creator",
-    oracleAuth,
-    validateParams(creatorParamsSchema),
-    (req, res) => {
-      const { creator } = req.params;
-      const att = deps.attestationCache.get(creator as string);
-      if (!att) {
-        const err = notFoundError("no attestation found for this creator");
-        res.status(err.statusCode).json(err.toJSON((req as Request & { requestId?: string }).requestId));
-        return;
-      }
-
-      res.json({
-        oracleName: att.oracleName,
-        signerKey: att.signerKey,
-        keyVersion: att.keyVersion,
-        rotationEpoch: att.rotationEpoch,
-        reportHash: att.reportHash,
-        reportCbor: att.reportCbor.toString("hex"),
-        signature: att.signature.toString("hex"),
-        txHash: att.txHash,
-        submittedAt: att.submittedAt,
-        report: {
-          version: att.report.version,
-          creator: Buffer.from(att.report.creator).toString("hex"),
-          windowStart: att.report.windowStart.toString(),
-          windowEnd: att.report.windowEnd.toString(),
-          totalTips: att.report.totalTips.toString(),
-          postCount: att.report.postCount.toString(),
-          followerDelta: att.report.followerDelta.toString(),
-          uniqueTippers: att.report.uniqueTippers,
-        },
-      });
+  app.get("/attestations/:creator", oracleAuth, validateParams(creatorParamsSchema), (req, res) => {
+    const { creator } = req.params;
+    const att = deps.attestationCache.get(creator as string);
+    if (!att) {
+      const err = notFoundError("no attestation found for this creator");
+      res
+        .status(err.statusCode)
+        .json(err.toJSON((req as Request & { requestId?: string }).requestId));
+      return;
     }
-  );
+
+    res.json({
+      oracleName: att.oracleName,
+      signerKey: att.signerKey,
+      keyVersion: att.keyVersion,
+      rotationEpoch: att.rotationEpoch,
+      reportHash: att.reportHash,
+      reportCbor: att.reportCbor.toString("hex"),
+      signature: att.signature.toString("hex"),
+      txHash: att.txHash,
+      submittedAt: att.submittedAt,
+      report: {
+        version: att.report.version,
+        creator: Buffer.from(att.report.creator).toString("hex"),
+        windowStart: att.report.windowStart.toString(),
+        windowEnd: att.report.windowEnd.toString(),
+        totalTips: att.report.totalTips.toString(),
+        postCount: att.report.postCount.toString(),
+        followerDelta: att.report.followerDelta.toString(),
+        uniqueTippers: att.report.uniqueTippers,
+      },
+    });
+  });
 
   app.get("/metrics/cache", oracleAuth, (_req, res) => {
     res.json(deps.attestationCache.getStats());
   });
 
-  app.use("/analytics", oracleAuth, createEarningsRouter(deps.db));
-  app.use("/analytics", oracleAuth, createLeaderboardRouter(deps.db));
+  // ── Active window definitions endpoint (#2086) ─────────────────────────────
+  app.get("/analytics/windows", oracleAuth, (_req, res) => {
+    res.json({
+      windows: aggregation.windows.map((w) => ({
+        label: w.label,
+        duration_ms: w.durationMs,
+      })),
+      series_window: aggregation.seriesWindow.label,
+      contract_window: aggregation.contractWindow.label,
+      leaderboard_periods: aggregation.leaderboardPeriods,
+    });
+  });
+
+  app.use("/analytics", oracleAuth, createEarningsRouter(deps.db, { aggregation }));
+  app.use("/analytics", oracleAuth, createLeaderboardRouter(deps.db, { aggregation }));
 
   // ── Admin endpoints (authenticated with ADMIN_SECRET) ──────────────────────
   const adminRouter = createAdminRouter({

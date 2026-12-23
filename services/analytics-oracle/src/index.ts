@@ -9,7 +9,12 @@ import { submitAttestation } from "./submitter.js";
 import { AnalyticsReport, SignedAttestation } from "./types.js";
 import { logger } from "./logger.js";
 import { initRateLimiter } from "./middleware/rate-limiter.js";
-import { loadRateLimitConfig, dbPoolConfig, oracleCronConfig } from "./config.js";
+import {
+  loadRateLimitConfig,
+  dbPoolConfig,
+  oracleCronConfig,
+  oracleAggregationConfig,
+} from "./config.js";
 import { attachPoolMonitoring } from "./db-pool-monitor.js";
 import { AttestationCache } from "./attestation-cache.js";
 import { jobRunMetrics } from "./job-metrics.js";
@@ -349,6 +354,7 @@ const app = createOracleApp({
   signer: oracleSigner,
   keystore,
   submitManualAttestation,
+  aggregation: oracleAggregationConfig,
 });
 
 async function main(): Promise<void> {

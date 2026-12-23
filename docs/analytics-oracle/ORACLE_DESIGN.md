@@ -14,6 +14,7 @@ a deployment.
 Related code:
 
 - `services/analytics-oracle/src/index.ts`: the scheduler and HTTP app
+- `services/analytics-oracle/src/aggregation-windows.ts`: configurable windows (#2086)
 - `services/analytics-oracle/src/db.ts`: creator statistics query
 - `services/analytics-oracle/src/codec.ts`: report encoding and hashing
 - `services/analytics-oracle/src/signer.ts`, `src/secrets.ts`: signing key
@@ -221,6 +222,7 @@ window, or `502` if submission fails.
 | Method | Path                                      | Auth                                              | Purpose                                                            |
 | ------ | ----------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------ |
 | `GET`  | `/attestations/:creator`                  | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Latest cached attestation for a creator                            |
+| `GET`  | `/analytics/windows`                      | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Active aggregation window definitions (#2086)                      |
 | `GET`  | `/analytics/creators/:accountId/earnings` | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Creator earnings view from the database (see `routes/earnings.ts`) |
 | `GET`  | `/analytics/leaderboard/weekly`           | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Weekly top tippers leaderboard (see `routes/leaderboard.ts`)       |
 | `GET`  | `/analytics/leaderboard/creators/weekly`  | Bearer token (`ORACLE_API_TOKENS`) + Rate limited | Creators ranked by tips received in a UTC week (section 4.2)       |
@@ -501,6 +503,10 @@ see whether limits are shared.
 | `TRUSTED_PROXIES`                                                                                      | loopback and RFC 1918        | Proxy ranges allowed to set `X-Forwarded-For`                                                              |
 | `SHUTDOWN_DRAIN_TIMEOUT_MS`                                                                            | `30000`                      | Drain window before forced exit                                                                            |
 | `DB_POOL_MAX`, `DB_POOL_IDLE_TIMEOUT_MS`, `DB_POOL_CONNECTION_TIMEOUT_MS`, `DB_POOL_STATS_INTERVAL_MS` | `20`, `10000`, `5000`, `0`   | PostgreSQL pool                                                                                            |
+| `AGGREGATION_WINDOWS`                                                                                  | `24h,7d,30d`                 | Comma-separated breakdown windows for the earnings dashboard, ascending (issue #2086)                      |
+| `AGGREGATION_SERIES_WINDOW`                                                                            | `30d`                        | Horizon of the by-day earnings series; must cover the largest breakdown window                             |
+| `AGGREGATION_CONTRACT_WINDOW`                                                                          | `24h`                        | Window whose totals feed the on-chain aggregate; must appear in `AGGREGATION_WINDOWS`                      |
+| `LEADERBOARD_PERIODS`                                                                                  | `weekly,monthly`             | Leaderboard periods to serve; each must be `weekly` or `monthly`                                           |
 | Cache and rate-limit variables                                                                         | see sections 5 and 7         |                                                                                                            |
 
 Source of truth: `services/analytics-oracle/src/config.ts`, `src/index.ts`, and

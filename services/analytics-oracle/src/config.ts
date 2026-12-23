@@ -43,6 +43,7 @@
  */
 
 import { resolveRateLimitEnv } from "@linkora/types/src/rate-limit-env.js";
+import { resolveAggregationConfig, type OracleAggregationConfig } from "./aggregation-windows.js";
 
 export interface OracleRateLimitConfig {
   windowMs: number;
@@ -124,3 +125,14 @@ export const oracleCronConfig: OracleCronConfig = {
 export function loadRateLimitConfig() {
   return resolveRateLimitEnv("analytics-oracle");
 }
+
+/**
+ * Eagerly resolved aggregation window configuration (#2086).
+ *
+ * Evaluated at module-import time (which happens before the server binds its
+ * port), so an invalid AGGREGATION_WINDOWS / AGGREGATION_SERIES_WINDOW /
+ * AGGREGATION_CONTRACT_WINDOW / LEADERBOARD_PERIODS setting fails startup
+ * validation loudly instead of producing an oracle that aggregates over
+ * nonsense windows.
+ */
+export const oracleAggregationConfig: OracleAggregationConfig = resolveAggregationConfig();
