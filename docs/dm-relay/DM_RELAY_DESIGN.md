@@ -43,29 +43,29 @@ happen). It cannot see plaintext or session keys.
 
 ## 2. Components
 
-| Module                          | Responsibility                                                                |
-| ------------------------------- | ----------------------------------------------------------------------------- |
-| `src/server.ts`                 | HTTP and WebSocket server, graceful shutdown, mounts routes                   |
-| `src/routes.ts`                 | REST routes, WebSocket frame handling                                         |
-| `src/ws-connection.ts`          | WebSocket challenge, verification, and binding to an inbox                    |
-| `src/ws-registry.ts`            | Open sockets by address, frame sending                                        |
-| `src/ws-message-limits.ts`      | Per-connection token bucket and its live-reloaded limits                      |
-| `src/message-delivery.ts`       | Real-time push, or buffering and ordered flush for offline recipients         |
-| `src/offline-queue.ts`          | Redis and in-memory offline buffers                                           |
-| `src/typing-session.ts`         | Typing indicator state per connection                                         |
-| `src/receipts.ts`               | Routes delivery and read receipts back to senders                             |
-| `src/presence.ts`               | Opt-in online/offline transitions to conversation peers (#2081)               |
-| `src/routes/health.ts`          | `/health`, `/health/live`, `/health/ready`, `/health/startup`                 |
-| `src/auth.ts`                   | Signature verification, replay cache, challenge helpers                       |
-| `src/middleware/auth.ts`        | Per-route auth: message signature, address ownership, conversation membership |
-| `src/middleware/idempotency.ts` | `X-Idempotency-Key` claim, replay, and conflict detection                     |
-| `src/middleware/rateLimit.ts`   | Per-sender and per-conversation rate limiting                                 |
-| `src/validation.ts`             | Zod schemas for bodies, queries, and cursors                                  |
-| `src/database.ts`               | Storage: messages, idempotency keys, retention deletes                        |
-| `src/cleanup.ts`                | Daily cron that runs the retention deletes                                    |
-| `src/typing-rate-limit.ts`      | Bounded throttle for typing notifications                                     |
-| `src/ws-shutdown.ts`            | Closes live WebSocket connections during shutdown                             |
-| `src/migrate.ts`                | Applies `migrations/*.sql` in filename order                                  |
+| Module                          | Responsibility                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/server.ts`                 | HTTP and WebSocket server, graceful shutdown, mounts routes                              |
+| `src/routes.ts`                 | REST routes, WebSocket frame handling                                                    |
+| `src/ws-connection.ts`          | WebSocket challenge, verification, and binding to an inbox                               |
+| `src/ws-registry.ts`            | Open sockets by address, frame sending                                                   |
+| `src/ws-message-limits.ts`      | Per-connection token bucket and its live-reloaded limits                                 |
+| `src/message-delivery.ts`       | Real-time push with retry/backoff, or buffering and ordered flush for offline recipients |
+| `src/offline-queue.ts`          | Redis and in-memory offline buffers                                                      |
+| `src/typing-session.ts`         | Typing indicator state per connection                                                    |
+| `src/receipts.ts`               | Routes delivery and read receipts back to senders                                        |
+| `src/delivery-retry.ts`         | Retry bounds for transient recipient push failures (#2083)                               |
+| `src/routes/health.ts`          | `/health`, `/health/live`, `/health/ready`, `/health/startup`                            |
+| `src/auth.ts`                   | Signature verification, replay cache, challenge helpers                                  |
+| `src/middleware/auth.ts`        | Per-route auth: message signature, address ownership, conversation membership            |
+| `src/middleware/idempotency.ts` | `X-Idempotency-Key` claim, replay, and conflict detection                                |
+| `src/middleware/rateLimit.ts`   | Per-sender and per-conversation rate limiting                                            |
+| `src/validation.ts`             | Zod schemas for bodies, queries, and cursors                                             |
+| `src/database.ts`               | Storage: messages, idempotency keys, retention deletes                                   |
+| `src/cleanup.ts`                | Daily cron that runs the retention deletes                                               |
+| `src/typing-rate-limit.ts`      | Bounded throttle for typing notifications                                                |
+| `src/ws-shutdown.ts`            | Closes live WebSocket connections during shutdown                                        |
+| `src/migrate.ts`                | Applies `migrations/*.sql` in filename order                                             |
 
 ---
 
@@ -362,6 +362,14 @@ prototype `src/index.ts`. It deletes from the legacy `messages` table, not
 When the recipient has no open socket, the message is also buffered in Redis and
 delivered, oldest first, when they next connect.
 
+- **Transient failures retry first (#2083).** A recipient whose socket is open
+  but fails the write — a send-after-close race, `EPIPE` mid-send, or a socket
+  terminating between the liveness check and the write — is retried with
+  exponential backoff: `DELIVERY_RETRY_BASE_BACKOFF_MS`, doubling, capped at
+  `DELIVERY_RETRY_MAX_BACKOFF_MS`, for at most `DELIVERY_RETRY_MAX_ATTEMPTS`
+  pushes. A push that exhausts that budget is buffered exactly like an offline
+  recipient's, so a transient failure never drops or permanently aborts
+  delivery. Retry-path logs carry the message id and the attempt count.
 - **Cap.** Each conversation holds up to `OFFLINE_QUEUE_MAX_PER_CONVERSATION`
   messages (default `100`) per recipient. Beyond that the oldest is evicted and
   its sender gets a `message_dropped` frame if they are connected.
@@ -578,6 +586,8 @@ Keep the two separate. Production behavior is described by `server.ts` and
 | `WS_MESSAGE_RATE_PER_SEC`, `WS_MESSAGE_BURST`                                                          | `20`, `120`                | Per-connection WebSocket limit                       |
 | `WS_MESSAGE_LIMITS_FILE`                                                                               | unset                      | JSON file overriding that limit, reloaded live       |
 | `OFFLINE_QUEUE_MAX_PER_CONVERSATION`                                                                   | `100`                      | Offline buffer cap                                   |
+| `DELIVERY_RETRY_MAX_ATTEMPTS`                                                                          | `5`                        | Push attempts per message (#2083)                    |
+| `DELIVERY_RETRY_BASE_BACKOFF_MS`, `DELIVERY_RETRY_MAX_BACKOFF_MS`                                      | `250`, `8000`              | Backoff for retried message pushes (#2083)           |
 | `ALLOW_IN_MEMORY_RATE_LIMIT`                                                                           | unset                      | Explicit opt-out for single-replica production       |
 | `CORS_ORIGIN`                                                                                          | `http://localhost:3000`    | Comma-separated allowed origins                      |
 | `MESSAGE_TTL_DAYS`                                                                                     | `7`                        | Retention for stored messages                        |

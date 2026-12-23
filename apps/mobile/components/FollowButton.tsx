@@ -1,12 +1,5 @@
 import React, { useEffect } from "react";
-import {
-  TouchableOpacity,
-  Text,
-  StyleSheet,
-  ActivityIndicator,
-  Alert,
-  View,
-} from "react-native";
+import { TouchableOpacity, Text, StyleSheet, ActivityIndicator, Alert, View } from "react-native";
 import { useFollow } from "../hooks/useFollow";
 import { useNetwork } from "../hooks/useNetwork";
 import { impact } from "../utils/haptics";

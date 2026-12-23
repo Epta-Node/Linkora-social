@@ -1,6 +1,15 @@
 import { useColorScheme } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createContext, createElement, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  createElement,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import { themes, type ColorScheme, type ThemeTokens } from "./tokens";
 
@@ -14,7 +23,10 @@ export interface UseThemeResult {
 
 export type ThemePreference = ColorScheme | "system";
 const THEME_PREFERENCE_KEY = "linkora.theme.preference";
-const ThemeContext = createContext<{ preference: ThemePreference; setPreference: (value: ThemePreference) => void } | null>(null);
+const ThemeContext = createContext<{
+  preference: ThemePreference;
+  setPreference: (value: ThemePreference) => void;
+} | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
@@ -36,7 +48,8 @@ export function useTheme(): UseThemeResult {
   const preference = context?.preference ?? "system";
 
   return useMemo(() => {
-    const colorScheme: ColorScheme = preference === "system" ? (systemScheme === "light" ? "light" : "dark") : preference;
+    const colorScheme: ColorScheme =
+      preference === "system" ? (systemScheme === "light" ? "light" : "dark") : preference;
     return {
       colorScheme,
       isDark: colorScheme === "dark",

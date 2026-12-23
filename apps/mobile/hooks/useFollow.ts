@@ -34,7 +34,8 @@ export const useFollow = (targetAddress: string) => {
 
   const toggleFollow = useCallback(async () => {
     if (isOffline) {
-      const message = "You are offline. Follow actions are unavailable until your connection is restored.";
+      const message =
+        "You are offline. Follow actions are unavailable until your connection is restored.";
       showError(message);
       setError(new Error(message));
       return;

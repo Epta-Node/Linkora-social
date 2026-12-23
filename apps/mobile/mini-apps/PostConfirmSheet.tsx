@@ -10,11 +10,7 @@ export type PostConfirmSheetProps = {
   onCancel: () => void;
 };
 
-export function PostConfirmSheet({
-  initialContent,
-  onConfirm,
-  onCancel,
-}: PostConfirmSheetProps) {
+export function PostConfirmSheet({ initialContent, onConfirm, onCancel }: PostConfirmSheetProps) {
   const [content, setContent] = useState(initialContent);
 
   const charCount = content.length;
@@ -54,7 +50,7 @@ export function PostConfirmSheet({
             disabled={isEmpty || isOverLimit}
             style={{
               ...styles.confirmButton,
-              ...((isEmpty || isOverLimit) ? styles.confirmButtonDisabled : {}),
+              ...(isEmpty || isOverLimit ? styles.confirmButtonDisabled : {}),
             }}
           >
             Post

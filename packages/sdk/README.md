@@ -2,6 +2,34 @@
 
 Typed TypeScript client for `LinkoraContract` on Stellar.
 
+## Quickstart
+
+Install the package:
+
+```bash
+pnpm add linkora-sdk
+# or
+npm install linkora-sdk
+```
+
+Initialize a client against Stellar testnet:
+
+```ts
+import { LinkoraClient } from "linkora-sdk";
+
+const client = new LinkoraClient({
+  contractId: "C...YOUR_CONTRACT_ID...",
+  rpcUrl: "https://soroban-testnet.stellar.org",
+  networkPassphrase: "Test SDF Network ; September 2015",
+});
+
+// Read example
+const profile = await client.getProfile("G...YOUR_PUBLIC_KEY...");
+console.log(profile);
+```
+
+For the full generated API reference, see [`docs/sdk/api`](../../docs/sdk/api/README.md).
+
 ## API reference
 
 The full API reference is generated from the JSDoc on the public exports with

@@ -298,6 +298,10 @@ impl LinkoraVesting {
         bump_instance(&env);
     }
 
+    /// Returns a vest by ID, if present.
+    /// - `vest_id`: Vest identifier.
+    ///
+    /// Returns: `Option<Vest>`.
     pub fn get_vest(env: Env, vest_id: u64) -> Option<Vest> {
         env.storage().persistent().get(&DataKey::Vest(vest_id))
     }
@@ -323,14 +327,23 @@ impl LinkoraVesting {
         claimable(&env, &vest)
     }
 
+    /// Returns the total number of vests created.
+    ///
+    /// Returns: `u64`.
     pub fn get_vest_count(env: Env) -> u64 {
         env.storage().instance().get(&VEST_COUNT).unwrap_or(0u64)
     }
 
+    /// Get admin.
+    ///
+    /// Returns: `Option<Address>`.
     pub fn get_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&ADMIN)
     }
 
+    /// Get treasury.
+    ///
+    /// Returns: `Option<Address>`.
     pub fn get_treasury(env: Env) -> Option<Address> {
         env.storage().instance().get(&TREASURY)
     }

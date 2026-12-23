@@ -72,14 +72,11 @@ export function useInstalledApps() {
     setApps(updated);
   }, []);
 
-  const isInstalled = useCallback(
-    (appId: string) => apps.some((a) => a.id === appId),
-    [apps],
-  );
+  const isInstalled = useCallback((appId: string) => apps.some((a) => a.id === appId), [apps]);
 
   const discoverable = useMemo(
     () => AVAILABLE_APPS.filter((app) => !isInstalled(app.id)),
-    [isInstalled],
+    [isInstalled]
   );
 
   return { apps, loaded, install, uninstall, isInstalled, discoverable };

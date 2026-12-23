@@ -19,11 +19,15 @@ async function hapticsEnabled(): Promise<boolean> {
   return enabled;
 }
 
-export async function impact(style: Haptics.ImpactFeedbackStyle | "light" | "medium" | "heavy"): Promise<void> {
+export async function impact(
+  style: Haptics.ImpactFeedbackStyle | "light" | "medium" | "heavy"
+): Promise<void> {
   if (await hapticsEnabled()) await Haptics.impactAsync(style).catch(() => undefined);
 }
 
-export async function notification(type: Haptics.NotificationFeedbackType | "success" | "error"): Promise<void> {
+export async function notification(
+  type: Haptics.NotificationFeedbackType | "success" | "error"
+): Promise<void> {
   if (await hapticsEnabled()) await Haptics.notificationAsync(type).catch(() => undefined);
 }
 
