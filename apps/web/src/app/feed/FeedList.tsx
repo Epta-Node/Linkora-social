@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfiniteScroll } from "@/components/InfiniteScroll";
 import { PostCardSkeleton, type Post } from "@/components/PostCard";
 import { OptimisticPostCard } from "@/components/feed/OptimisticPostCard";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { isAboveTheFold } from "@/lib/responsiveImage";
 import { useInfiniteFeed, type CursorPage } from "@/hooks/useInfiniteFeed";
 import { useSlowConnection } from "@/hooks/useSlowConnection";
@@ -160,9 +161,14 @@ export function FeedList({ tab, address, initial }: FeedListProps) {
 
   if (visibleItems.length === 0 && !isFetchingNextPage) {
     return (
-      <div className="py-16 text-center text-[var(--text-muted)]" data-testid="empty-feed">
-        {EMPTY_MESSAGE[tab]}
-      </div>
+      <EmptyState
+        testId="empty-feed"
+        variant="feed"
+        title={tab === "for-you" ? "No posts yet" : "Your Following feed is empty"}
+        description={EMPTY_MESSAGE[tab]}
+        primaryAction={{ label: "Explore Creators", href: "/explore" }}
+        secondaryAction={{ label: "Browse Pools", href: "/pools" }}
+      />
     );
   }
 

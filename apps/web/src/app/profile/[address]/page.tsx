@@ -16,6 +16,7 @@ import { FollowDrawer } from "@/components/profile/FollowDrawer";
 import { CreatorTokenPanel } from "@/components/profile/CreatorTokenPanel";
 import { VerificationBadge } from "@/components/VerificationBadge";
 import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { ProfileHeaderSkeleton } from "@/components/skeletons";
 import {
   TransactionBuilder,
@@ -283,8 +284,14 @@ export default function ProfilePage() {
 
   if (state.status === "not-found") {
     return (
-      <div className="flex h-screen items-center justify-center bg-[var(--bg-primary)] text-[var(--text-muted)]">
-        {WEB_STRINGS.profile.notFound}
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-primary)] px-4">
+        <EmptyState
+          variant="profile"
+          title={WEB_STRINGS.profile.notFound}
+          description="We could not locate an on-chain profile for this Stellar address."
+          primaryAction={{ label: "Explore Feed", href: "/feed" }}
+          secondaryAction={{ label: "Search Profiles", href: "/search?tab=profiles" }}
+        />
       </div>
     );
   }
@@ -512,9 +519,18 @@ export default function ProfilePage() {
             </div>
 
             {posts.length === 0 ? (
-              <div className="bg-[var(--bg-secondary)] p-4 rounded-xl border border-[var(--bg-tertiary)] text-center text-[var(--text-muted)] py-12">
-                No posts yet.
-              </div>
+              <EmptyState
+                variant="profile"
+                headingLevel={3}
+                title="No posts yet."
+                description={
+                  isSelf
+                    ? "You haven't published any posts yet. Share an update with the community."
+                    : "This creator hasn't published any posts yet. Check back soon or explore the feed."
+                }
+                primaryAction={{ label: "Explore Feed", href: "/feed" }}
+                secondaryAction={{ label: "Discover Creators", href: "/explore" }}
+              />
             ) : (
               <div className="space-y-4">
                 {posts.map((post) => (
