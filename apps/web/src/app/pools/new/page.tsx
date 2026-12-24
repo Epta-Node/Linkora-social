@@ -444,7 +444,6 @@ const styles: Record<string, CSSProperties> = {
     fontSize: "var(--text-base)",
     background: "var(--color-bg)",
     color: "var(--color-text-primary)",
-    outline: "none",
     transition: "border-color 0.2s",
     boxSizing: "border-box" as const,
   },
@@ -546,7 +545,6 @@ const styles: Record<string, CSSProperties> = {
     color: "var(--color-text-primary)",
     cursor: "pointer",
     minWidth: "140px",
-    outline: "none",
   },
   thresholdPreview: {
     padding: "var(--space-4)",

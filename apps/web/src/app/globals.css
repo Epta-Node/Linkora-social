@@ -31,15 +31,15 @@
   --color-neutral-800: #1f2937;
   --color-neutral-900: #111827;
   --color-neutral-950: #0f172a;
-  --color-success: #10b981;
+  --color-success: #047857;
   --color-success-light: #d1fae5;
   --color-success-text: #065f46;
-  --color-warning: #f59e0b;
+  --color-warning: #b45309;
   --color-warning-light: #fef3c7;
-  --color-error: #ef4444;
+  --color-error: #b91c1c;
   --color-error-light: #fee2e2;
   --color-error-text: #991b1b;
-  --color-info: #3b82f6;
+  --color-info: #1d4ed8;
   --color-info-light: #dbeafe;
   --color-info-text: #1e40af;
   --color-bg: #ffffff;
@@ -48,10 +48,12 @@
   --color-border: #e5e7eb;
   --color-border-strong: #d1d5db;
   --color-text-primary: #111827;
-  --color-text-secondary: #6b7280;
-  --color-text-disabled: #9ca3af;
+  --color-text-secondary: #4b5563;
+  --color-text-disabled: #6b7280;
   --color-text-inverse: #ffffff;
   --color-text-on-brand: #ffffff;
+  --color-focus-ring: #6d28d9;
+  --color-focus-ring-halo: rgba(109, 40, 217, 0.25);
 
   /* Existing tokens */
   --background: var(--color-bg);
@@ -62,8 +64,8 @@
 
   /* SPEC.md design tokens — Profile page, layout shell, etc. */
   --bg-tertiary: var(--color-surface-2);
-  --accent-coral: #ff6b5b;
-  --accent-teal: #4ecdc4;
+  --accent-coral: #c83728;
+  --accent-teal: #0f766e;
   --text-muted: var(--color-text-secondary);
   --success: var(--color-success);
   --error: var(--color-error);
@@ -115,9 +117,11 @@
   --color-border: #e5e7eb;
   --color-border-strong: #d1d5db;
   --color-text-primary: #111827;
-  --color-text-secondary: #6b7280;
-  --color-text-disabled: #9ca3af;
-  --color-text-inverse: #111827;
+  --color-text-secondary: #4b5563;
+  --color-text-disabled: #6b7280;
+  --color-text-inverse: #ffffff;
+  --color-focus-ring: #6d28d9;
+  --color-focus-ring-halo: rgba(109, 40, 217, 0.25);
 
   --color-success-light: #d1fae5;
   --color-success-text: #065f46;
@@ -151,13 +155,19 @@
   --color-border: #334155;
   --color-border-strong: #475569;
   --color-text-primary: #f9fafb;
-  --color-text-secondary: #9ca3af;
-  --color-text-disabled: #4b5563;
+  --color-text-secondary: #cbd5e1;
+  --color-text-disabled: #94a3b8;
   --color-text-inverse: #111827;
+  --color-focus-ring: #a78bfa;
+  --color-focus-ring-halo: rgba(167, 139, 250, 0.3);
+  --accent-coral: #dc2626;
+  --accent-teal: #2dd4bf;
 
   /* Semantic state colors — WCAG AA contrast on dark surfaces */
+  --color-success: #34d399;
   --color-success-light: #064e3b;
   --color-success-text: #6ee7b7;
+  --color-error: #fca5a5;
   --color-error-light: #450a0a;
   --color-error-text: #fca5a5;
   --color-info-light: #1e3a5f;
@@ -199,9 +209,11 @@
     --color-border: #334155;
     --color-border-strong: #475569;
     --color-text-primary: #f9fafb;
-    --color-text-secondary: #9ca3af;
-    --color-text-disabled: #4b5563;
+    --color-text-secondary: #cbd5e1;
+    --color-text-disabled: #94a3b8;
     --color-text-inverse: #111827;
+    --color-focus-ring: #a78bfa;
+    --color-focus-ring-halo: rgba(167, 139, 250, 0.3);
 
     --background: var(--color-bg);
     --foreground: var(--color-text-primary);
@@ -222,10 +234,21 @@
   }
 }
 
-/* WCAG 2.1 focus indicators — 3:1 minimum contrast ratio */
-:focus-visible {
-  outline: 2px solid var(--color-primary);
+/* WCAG 2.1 standardized focus-visible indicators (>= 3:1 contrast ratio) */
+:focus-visible,
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--color-focus-ring-halo);
 }
 
 :focus:not(:focus-visible) {

@@ -56,6 +56,9 @@ jobs:
       - name: Run JS/TS tests
         run: pnpm test
 
+      - name: Run Accessibility (axe) checks
+        run: pnpm --filter apps-web test -- --ci --testPathPattern="a11y"
+
       - name: Build all packages
         run: pnpm build
 
