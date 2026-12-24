@@ -61,6 +61,40 @@ export const GetMessagesQuerySchema = z.object({
   cursor: z.string().optional(),
 });
 
+export const GetHistoryQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().optional(),
+  order: z.enum(["desc", "asc"]).default("desc"),
+});
+
+export type GetHistoryQuery = z.infer<typeof GetHistoryQuerySchema>;
+
+export interface HistoryCursorParts {
+  seq?: string;
+  createdAt?: Date;
+  id?: string;
+}
+
+export function createHistoryCursor(seq: string | number): string {
+  return Buffer.from(`seq:${String(seq)}`).toString("base64");
+}
+
+export function parseHistoryCursor(cursor: string): HistoryCursorParts {
+  try {
+    const decoded = Buffer.from(cursor, "base64").toString("utf-8");
+    if (decoded.startsWith("seq:")) {
+      const seq = decoded.slice(4);
+      if (!/^\d+$/.test(seq)) {
+        throw new Error("Invalid sequence cursor");
+      }
+      return { seq };
+    }
+    return parseCursor(cursor);
+  } catch {
+    throw new Error("Invalid cursor format");
+  }
+}
+
 export const ConversationIdSchema = conversationIdSchema;
 
 export const AddressParamSchema = z.object({

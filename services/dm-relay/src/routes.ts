@@ -12,15 +12,19 @@ import { validateBody, validateQuery, validateParams } from "./middleware/valida
 import {
   getSendMessageSchema,
   GetMessagesQuerySchema,
+  GetHistoryQuerySchema,
   AddressParamSchema,
   ConversationIdParamSchema,
   PresenceSettingsBodySchema,
   parseCursor,
   createCursor,
+  parseHistoryCursor,
+  createHistoryCursor,
   getMaxMessageBytes,
   type SendMessageRequest,
   type PresenceSettingsRequest,
 } from "./validation";
+import { resolveTraceId } from "./tracing";
 import { stellarAddressSchema } from "@linkora/types/src/schemas";
 import { createConversationId, sanitizeError } from "./utils";
 import { z, ZodError } from "zod";
@@ -74,9 +78,11 @@ export function registerWsClient(
   ws: WebSocket,
   inflightCounter?: InflightCounter,
   maxMessageBytes: number = getMaxMessageBytes(),
-  messageLimiter?: ConnectionMessageLimiter
+  messageLimiter?: ConnectionMessageLimiter,
+  traceId?: string
 ): void {
-  addClient(address, ws);
+  addClient(address, ws, traceId);
+  const traceFields = traceId ? { traceId } : {};
   const typing = new TypingSession(address, typingRateLimitMap, TYPING_RATE_LIMIT_WINDOW_MS);
 
   ws.on("message", async (data) => {
@@ -90,7 +96,7 @@ export function registerWsClient(
 
     if (rawLength > maxMessageBytes) {
       logger.warn(
-        { authenticatedAddress: address, rawLength, maxMessageBytes },
+        { ...traceFields, authenticatedAddress: address, rawLength, maxMessageBytes },
         "WebSocket frame exceeded max message size limit"
       );
       ws.close(CLOSE_MESSAGE_TOO_LARGE, "Message too large");
@@ -104,12 +110,19 @@ export function registerWsClient(
     const verdict = messageLimiter?.consume();
     if (verdict && !verdict.allowed) {
       if (verdict.notify) {
-        logger.warn({ authenticatedAddress: address }, "WebSocket message rate limit exceeded");
-        await sendFrame(ws, {
-          type: "throttled",
-          retry_after_ms: verdict.retryAfterMs,
-          limit: { rate_per_sec: verdict.limits.ratePerSec, burst: verdict.limits.burst },
-        });
+        logger.warn(
+          { ...traceFields, authenticatedAddress: address },
+          "WebSocket message rate limit exceeded"
+        );
+        await sendFrame(
+          ws,
+          {
+            type: "throttled",
+            retry_after_ms: verdict.retryAfterMs,
+            limit: { rate_per_sec: verdict.limits.ratePerSec, burst: verdict.limits.burst },
+          },
+          traceId
+        );
       }
       return;
     }
@@ -127,25 +140,34 @@ export function registerWsClient(
         const messageId = payload.messageId;
         if (typeof messageId !== "string" || messageId.length === 0) {
           logger.warn(
-            { authenticatedAddress: address },
+            { ...traceFields, authenticatedAddress: address },
             "Invalid delivered receipt: missing messageId"
           );
           return;
         }
-        logger.info({ messageId, recipient: address }, "Delivered receipt received");
-        forwardReceiptToSender(messageId, "delivered");
+        logger.info(
+          { ...traceFields, messageId, recipient: address },
+          "Delivered receipt received"
+        );
+        forwardReceiptToSender(messageId, "delivered", {}, traceId);
         return;
       }
 
       if (payload.type === "read") {
         const messageId = payload.messageId;
         if (typeof messageId !== "string" || messageId.length === 0) {
-          logger.warn({ authenticatedAddress: address }, "Invalid read receipt: missing messageId");
+          logger.warn(
+            { ...traceFields, authenticatedAddress: address },
+            "Invalid read receipt: missing messageId"
+          );
           return;
         }
         const readAt = typeof payload.readAt === "number" ? payload.readAt : Date.now();
-        logger.info({ messageId, recipient: address, readAt }, "Read receipt received");
-        forwardReceiptToSender(messageId, "read", { readAt });
+        logger.info(
+          { ...traceFields, messageId, recipient: address, readAt },
+          "Read receipt received"
+        );
+        forwardReceiptToSender(messageId, "read", { readAt }, traceId);
         return;
       }
 
@@ -157,7 +179,10 @@ export function registerWsClient(
           peer === address ||
           !stellarAddressSchema.safeParse(peer).success
         ) {
-          logger.warn({ authenticatedAddress: address }, "Invalid typing indicator frame");
+          logger.warn(
+            { ...traceFields, authenticatedAddress: address },
+            "Invalid typing indicator frame"
+          );
           return;
         }
 
@@ -175,7 +200,7 @@ export function registerWsClient(
       if (payload.type === "typing_status") {
         if (payload.sender && payload.sender !== address) {
           logger.warn(
-            { authenticatedAddress: address, payloadSender: payload.sender },
+            { ...traceFields, authenticatedAddress: address, payloadSender: payload.sender },
             "Typing notification sender mismatch abuse detected"
           );
           return;
@@ -184,7 +209,7 @@ export function registerWsClient(
         const recipient = payload.recipient;
         if (typeof recipient !== "string" || !stellarAddressSchema.safeParse(recipient).success) {
           logger.warn(
-            { authenticatedAddress: address, recipient },
+            { ...traceFields, authenticatedAddress: address, recipient },
             "Invalid typing notification recipient address"
           );
           return;
@@ -195,7 +220,7 @@ export function registerWsClient(
         const lastSent = typingRateLimitMap.get(rateLimitKey, now);
         if (lastSent !== undefined && now - lastSent < TYPING_RATE_LIMIT_WINDOW_MS) {
           logger.warn(
-            { authenticatedAddress: address, recipient },
+            { ...traceFields, authenticatedAddress: address, recipient },
             "Typing notification rate limit exceeded"
           );
           return;
@@ -204,13 +229,23 @@ export function registerWsClient(
 
         inflightCounter?.increment();
         try {
-          logger.info({ sender: address, recipient }, "Typing status notification dispatched");
-          await pushToAddress(recipient, {
-            type: "typing_status",
-            sender: address,
-          });
+          logger.info(
+            { ...traceFields, sender: address, recipient },
+            "Typing status notification dispatched"
+          );
+          await pushToAddress(
+            recipient,
+            {
+              type: "typing_status",
+              sender: address,
+            },
+            traceId
+          );
         } catch (err) {
-          logger.error({ err, sender: address, recipient }, "Failed to push typing status");
+          logger.error(
+            { ...traceFields, err, sender: address, recipient },
+            "Failed to push typing status"
+          );
         } finally {
           inflightCounter?.decrement();
         }
@@ -234,6 +269,7 @@ interface ConversationMessage {
   message_index: number;
   timestamp: number;
   created_at: string;
+  seq?: string | number;
 }
 
 function handleRouteError(error: unknown, requestId: string): { status: number; body: object } {
@@ -305,6 +341,8 @@ export function createRouter(
     async (req: Request, res: Response) => {
       try {
         const messageData = req.body as SendMessageRequest;
+        const traceId = resolveTraceId(req.headers["x-trace-id"], req.requestId);
+        res.setHeader("X-Trace-ID", traceId);
 
         const conversationId = createConversationId(messageData.sender, messageData.recipient);
 
@@ -318,14 +356,17 @@ export function createRouter(
           messageData.ttl_seconds
         );
 
-        logger.info({ requestId: req.requestId, messageId, conversationId }, "Message stored");
+        logger.info(
+          { requestId: req.requestId, traceId, messageId, conversationId },
+          "Message stored"
+        );
 
         // ── Delivery confirmation (#1754) ────────────────────────────────────
         // 1. Track the message so receipts can be routed back to the sender.
-        trackPendingMessage(messageId, messageData.sender);
+        trackPendingMessage(messageId, messageData.sender, traceId);
 
         // 2. Send an immediate WS ACK to the sender (if connected over WS).
-        pushToAddress(messageData.sender, { type: "ack", messageId }).catch(() => {});
+        pushToAddress(messageData.sender, { type: "ack", messageId }, traceId).catch(() => {});
 
         // 3. Push to the recipient, or buffer for their next connection if they
         //    are offline (#2079). Not awaited: the message is already stored, so
@@ -339,12 +380,14 @@ export function createRouter(
           messageIndex: messageData.message_index,
           timestamp: messageData.timestamp,
           ttlSeconds: messageData.ttl_seconds,
+          traceId,
         });
 
         res.status(201).json({
           success: true,
           message_id: messageId,
           conversation_id: conversationId,
+          trace_id: traceId,
           // Immediate server-level ACK included in the HTTP response body so
           // HTTP callers don't need a WebSocket just to confirm receipt.
           ack: { type: "ack", messageId },
@@ -466,6 +509,69 @@ export function createRouter(
         });
       } catch (error) {
         logger.error({ requestId: req.requestId, error }, "Message retrieval error");
+        const { status, body } = handleRouteError(error, req.requestId);
+        res.status(status).json(body);
+      }
+    }
+  );
+
+  /**
+   * GET /messages/conversation/:conversationId/history - Paginated conversation history (#2082).
+   *
+   * Requires participant auth (`conversationAuth`) and paginates using stable
+   * monotonic `seq` cursors so pages never drift across concurrent inserts.
+   */
+  router.get(
+    "/messages/conversation/:conversationId/history",
+    conversationAuth,
+    rateLimitMiddleware,
+    validateParams(ConversationIdParamSchema),
+    validateQuery(GetHistoryQuerySchema),
+    async (req: Request, res: Response) => {
+      try {
+        const conversationId = req.params.conversationId;
+        const query = req.query as unknown as z.infer<typeof GetHistoryQuerySchema>;
+        const cursor = query.cursor ? parseHistoryCursor(query.cursor) : undefined;
+
+        const messages = await database.getConversationHistory(
+          conversationId,
+          query.limit + 1,
+          cursor,
+          query.order
+        );
+
+        const hasMore = messages.length > query.limit;
+        const returnMessages = hasMore ? messages.slice(0, query.limit) : messages;
+
+        let nextCursor: string | undefined;
+        if (hasMore && returnMessages.length > 0) {
+          const lastMessage = returnMessages[returnMessages.length - 1];
+          nextCursor =
+            lastMessage.seq !== undefined
+              ? createHistoryCursor(lastMessage.seq)
+              : createCursor(lastMessage.created_at, lastMessage.id);
+        }
+
+        const responseMessages: ConversationMessage[] = returnMessages.map((msg: DbMessage) => ({
+          id: msg.id,
+          sender: msg.sender,
+          recipient: msg.recipient,
+          ciphertext_b64: msg.ciphertext_b64,
+          message_index: msg.message_index,
+          timestamp: msg.timestamp,
+          created_at: msg.created_at.toISOString(),
+          ...(msg.seq !== undefined ? { seq: String(msg.seq) } : {}),
+        }));
+
+        res.json({
+          conversation_id: conversationId,
+          messages: responseMessages,
+          has_more: hasMore,
+          next_cursor: nextCursor,
+          order: query.order,
+        });
+      } catch (error) {
+        logger.error({ requestId: req.requestId, error }, "Conversation history retrieval error");
         const { status, body } = handleRouteError(error, req.requestId);
         res.status(status).json(body);
       }

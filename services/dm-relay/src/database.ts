@@ -25,6 +25,7 @@ export interface DbMessage {
   message_index: number;
   timestamp: number;
   created_at: Date;
+  seq?: string | number;
   ttl_seconds?: number;
 }
 
@@ -212,6 +213,43 @@ class Database implements PresenceStore {
     }
 
     query += " ORDER BY created_at DESC, id DESC LIMIT $" + (values.length + 1);
+    values.push(limit);
+
+    const result = await this.pool.query(query, values);
+    return result.rows;
+  }
+
+  /**
+   * Keyset-paginated conversation history using monotonic `seq` ordering keys
+   * so cursors remain stable across concurrent inserts (#2082).
+   */
+  async getConversationHistory(
+    conversationId: string,
+    limit: number = 50,
+    cursor?: { seq?: string; createdAt?: Date; id?: string },
+    order: "desc" | "asc" = "desc"
+  ): Promise<DbMessage[]> {
+    const isAsc = order === "asc";
+    let query = `
+      SELECT id, conversation_id, sender, recipient, ciphertext_b64,
+             message_index, timestamp, created_at, seq
+      FROM dm_messages
+      WHERE conversation_id = $1
+    `;
+
+    const values: (string | number | Date)[] = [conversationId];
+
+    if (cursor?.seq !== undefined) {
+      query += isAsc ? " AND seq > $2::bigint" : " AND seq < $2::bigint";
+      values.push(cursor.seq);
+    } else if (cursor?.createdAt && cursor?.id) {
+      query += isAsc ? " AND (created_at, id) > ($2, $3)" : " AND (created_at, id) < ($2, $3)";
+      values.push(cursor.createdAt, cursor.id);
+    }
+
+    query += isAsc
+      ? " ORDER BY seq ASC, created_at ASC, id ASC LIMIT $" + (values.length + 1)
+      : " ORDER BY seq DESC, created_at DESC, id DESC LIMIT $" + (values.length + 1);
     values.push(limit);
 
     const result = await this.pool.query(query, values);
