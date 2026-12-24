@@ -18,6 +18,8 @@ export interface QueuedMessage {
   timestamp: number;
   /** Unix ms after which the message must not be delivered. */
   expiresAt: number;
+  /** Request/connection correlation ID threaded across queue and delivery (#2084). */
+  traceId?: string;
 }
 
 export interface QueueEntry {

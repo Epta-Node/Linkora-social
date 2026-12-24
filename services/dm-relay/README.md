@@ -125,3 +125,5 @@ single-replica production deployment can opt out with
   and message envelope.
 - [`docs/dm-relay/MULTI-DEVICE.md`](../../docs/dm-relay/MULTI-DEVICE.md) —
   multi-device model.
+- [`docs/dm-relay/TRACING.md`](../../docs/dm-relay/TRACING.md) —
+  request and WebSocket correlation tracing guide.

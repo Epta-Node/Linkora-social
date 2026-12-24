@@ -18,10 +18,8 @@ export type OutgoingMessage = Omit<QueuedMessage, "expiresAt"> & { ttlSeconds?: 
 /**
  * Delivers stored messages in real time, with bounded retries for transient
  * recipient failures (#2083), or buffers them until the recipient reconnects
- * (#2079).
- *
- * Work for one recipient runs strictly one task at a time. Without that, a
- * message sent while the buffer is being flushed would overtake older ones.
+ * (#2079), threading request/connection `traceId` values through delivery,
+ * queue, and receipt paths (#2084).
  */
 export class MessageDelivery {
   /** Tail of each recipient's task chain. */
@@ -29,13 +27,6 @@ export class MessageDelivery {
   /** Recipients who reconnected and whose buffer is not drained yet. */
   private readonly needsFlush = new Set<string>();
 
-  /**
-   * @param maxTtlMs Upper bound on how long a message is buffered, normally the
-   *   retention period. A shorter per-message `ttl_seconds` wins.
-   * @param retry Backoff bounds for transient recipient failures (#2083).
-   *   Defaults resolve from the environment, so `loadConfig()` validates them
-   *   once at startup for deployments that construct this directly.
-   */
   constructor(
     private readonly queue: OfflineQueue,
     private readonly maxTtlMs: number = DEFAULT_MAX_TTL_MS,
@@ -43,31 +34,31 @@ export class MessageDelivery {
     private readonly retry: DeliveryRetryOptions = resolveDeliveryRetryOptions()
   ) {}
 
-  /**
-   * Push one frame with bounded exponential-backoff retries (#2083).
-   *
-   * An offline recipient is not a transient failure: `isOnline` gates the loop,
-   * so buffering (#2079) happens immediately instead of burning the retry
-   * budget on sleeps. A recipient whose socket is open but fails the write
-   * retries up to `maxAttempts` with doubling backoff. Every retry-path log
-   * carries the message id and the attempt count, and the caller receives
-   * `false` when the budget is exhausted so it can buffer the message.
-   */
   private async pushWithRetry(
     recipient: string,
     payload: object,
-    messageId: string
+    messageId: string,
+    traceId?: string
   ): Promise<boolean> {
     const sleep = this.retry.sleep ?? deliveryRetrySleep;
     const { maxAttempts } = this.retry;
+    const traceFields = traceId ? { traceId } : {};
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (!isOnline(recipient)) return false;
-      if ((await pushToAddress(recipient, payload)) > 0) {
+      const accepted = traceId
+        ? await pushToAddress(recipient, payload, traceId)
+        : await pushToAddress(recipient, payload);
+      if (accepted > 0) {
         if (attempt > 1) {
           logger.info(
-            { messageId, recipient, attempt, maxAttempts },
+            { ...traceFields, messageId, recipient, attempt, maxAttempts },
             "Message push recovered within retry budget"
+          );
+        } else if (traceId) {
+          logger.info(
+            { traceId, messageId, recipient, attempt },
+            "Message pushed to recipient"
           );
         }
         return true;
@@ -76,14 +67,14 @@ export class MessageDelivery {
 
       const retryInMs = backoffDelayMs(attempt, this.retry);
       logger.warn(
-        { messageId, recipient, attempt, maxAttempts, retryInMs },
+        { ...traceFields, messageId, recipient, attempt, maxAttempts, retryInMs },
         "Transient message push failure — retrying with backoff"
       );
       await sleep(retryInMs);
     }
 
     logger.warn(
-      { messageId, recipient, attempts: maxAttempts },
+      { ...traceFields, messageId, recipient, attempts: maxAttempts },
       "Message push retry budget exhausted — buffering for the next connection"
     );
     return false;
@@ -93,34 +84,52 @@ export class MessageDelivery {
   deliver({ ttlSeconds, ...message }: OutgoingMessage): Promise<void> {
     const ttlMs = Math.min(this.maxTtlMs, (ttlSeconds ?? Infinity) * 1000);
     const queued: QueuedMessage = { ...message, expiresAt: Date.now() + ttlMs };
+    const traceFields = message.traceId ? { traceId: message.traceId } : {};
 
-    return this.run(message.recipient, async () => {
-      if (this.needsFlush.has(message.recipient)) await this.drain(message.recipient);
-      if (await this.pushWithRetry(message.recipient, toFrame(queued), message.id)) return;
-      if (queued.expiresAt <= Date.now()) return;
+    return this.run(
+      message.recipient,
+      async () => {
+        if (this.needsFlush.has(message.recipient)) {
+          await this.drain(message.recipient, message.traceId);
+        }
+        if (await this.pushWithRetry(message.recipient, toFrame(queued), message.id, message.traceId)) {
+          return;
+        }
+        if (queued.expiresAt <= Date.now()) return;
 
-      const evicted = await this.queue.enqueue(queued);
-      for (const messageId of evicted) {
-        logger.info({ messageId }, "Offline queue full, oldest message dropped");
-        // Not awaited: the sender's socket must not hold up this recipient.
-        void pushToAddress(message.sender, {
-          type: "message_dropped",
-          messageId,
-          recipient: message.recipient,
-          conversation_id: message.conversationId,
-          reason: "offline_queue_full",
-        });
-      }
-    });
+        const evicted = await this.queue.enqueue(queued);
+        if (message.traceId) {
+          logger.info(
+            { traceId: message.traceId, messageId: message.id, recipient: message.recipient },
+            "Message buffered in offline queue"
+          );
+        }
+        for (const messageId of evicted) {
+          logger.info({ ...traceFields, messageId }, "Offline queue full, oldest message dropped");
+          void pushToAddress(
+            message.sender,
+            {
+              type: "message_dropped",
+              messageId,
+              recipient: message.recipient,
+              conversation_id: message.conversationId,
+              reason: "offline_queue_full",
+            },
+            message.traceId
+          );
+        }
+      },
+      message.traceId
+    );
   }
 
   /** Send everything buffered for `address`. Call right after it registers. */
-  flush(address: string): Promise<void> {
+  flush(address: string, traceId?: string): Promise<void> {
     this.needsFlush.add(address);
-    return this.run(address, () => this.drain(address));
+    return this.run(address, () => this.drain(address, traceId), traceId);
   }
 
-  private async drain(address: string): Promise<void> {
+  private async drain(address: string, connectionTraceId?: string): Promise<void> {
     if (!this.needsFlush.has(address)) return;
     try {
       while (isOnline(address)) {
@@ -131,33 +140,40 @@ export class MessageDelivery {
         for (let i = 0; i < batch.length; i++) {
           const { message } = batch[i];
           if (message.expiresAt <= Date.now()) continue;
-          // Tracked again so receipts still reach the sender after a long wait.
-          trackPendingMessage(message.id, message.sender);
-          if (!(await this.pushWithRetry(address, toFrame(message), message.id))) {
+          const effectiveTraceId = message.traceId ?? connectionTraceId;
+          trackPendingMessage(message.id, message.sender, effectiveTraceId);
+          if (!(await this.pushWithRetry(address, toFrame(message), message.id, effectiveTraceId))) {
             await this.queue.requeue(address, batch.slice(i));
             stalled = true;
             break;
           }
+          if (effectiveTraceId) {
+            logger.info(
+              { traceId: effectiveTraceId, messageId: message.id, recipient: address },
+              "Delivered buffered message on flush"
+            );
+          }
         }
-        // Retrying the requeued batch in the same breath would spin — the next
-        // take returns the same messages and fails the same way. Return with
-        // the flush marker still set, so the recipient's next deliver() or
-        // flush() retries the remaining buffer.
         if (stalled) return;
       }
       this.needsFlush.delete(address);
     } catch (err) {
-      // Stay marked, so the next message for this recipient tries again.
-      logger.error({ err, address }, "Failed to flush offline messages");
+      logger.error(
+        { err, address, ...(connectionTraceId ? { traceId: connectionTraceId } : {}) },
+        "Failed to flush offline messages"
+      );
     }
   }
 
-  private run(recipient: string, task: () => Promise<void>): Promise<void> {
+  private run(recipient: string, task: () => Promise<void>, traceId?: string): Promise<void> {
     this.inflight?.increment();
     const tail = (this.tails.get(recipient) ?? Promise.resolve())
       .then(task)
       .catch((err) => {
-        logger.error({ err, recipient }, "Message delivery failed; it remains available over REST");
+        logger.error(
+          { err, recipient, ...(traceId ? { traceId } : {}) },
+          "Message delivery failed; it remains available over REST"
+        );
       })
       .finally(() => {
         this.inflight?.decrement();

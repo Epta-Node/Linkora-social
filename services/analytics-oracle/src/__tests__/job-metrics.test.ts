@@ -32,5 +32,12 @@ describe("JobRunMetrics", () => {
     expect(output).toContain(
       'analytics_oracle_job_run_duration_seconds_count{job="daily_creator_stats"} 1'
     );
+    expect(output).toContain(
+      'analytics_oracle_integrity_mismatches_total{job="window_processing"} 0'
+    );
+    metrics.recordIntegrityCheck("window_processing", false);
+    expect(metrics.toPrometheus()).toContain(
+      'analytics_oracle_integrity_mismatches_total{job="window_processing"} 1'
+    );
   });
 });

@@ -10,6 +10,8 @@ interface JobMetrics {
   durationCount: number;
   durationSum: number;
   durationBuckets: number[];
+  integrityMatches: number;
+  integrityMismatches: number;
 }
 
 function createJobMetrics(): JobMetrics {
@@ -19,6 +21,8 @@ function createJobMetrics(): JobMetrics {
     durationCount: 0,
     durationSum: 0,
     durationBuckets: Array<number>(DURATION_BUCKETS_SECONDS.length + 1).fill(0),
+    integrityMatches: 0,
+    integrityMismatches: 0,
   };
 }
 
@@ -57,6 +61,23 @@ export class JobRunMetrics {
     }
   }
 
+  /** Records the outcome of a post-aggregation integrity checksum check (#2085). */
+  recordIntegrityCheck(job: JobName, matched: boolean): void {
+    if (matched) {
+      this.jobs[job].integrityMatches++;
+    } else {
+      this.jobs[job].integrityMismatches++;
+    }
+  }
+
+  getIntegrityMismatchCount(job?: JobName): number {
+    if (job) return this.jobs[job].integrityMismatches;
+    return (
+      this.jobs.window_processing.integrityMismatches +
+      this.jobs.daily_creator_stats.integrityMismatches
+    );
+  }
+
   toPrometheus(): string {
     const lines = [
       "# HELP analytics_oracle_job_runs_total Completed analytics oracle job runs by outcome.",
@@ -86,6 +107,27 @@ export class JobRunMetrics {
         `analytics_oracle_job_run_duration_seconds_bucket{job="${job}",le="+Inf"} ${metrics.durationBuckets[DURATION_BUCKETS_SECONDS.length] ?? 0}`,
         `analytics_oracle_job_run_duration_seconds_sum{job="${job}"} ${metrics.durationSum}`,
         `analytics_oracle_job_run_duration_seconds_count{job="${job}"} ${metrics.durationCount}`
+      );
+    }
+
+    lines.push(
+      "# HELP analytics_oracle_integrity_checks_total Completed aggregate integrity checksum checks by outcome.",
+      "# TYPE analytics_oracle_integrity_checks_total counter"
+    );
+    for (const job of JOB_NAMES) {
+      lines.push(
+        `analytics_oracle_integrity_checks_total{job="${job}",status="match"} ${this.jobs[job].integrityMatches}`,
+        `analytics_oracle_integrity_checks_total{job="${job}",status="mismatch"} ${this.jobs[job].integrityMismatches}`
+      );
+    }
+
+    lines.push(
+      "# HELP analytics_oracle_integrity_mismatches_total Aggregate integrity checksum mismatches detected against indexer rows.",
+      "# TYPE analytics_oracle_integrity_mismatches_total counter"
+    );
+    for (const job of JOB_NAMES) {
+      lines.push(
+        `analytics_oracle_integrity_mismatches_total{job="${job}"} ${this.jobs[job].integrityMismatches}`
       );
     }
 
