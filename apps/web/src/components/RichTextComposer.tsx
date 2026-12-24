@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
+import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 import {
   POST_CONTENT_FALLBACK_MAX_BYTES as MAX_CONTENT_LENGTH,
   postContentTooLongMessage,
@@ -381,7 +382,14 @@ export function RichTextComposer({
             >
               <div className="mention-avatar">
                 {user.avatar ? (
-                  <img src={user.avatar} alt={user.username} />
+                  <ResponsiveImage
+                    src={user.avatar}
+                    alt={user.username}
+                    width={32}
+                    height={32}
+                    sizes="32px"
+                    className="h-full w-full rounded-full object-cover"
+                  />
                 ) : (
                   <span>{user.username.slice(0, 2).toUpperCase()}</span>
                 )}
@@ -400,7 +408,13 @@ export function RichTextComposer({
         <div className="attachments-preview">
           {attachmentPreviews.map((preview, index) => (
             <div key={index} className="attachment-item">
-              <img src={preview} alt={`Attachment ${index + 1}`} />
+              <ResponsiveImage
+                src={preview}
+                alt={`Attachment ${index + 1}`}
+                fill
+                sizes="(min-width: 640px) 120px, 33vw"
+                className="object-cover"
+              />
               <button
                 type="button"
                 onClick={() => removeAttachment(index)}
@@ -719,7 +733,6 @@ export function RichTextComposer({
           border: 1px solid var(--color-border);
           border-radius: 6px;
           font-size: 0.9rem;
-          outline: none;
         }
 
         .poll-option-input:focus {

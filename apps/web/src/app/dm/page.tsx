@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@/hooks/useWallet";
+import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 
 interface Conversation {
   address: string;
@@ -102,10 +103,12 @@ export default function MessagesPage() {
                 href={`/dm/${user.address}`}
                 className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--muted)] p-3 transition-colors hover:border-[var(--color-info)]/40"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <ResponsiveImage
                   src={getBlockieSvg(user.address)}
                   alt=""
+                  width={40}
+                  height={40}
+                  sizes="40px"
                   className="h-10 w-10 shrink-0 rounded-full border border-[var(--border)]"
                 />
                 <div className="min-w-0 flex-1">

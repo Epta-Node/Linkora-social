@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import Image from "next/image";
 import * as Dialog from "@radix-ui/react-dialog";
 import ReactCrop, { centerCrop, makeAspectCrop, type Crop, type PixelCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import "@/styles/profile-uploader.css";
 import { Loader2, ImagePlus, X } from "lucide-react";
+import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 import { uploadMediaFileWithProgress } from "@/lib/api";
 import { fileToDataURL, validateImageFile } from "@/lib/media";
 import { cropImageToBlob } from "@/lib/cropImage";
@@ -285,11 +287,12 @@ export function ProfileImageUploader({
             className={`relative shrink-0 overflow-hidden border border-gray-200 bg-gray-100 ${previewShape}`}
           >
             {value || previewSrc ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
+              <ResponsiveImage
                 src={previewSrc ?? value ?? ""}
                 alt={alt ?? `${label} preview`}
-                className="h-full w-full object-cover"
+                fill
+                sizes={isCover ? "(min-width: 640px) 480px, 100vw" : "96px"}
+                className="object-cover"
                 data-testid={`${kind}-preview`}
               />
             ) : (
@@ -392,12 +395,15 @@ export function ProfileImageUploader({
                   keepSelection
                   className="ProfileImageUploader-crop max-h-[420px]"
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <Image
                     ref={imageRef}
                     src={source}
                     alt={`${label} to crop`}
+                    width={420}
+                    height={420}
+                    unoptimized
                     onLoad={onImageLoad}
+                    className="h-auto w-auto"
                     style={{ maxHeight: MAX_DISPLAY_HEIGHT }}
                   />
                 </ReactCrop>

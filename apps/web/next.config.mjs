@@ -9,20 +9,39 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url));
  * (which serves uploaded media) plus any `NEXT_PUBLIC_IMAGE_HOSTS` entries.
  * Images from other hosts are rendered `unoptimized` instead.
  */
+const AVATAR_REMOTE_PATTERNS = [
+  { protocol: "https", hostname: "effigy.im", pathname: "/a/**" },
+];
+
 function imageRemotePatterns() {
-  const patterns = [];
-  const indexerUrl = process.env.NEXT_PUBLIC_INDEXER_API_URL;
-  if (indexerUrl) {
+  const patterns = [...AVATAR_REMOTE_PATTERNS];
+  for (const rawUrl of [
+    process.env.NEXT_PUBLIC_INDEXER_API_URL,
+    process.env.NEXT_PUBLIC_INDEXER_URL,
+  ]) {
+    if (!rawUrl) continue;
     try {
-      const { protocol, hostname, port } = new URL(indexerUrl);
-      patterns.push({ protocol: protocol.replace(":", ""), hostname, port });
+      const { protocol, hostname, port } = new URL(rawUrl);
+      const cleanProtocol = protocol.replace(":", "");
+      if (
+        !patterns.some(
+          (entry) =>
+            entry.protocol === cleanProtocol &&
+            entry.hostname === hostname &&
+            (entry.port ?? "") === port
+        )
+      ) {
+        patterns.push({ protocol: cleanProtocol, hostname, port });
+      }
     } catch {
       // Relative or malformed URL: nothing to allow.
     }
   }
   for (const host of (process.env.NEXT_PUBLIC_IMAGE_HOSTS ?? "").split(",")) {
     const hostname = host.trim();
-    if (hostname) patterns.push({ protocol: "https", hostname });
+    if (hostname && !patterns.some((entry) => entry.hostname === hostname)) {
+      patterns.push({ protocol: "https", hostname });
+    }
   }
   return patterns;
 }

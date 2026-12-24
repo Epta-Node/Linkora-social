@@ -47,13 +47,17 @@ export function isAboveTheFold(index: number, count = ABOVE_THE_FOLD_POST_COUNT)
  *  - the indexer host (`NEXT_PUBLIC_INDEXER_API_URL`), which serves uploads;
  *  - any extra hosts in `NEXT_PUBLIC_IMAGE_HOSTS` (comma separated).
  */
+/** Default remote avatar hosts configured in `next.config.mjs`. */
+export const DEFAULT_AVATAR_IMAGE_HOSTS = ["effigy.im"] as const;
+
 export function getOptimizableImageHosts(
   env: { indexerUrl?: string; extraHosts?: string } = {
-    indexerUrl: process.env.NEXT_PUBLIC_INDEXER_API_URL,
+    indexerUrl: process.env.NEXT_PUBLIC_INDEXER_API_URL ?? process.env.NEXT_PUBLIC_INDEXER_URL,
     extraHosts: process.env.NEXT_PUBLIC_IMAGE_HOSTS,
-  }
+  },
+  includeDefaults = false
 ): string[] {
-  const hosts = new Set<string>();
+  const hosts = new Set<string>(includeDefaults ? DEFAULT_AVATAR_IMAGE_HOSTS : []);
 
   if (env.indexerUrl) {
     try {
@@ -78,7 +82,10 @@ export function getOptimizableImageHosts(
  * fall back to `unoptimized`. `data:`, `blob:` and `.svg` sources are
  * unoptimized by next/image itself.
  */
-export function canOptimizeImage(src: string, hosts = getOptimizableImageHosts()): boolean {
+export function canOptimizeImage(
+  src: string,
+  hosts = getOptimizableImageHosts(undefined, true)
+): boolean {
   if (src.startsWith("/") && !src.startsWith("//")) return true;
 
   try {
