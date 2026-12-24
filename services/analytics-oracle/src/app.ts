@@ -17,6 +17,7 @@ import { createLeaderboardRouter } from "./routes/leaderboard.js";
 import { Keystore } from "./secrets.js";
 import { Signer } from "./signer.js";
 import { resolveAggregationConfig, type OracleAggregationConfig } from "./aggregation-windows.js";
+import { jobRunMetrics } from "./job-metrics.js";
 
 export interface OracleAppDeps {
   db: Pool;
@@ -135,6 +136,11 @@ export function createOracleApp(deps: OracleAppDeps): Express {
 
   app.get("/metrics/cache", oracleAuth, (_req, res) => {
     res.json(deps.attestationCache.getStats());
+  });
+
+  app.get("/metrics", oracleAuth, (_req, res) => {
+    res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    res.send(jobRunMetrics.toPrometheus());
   });
 
   // ── Active window definitions endpoint (#2086) ─────────────────────────────

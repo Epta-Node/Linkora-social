@@ -21,6 +21,12 @@ import { jobRunMetrics } from "./job-metrics.js";
 import { createKeystore, Keystore } from "./secrets.js";
 import { createOracleApp } from "./app.js";
 import { CronRecoveryScheduler, CronWindow, PostgresCronRunStateStore } from "./cron-recovery.js";
+import {
+  PostgresIntegrityStore,
+  verifyDailyStatsIntegrity,
+  verifyWindowIntegrity,
+  type IntegrityAggregateRow,
+} from "./integrity-checksum.js";
 
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 
@@ -90,6 +96,7 @@ const attestationCache = new AttestationCache<SignedAttestation>({
   ttlMs: ATTESTATION_CACHE_TTL_MS,
   statsIntervalMs: ATTESTATION_CACHE_STATS_INTERVAL_MS,
 });
+const integrityStore = new PostgresIntegrityStore(db);
 
 // Bind the cache to the current signer key. If the key rotates (reload of the
 // signing key), calling setSignerId again with the new fingerprint clears every
@@ -131,6 +138,7 @@ async function runWindow(windowStart: bigint, windowEnd: bigint): Promise<void> 
   // scheduleLoop retries the window instead of advancing lastWindowEnd past a
   // creator that was never confirmed on chain (#1536).
   const failedCreators: string[] = [];
+  const storedRows: IntegrityAggregateRow[] = [];
 
   for (const s of stats) {
     try {
@@ -202,6 +210,13 @@ async function runWindow(windowStart: bigint, windowEnd: bigint): Promise<void> 
         report,
         submittedAt: Date.now(),
       });
+      storedRows.push({
+        creatorAddress: s.creatorAddress,
+        totalTips: report.totalTips,
+        postCount: report.postCount,
+        followerDelta: report.followerDelta,
+        uniqueTippers: report.uniqueTippers,
+      });
     } catch (err) {
       logger.error({ creatorAddress: s.creatorAddress, err }, "Error processing creator stats");
       failedCreators.push(s.creatorAddress);
@@ -214,6 +229,15 @@ async function runWindow(windowStart: bigint, windowEnd: bigint): Promise<void> 
       `Window ${windowStart.toString()}..${windowEnd.toString()}: ${failedCreators.length} creator(s) failed to submit a confirmed attestation: ${failedCreators.join(", ")}`
     );
   }
+
+  await verifyWindowIntegrity({
+    db,
+    windowStart,
+    windowEnd,
+    storedRows,
+    metrics: jobRunMetrics,
+    store: integrityStore,
+  });
 }
 
 async function submitManualAttestation(
@@ -578,6 +602,7 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
   // Submit daily stats for each creator via Soroban
   const windowStartBig = BigInt(window.windowStartMs);
   const windowEndBig = BigInt(window.windowEndMs);
+  const dailyStoredRows: IntegrityAggregateRow[] = [];
 
   for (const update of creatorUpdates) {
     try {
@@ -608,6 +633,14 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
         windowEndBig
       );
 
+      dailyStoredRows.push({
+        creatorAddress: update.creatorAddress,
+        totalTips: update.tipsReceived,
+        postCount: 0n,
+        followerDelta: 0n,
+        uniqueTippers: update.tipCount,
+      });
+
       logger.info(
         {
           creatorAddress: update.creatorAddress,
@@ -627,6 +660,15 @@ async function runDailyStatsWindow(window: CronWindow): Promise<void> {
       );
     }
   }
+
+  await verifyDailyStatsIntegrity({
+    db,
+    windowStart: windowStartDate,
+    windowEnd: windowEndDate,
+    storedRows: dailyStoredRows,
+    metrics: jobRunMetrics,
+    store: integrityStore,
+  });
 
   logger.info(
     {
