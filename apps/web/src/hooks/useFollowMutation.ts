@@ -160,6 +160,7 @@ export function useFollowMutation({
         title: variables.isFollowing ? "Follow didn't go through" : "Unfollow didn't go through",
         description: rollbackDescription(variables.isFollowing, error),
         duration: 5000,
+        onRetry: () => mutation.mutate(variables),
       });
     },
 

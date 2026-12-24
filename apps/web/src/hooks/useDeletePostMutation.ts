@@ -116,6 +116,7 @@ export function useDeletePostMutation({
       toast.error({
         title: "Couldn't delete post",
         description: `${classifyError(error)}. The post was restored.`,
+        onRetry: () => mutation.mutate(postId),
       });
 
       onRestore?.(postId);

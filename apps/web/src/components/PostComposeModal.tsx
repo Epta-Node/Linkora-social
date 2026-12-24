@@ -188,7 +188,14 @@ export function PostComposeModal({ isOpen, onClose, publicKey }: PostComposeModa
           postId: null,
           txHash: null,
         });
-        toast.error({ title: "Post wasn't published", description: message, duration: 5000 });
+        toast.error({
+          title: "Post wasn't published",
+          description: message,
+          duration: 5000,
+          onRetry: () => {
+            void handleSubmit(content, attachments, poll);
+          },
+        });
       }
     },
     [publicKey, onClose, router]

@@ -26,6 +26,7 @@
  */
 
 import { useCallback, useEffect, useOptimistic, useState, useTransition } from "react";
+import { toast } from "@/lib/toast";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -189,6 +190,13 @@ export function useComments(postId: string | number | null) {
         const message =
           err instanceof Error ? err.message : "Failed to post comment";
         setCommentError(message);
+        toast.error({
+          title: "Comment wasn't posted",
+          description: message,
+          onRetry: () => {
+            void addCommentOptimistic(content, author).catch(() => undefined);
+          },
+        });
         throw err;
       }
     },
@@ -220,6 +228,13 @@ export function useComments(postId: string | number | null) {
         const message =
           err instanceof Error ? err.message : "Failed to delete comment";
         setCommentError(message);
+        toast.error({
+          title: "Couldn't delete comment",
+          description: message,
+          onRetry: () => {
+            void deleteCommentOptimistic(commentId).catch(() => undefined);
+          },
+        });
         throw err;
       }
     },

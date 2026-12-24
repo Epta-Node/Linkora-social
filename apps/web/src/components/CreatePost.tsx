@@ -124,7 +124,14 @@ export function CreatePost({ onSuccess, compact = false, submitFn = submitPost }
         const message = getErrorMessage(err);
         setError(message);
         setStatus("error");
-        toast.error({ title: "Post wasn't published", description: message, duration: 5000 });
+        toast.error({
+          title: "Post wasn't published",
+          description: message,
+          duration: 5000,
+          onRetry: () => {
+            void handleSubmit(content, _attachments, pollOptions);
+          },
+        });
       }
     },
     [publicKey, submitFn, onSuccess]

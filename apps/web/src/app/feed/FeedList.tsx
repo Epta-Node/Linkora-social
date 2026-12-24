@@ -23,7 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfiniteScroll } from "@/components/InfiniteScroll";
 import { PostCardSkeleton, type Post } from "@/components/PostCard";
 import { OptimisticPostCard } from "@/components/feed/OptimisticPostCard";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { VirtualizedFeedList } from "@/components/feed/VirtualizedFeedList";
 import { isAboveTheFold } from "@/lib/responsiveImage";
 import { useInfiniteFeed, type CursorPage } from "@/hooks/useInfiniteFeed";
 import { useSlowConnection } from "@/hooks/useSlowConnection";
@@ -188,18 +188,22 @@ export function FeedList({ tab, address, initial }: FeedListProps) {
         {announcement}
       </div>
 
-      <div className="space-y-4" data-testid="post-list">
-        {visibleItems.map((post, index) => (
-          <OptimisticPostCard
-            key={post.id}
-            post={post}
-            currentUser={address}
-            onOptimisticDelete={handleOptimisticDelete}
-            onDeleteFailed={handleDeleteFailed}
-            priority={isAboveTheFold(index)}
-            data-testid="post-card"
-          />
-        ))}
+      <div className="space-y-4">
+        <VirtualizedFeedList
+          items={visibleItems}
+          getKey={getPostId}
+          data-testid="post-list"
+          renderItem={(post, index) => (
+            <OptimisticPostCard
+              post={post}
+              currentUser={address}
+              onOptimisticDelete={handleOptimisticDelete}
+              onDeleteFailed={handleDeleteFailed}
+              priority={isAboveTheFold(index)}
+              data-testid="post-card"
+            />
+          )}
+        />
 
         <InfiniteScroll
           key="infinite-scroll"

@@ -11,7 +11,7 @@
     "preview": "next start",
     "lint": "next lint",
     "format": "prettier --write .",
-    "test": "jest --passWithNoTests",
+    "test": "jest",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "test:e2e": "playwright test",

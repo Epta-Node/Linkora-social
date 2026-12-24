@@ -162,7 +162,7 @@ export function usePosts() {
       });
     },
 
-    onError: (error, _postData, context) => {
+    onError: (error, postData, context) => {
       if (context) {
         queryClient.setQueryData<OptimisticPost[]>(queryKeys.posts, context.previous);
       }
@@ -173,6 +173,7 @@ export function usePosts() {
         title: "Post wasn't published",
         description: `${message}. Your draft is still in the composer.`,
         duration: 5000,
+        onRetry: () => addPostMutation.mutate(postData),
       });
     },
 

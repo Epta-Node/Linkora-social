@@ -90,6 +90,7 @@ export function usePoolDepositMutation({
       toast.error({
         title: "Deposit wasn't confirmed",
         description: `${message}. No funds left your wallet${params.amountRaw ? ` for the ${params.amountRaw} deposit` : ""}.`,
+        onRetry: () => mutation.mutate(params),
       });
     },
 
