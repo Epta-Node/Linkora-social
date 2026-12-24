@@ -14,9 +14,12 @@ import {
 } from "@/lib/LinkoraEventSubscriber";
 import { FollowDrawer } from "@/components/profile/FollowDrawer";
 import { CreatorTokenPanel } from "@/components/profile/CreatorTokenPanel";
+import { ProfileTabs } from "@/components/profile/ProfileTabs";
 import { VerificationBadge } from "@/components/VerificationBadge";
 import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 import { ProfileHeaderSkeleton } from "@/components/skeletons";
+import { toast } from "@/lib/toast";
+import { getErrorMessage } from "@/lib/errorClassifier";
 import {
   TransactionBuilder,
   BASE_FEE,
@@ -193,7 +196,13 @@ export default function ProfilePage() {
       setMenuOpen(false);
     } catch (error) {
       console.error("Block/unblock failed:", error);
-      alert(`Failed to ${isBlocked ? "unblock" : "block"} user. Please try again.`);
+      toast.error({
+        title: `Failed to ${isBlocked ? "unblock" : "block"} user`,
+        description: getErrorMessage(error),
+        onRetry: () => {
+          void handleBlockToggle();
+        },
+      });
     } finally {
       setBlocking(false);
     }
@@ -233,28 +242,7 @@ export default function ProfilePage() {
     setDrawerOpen(true);
   }, []);
 
-  /* ── Infinite scroll sentinel ───────────────────────────────────────── */
-
-  const sentinelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (state.status !== "success" || !state.data.postsHasMore) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          fetchMorePosts();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-
-    const el = sentinelRef.current;
-    if (el) observer.observe(el);
-    return () => {
-      if (el) observer.unobserve(el);
-    };
-  }, [state, fetchMorePosts]);
+  /* ── Profile data rendering ─────────────────────────────────────────── */
 
   /* ────────────────────────────────────────────────────────────────────── */
   /*  Renders                                                               */
@@ -289,7 +277,8 @@ export default function ProfilePage() {
     );
   }
 
-  const { profile, posts, postsHasMore, creatorTokenBalance, totalTipsReceived } = state.data;
+  const { profile, posts, postsTotal, postsHasMore, creatorTokenBalance, totalTipsReceived } =
+    state.data;
   const { isVerified, verificationLevel } = state.data;
   const isSelf = currentUserAddress === address;
 
@@ -503,36 +492,18 @@ export default function ProfilePage() {
 
         {/* ── Content grid ─────────────────────────────────────────────── */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8 mt-6 md:mt-8">
-          {/* Posts feed */}
-          <section className="md:col-span-2" aria-label="User posts" id="posts-section">
-            <div className="border-b border-[var(--bg-tertiary)] mb-4">
-              <h2 className="text-xl font-semibold pb-2 border-b-2 border-[var(--accent-coral)] inline-block">
-                Posts
-              </h2>
-            </div>
-
-            {posts.length === 0 ? (
-              <div className="bg-[var(--bg-secondary)] p-4 rounded-xl border border-[var(--bg-tertiary)] text-center text-[var(--text-muted)] py-12">
-                No posts yet.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {posts.map((post) => (
-                  <PostCard key={post.id} post={post} />
-                ))}
-
-                {/* Infinite-scroll sentinel */}
-                {postsHasMore && (
-                  <div
-                    ref={sentinelRef}
-                    className="text-center text-sm text-[var(--text-muted)] py-4"
-                    aria-hidden="true"
-                  >
-                    Loading more…
-                  </div>
-                )}
-              </div>
-            )}
+          {/* Tabbed profile feed (Posts, Followers, Following) */}
+          <section className="md:col-span-2" aria-label="Profile content" id="posts-section">
+            <ProfileTabs
+              address={address}
+              posts={posts}
+              postsTotal={postsTotal}
+              postsHasMore={postsHasMore}
+              onLoadMorePosts={fetchMorePosts}
+              followersCount={followState.followersCount}
+              followingCount={followState.followingCount}
+              renderPost={(post) => <PostCard key={post.id} post={post} />}
+            />
           </section>
 
           {/* Sidebar */}

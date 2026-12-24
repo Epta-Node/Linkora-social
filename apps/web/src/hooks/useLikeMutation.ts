@@ -115,6 +115,7 @@ export function useLikeMutation({
         title: "Like didn't go through",
         description: `${getErrorMessage(error)}. Your like was rolled back.`,
         duration: 5000,
+        onRetry: () => mutation.mutate(),
       });
     },
 

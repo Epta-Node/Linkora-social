@@ -1,7 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { PostCard, type Post, getPostExcerpt, getPostUrl } from "../PostCard";
+import { PostCard, PostCardSkeleton, type Post, getPostExcerpt, getPostUrl } from "../PostCard";
 import { Toaster } from "../ui/Toaster";
 import { resetToasts } from "@/lib/toast";
 import { SHARE_TOAST_DURATION_MS } from "@/lib/share";
@@ -25,6 +25,55 @@ describe("PostCard rendering", () => {
     expect(screen.getByRole("button", { name: "Tip creator" })).toBeInTheDocument();
     expect(screen.getByText("Tips: 10")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Share post" })).toBeInTheDocument();
+  });
+
+  it("handles like, tip, and delete interactions and disabled/loading variants", () => {
+    const onLike = jest.fn();
+    const onTip = jest.fn();
+    const onDelete = jest.fn();
+
+    const { rerender } = render(
+      <PostCard
+        post={{ ...mockPost, isVerified: true, verificationLevel: "identity", username: "alice" }}
+        query="Linkora"
+        onLike={onLike}
+        onTip={onTip}
+        onDelete={onDelete}
+      />
+    );
+
+    expect(screen.getByTestId("verification-badge")).toBeInTheDocument();
+    expect(screen.getByText("Linkora").tagName).toBe("MARK");
+
+    fireEvent.click(screen.getByRole("button", { name: "Like post" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tip creator" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete post" }));
+
+    expect(onLike).toHaveBeenCalledTimes(1);
+    expect(onTip).toHaveBeenCalledTimes(1);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <PostCard
+        post={mockPost}
+        isLiked
+        isTipping
+        isDeleting
+        disabled
+        onLike={onLike}
+        onTip={onTip}
+        onDelete={onDelete}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: "Unlike post" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Tip creator" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deleting post" })).toBeDisabled();
+  });
+
+  it("renders PostCardSkeleton loading variant", () => {
+    render(<PostCardSkeleton />);
+    expect(screen.getByTestId("post-card-skeleton")).toHaveAttribute("aria-hidden", "true");
   });
 });
 
