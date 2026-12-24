@@ -67,7 +67,14 @@ export function useTip() {
         const message = getErrorMessage(err);
         setError(message);
         setStatus("error");
-        toast.error({ title: "Tip wasn't confirmed", description: message, duration: 5000 });
+        toast.error({
+          title: "Tip wasn't confirmed",
+          description: message,
+          duration: 5000,
+          onRetry: () => {
+            void tip(tipper, postId, tokenAddress, amountRaw, decimals, _contractAddress);
+          },
+        });
       }
     },
     []

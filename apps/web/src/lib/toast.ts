@@ -1,18 +1,25 @@
 "use client";
 
 /**
- * Tiny framework-free toast store.
+ * Tiny framework-free toast store with queued presentation and retry actions.
  *
- * Optimistic mutations call `toast.error(...)` from their rollback handler.
- * Because the store lives outside React, mutations can emit an error toast
- * even when they are invoked from a hook that has no toast context (tests,
- * server-rendered boundaries), and `<Toaster />` simply subscribes to render
- * the queue.
+ * Optimistic and async mutations call `toast.error(...)` with an `onRetry`
+ * handler from their error/rollback path. Because the store lives outside React,
+ * mutations can emit actionable toasts even when invoked from hooks or modules
+ * without toast context, and `<Toaster />` subscribes to present a bounded
+ * stack while queueing overflow items until slots free up.
  */
 
 import { useSyncExternalStore } from "react";
 
 export type ToastVariant = "error" | "success" | "info";
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+  /** Dismisses the toast automatically when the action is clicked. Defaults to true. */
+  dismissOnClick?: boolean;
+}
 
 export interface ToastOptions {
   /** Headline shown in bold. */
@@ -23,25 +30,55 @@ export interface ToastOptions {
   txHash?: string;
   /** Auto-dismiss delay in ms. Use 0 to keep the toast until dismissed. */
   duration?: number;
+  /** Optional primary action rendered inside the toast. */
+  action?: ToastAction;
+  /** Shorthand retry handler turned into a "Retry" action button when `action` is omitted. */
+  onRetry?: () => void;
+  /** Custom label for `onRetry` (defaults to "Retry"). */
+  retryLabel?: string;
 }
 
-export interface Toast extends Required<Omit<ToastOptions, "description" | "txHash">> {
+export interface Toast {
   id: string;
   variant: ToastVariant;
+  title: string;
   description?: string;
   txHash?: string;
+  duration: number;
+  action?: ToastAction;
 }
 
+export interface ToastQueueSnapshot {
+  visible: Toast[];
+  queuedCount: number;
+}
+
+export const DEFAULT_MAX_VISIBLE_TOASTS = 3;
 const DEFAULT_DURATION_MS = 6000;
 const EMPTY_TOASTS: Toast[] = [];
+const EMPTY_QUEUE_SNAPSHOT: ToastQueueSnapshot = {
+  visible: EMPTY_TOASTS,
+  queuedCount: 0,
+};
 
-let toasts: Toast[] = EMPTY_TOASTS;
+let maxVisibleToasts = DEFAULT_MAX_VISIBLE_TOASTS;
+let visibleToasts: Toast[] = EMPTY_TOASTS;
+let queuedToasts: Toast[] = EMPTY_TOASTS;
+let queueSnapshot: ToastQueueSnapshot = EMPTY_QUEUE_SNAPSHOT;
 let nextId = 0;
 
 const listeners = new Set<() => void>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
+function syncSnapshot() {
+  queueSnapshot =
+    visibleToasts.length === 0 && queuedToasts.length === 0
+      ? EMPTY_QUEUE_SNAPSHOT
+      : { visible: visibleToasts, queuedCount: queuedToasts.length };
+}
+
 function emit() {
+  syncSnapshot();
   for (const listener of listeners) listener();
 }
 
@@ -51,6 +88,27 @@ function scheduleDismiss(id: string, duration: number) {
   // Node's timer object keeps the test process alive without this.
   (timer as unknown as { unref?: () => void }).unref?.();
   timers.set(id, timer);
+}
+
+function resolveAction(options: ToastOptions): ToastAction | undefined {
+  if (options.action) return options.action;
+  if (options.onRetry) {
+    return {
+      label: options.retryLabel ?? "Retry",
+      onClick: options.onRetry,
+      dismissOnClick: true,
+    };
+  }
+  return undefined;
+}
+
+function promoteQueuedToasts() {
+  while (visibleToasts.length < maxVisibleToasts && queuedToasts.length > 0) {
+    const [nextFromQueue, ...restQueue] = queuedToasts;
+    queuedToasts = restQueue;
+    visibleToasts = [nextFromQueue, ...visibleToasts];
+    scheduleDismiss(nextFromQueue.id, nextFromQueue.duration);
+  }
 }
 
 function push(variant: ToastVariant, options: ToastOptions | string): string {
@@ -63,10 +121,16 @@ function push(variant: ToastVariant, options: ToastOptions | string): string {
     description: resolved.description,
     txHash: resolved.txHash,
     duration: resolved.duration ?? DEFAULT_DURATION_MS,
+    action: resolveAction(resolved),
   };
 
-  toasts = [next, ...toasts];
-  scheduleDismiss(id, next.duration);
+  if (visibleToasts.length < maxVisibleToasts) {
+    visibleToasts = [next, ...visibleToasts];
+    scheduleDismiss(id, next.duration);
+  } else {
+    queuedToasts = [...queuedToasts, next];
+  }
+
   emit();
   return id;
 }
@@ -77,16 +141,39 @@ function dismiss(id: string) {
     clearTimeout(timer);
     timers.delete(id);
   }
-  if (!toasts.some((entry) => entry.id === id)) return;
-  toasts = toasts.filter((entry) => entry.id !== id);
+
+  const inVisible = visibleToasts.some((entry) => entry.id === id);
+  const inQueue = !inVisible && queuedToasts.some((entry) => entry.id === id);
+  if (!inVisible && !inQueue) return;
+
+  if (inVisible) {
+    visibleToasts = visibleToasts.filter((entry) => entry.id !== id);
+    promoteQueuedToasts();
+  } else {
+    queuedToasts = queuedToasts.filter((entry) => entry.id !== id);
+  }
+
   emit();
+}
+
+function triggerAction(id: string) {
+  const entry =
+    visibleToasts.find((item) => item.id === id) ?? queuedToasts.find((item) => item.id === id);
+  if (!entry?.action) return;
+
+  const { onClick, dismissOnClick = true } = entry.action;
+  if (dismissOnClick) {
+    dismiss(id);
+  }
+  onClick();
 }
 
 function clear() {
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
-  if (toasts.length === 0) return;
-  toasts = EMPTY_TOASTS;
+  if (visibleToasts.length === 0 && queuedToasts.length === 0) return;
+  visibleToasts = EMPTY_TOASTS;
+  queuedToasts = EMPTY_TOASTS;
   emit();
 }
 
@@ -95,7 +182,16 @@ export const toast = {
   success: (options: ToastOptions | string) => push("success", options),
   info: (options: ToastOptions | string) => push("info", options),
   dismiss,
-  /** Removes every queued toast (used when the user signs out and in tests). */
+  triggerAction,
+  getQueueLength: () => queuedToasts.length,
+  setMaxVisible: (limit: number) => {
+    maxVisibleToasts = Math.max(1, Math.floor(limit));
+    if (visibleToasts.length < maxVisibleToasts && queuedToasts.length > 0) {
+      promoteQueuedToasts();
+      emit();
+    }
+  },
+  /** Removes every queued and visible toast (used when the user signs out and in tests). */
   clear,
 };
 
@@ -107,22 +203,36 @@ function subscribe(listener: () => void) {
 }
 
 function getSnapshot(): Toast[] {
-  return toasts;
+  return visibleToasts;
 }
 
 function getServerSnapshot(): Toast[] {
   return EMPTY_TOASTS;
 }
 
-/** Subscribes a component to the toast queue. */
+function getQueueSnapshot(): ToastQueueSnapshot {
+  return queueSnapshot;
+}
+
+function getServerQueueSnapshot(): ToastQueueSnapshot {
+  return EMPTY_QUEUE_SNAPSHOT;
+}
+
+/** Subscribes a component to the visible toast stack. */
 export function useToasts(): Toast[] {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
+/** Subscribes a component to both the visible toast stack and pending queue count. */
+export function useToastQueue(): ToastQueueSnapshot {
+  return useSyncExternalStore(subscribe, getQueueSnapshot, getServerQueueSnapshot);
+}
+
 /**
- * Test helper: drains the queue and cancels pending auto-dismiss timers so
- * one test cannot leak a toast into the next.
+ * Test helper: drains the visible and queued stores, resets the visible cap,
+ * and cancels pending auto-dismiss timers so one test cannot leak into the next.
  */
 export function resetToasts() {
+  maxVisibleToasts = DEFAULT_MAX_VISIBLE_TOASTS;
   clear();
 }

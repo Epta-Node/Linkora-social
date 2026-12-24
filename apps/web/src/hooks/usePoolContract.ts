@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import type { LinkoraClient, QueueSigner, RpcClient } from "linkora-sdk";
 import { parseTokenAmount } from "./usePools";
 import { config } from "@/config";
+import { toast } from "@/lib/toast";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -258,8 +259,16 @@ export function useWithdraw() {
         setResult(tx);
         setStatus("success");
       } catch (err) {
-        setError(classifyError(err));
+        const message = classifyError(err);
+        setError(message);
         setStatus("error");
+        toast.error({
+          title: "Withdrawal failed",
+          description: message,
+          onRetry: () => {
+            void withdraw(signers, poolId, amountRaw, decimals, recipient);
+          },
+        });
       }
     },
     []
@@ -300,8 +309,16 @@ export function useCreatePool() {
         setResult(tx);
         setStatus("success");
       } catch (err) {
-        setError(classifyError(err));
+        const message = classifyError(err);
+        setError(message);
         setStatus("error");
+        toast.error({
+          title: "Pool creation failed",
+          description: message,
+          onRetry: () => {
+            void createPool(admin, poolId, token, initialAdmins, threshold);
+          },
+        });
       }
     },
     []
