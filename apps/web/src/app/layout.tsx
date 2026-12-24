@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Script from "next/script";
 import "./globals.css";
 import { WalletProvider } from "@/components/WalletProvider";
@@ -19,6 +20,7 @@ import { QueryProvider } from "@/contexts/QueryProvider";
 import { Toaster } from "@/components/ui/Toaster";
 import { InstallPromptProvider } from "@/contexts/InstallPromptContext";
 import { InstallPromptBanner } from "@/components/InstallPromptBanner";
+import { RouteAnalyticsTracker } from "@/components/analytics/RouteAnalyticsTracker";
 
 export const metadata: Metadata = {
   title: "Linkora",
@@ -75,6 +77,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
                     {/* Rollback toasts for optimistic mutations (follow, like,
                       delete, pool deposits) are rendered above page content. */}
                     <Toaster />
+                    <Suspense fallback={null}>
+                      <RouteAnalyticsTracker />
+                    </Suspense>
                   </InstallPromptProvider>
                 </NotificationsProvider>
               </GuidedTourProvider>

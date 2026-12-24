@@ -243,10 +243,12 @@ function SearchEmptyState({
   tab,
   query,
   filtered,
+  onClearFilters,
 }: {
   tab: Tab;
   query: string;
   filtered: boolean;
+  onClearFilters: () => void;
 }) {
   return (
     <div
@@ -260,8 +262,26 @@ function SearchEmptyState({
       <p className="mt-1 text-sm text-[var(--text-muted)]">
         {filtered
           ? "Try widening the date range or clearing a filter."
-          : "Try a different keyword or check the spelling."}
+          : "Try a different keyword or browse trending activity in the feed."}
       </p>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+        {filtered ? (
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-violet-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2"
+          >
+            Clear filters
+          </button>
+        ) : (
+          <Link
+            href={tab === "pools" ? "/pools" : "/feed"}
+            className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-violet-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2"
+          >
+            {tab === "pools" ? "Browse Pools" : "Explore Feed"}
+          </Link>
+        )}
+      </div>
     </div>
   );
 }
@@ -878,7 +898,12 @@ export function SearchPageClient() {
               />
             ))}
           {!loading && !error && !hasPostResults && (
-            <SearchEmptyState tab="posts" query={query} filtered={posts.length > 0} />
+            <SearchEmptyState
+              tab="posts"
+              query={query}
+              filtered={posts.length > 0}
+              onClearFilters={clearFilters}
+            />
           )}
         </div>
       )}
@@ -905,7 +930,12 @@ export function SearchPageClient() {
               <ProfileCard key={profile.address} profile={profile} />
             ))}
           {!loading && !error && !hasProfileResults && (
-            <SearchEmptyState tab="profiles" query={query} filtered={profiles.length > 0} />
+            <SearchEmptyState
+              tab="profiles"
+              query={query}
+              filtered={profiles.length > 0}
+              onClearFilters={clearFilters}
+            />
           )}
         </div>
       )}
@@ -933,7 +963,12 @@ export function SearchPageClient() {
             !error &&
             visiblePools.map((pool) => <PoolResultCard key={pool.pool_id} pool={pool} />)}
           {!loading && !error && !hasPoolResults && (
-            <SearchEmptyState tab="pools" query={query} filtered={pools.length > 0} />
+            <SearchEmptyState
+              tab="pools"
+              query={query}
+              filtered={pools.length > 0}
+              onClearFilters={clearFilters}
+            />
           )}
         </div>
       )}

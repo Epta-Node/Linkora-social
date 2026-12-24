@@ -28,14 +28,14 @@
   --color-neutral-900: #111827;
   --color-neutral-950: #0F172A;
 
-  /* ── Semantic colors ── */
-  --color-success:       #10B981;
+  /* ── Semantic colors (WCAG AA compliant contrast on surfaces) ── */
+  --color-success:       #047857;
   --color-success-light: #D1FAE5;
-  --color-warning:       #F59E0B;
+  --color-warning:       #B45309;
   --color-warning-light: #FEF3C7;
-  --color-error:         #EF4444;
+  --color-error:         #B91C1C;
   --color-error-light:   #FEE2E2;
-  --color-info:          #3B82F6;
+  --color-info:          #1D4ED8;
   --color-info-light:    #DBEAFE;
 
   /* ── Light mode surface ── */
@@ -47,8 +47,8 @@
 
   /* ── Light mode text ── */
   --color-text-primary:  #111827;
-  --color-text-secondary:#6B7280;
-  --color-text-disabled: #9CA3AF;
+  --color-text-secondary:#4B5563;
+  --color-text-disabled: #6B7280;
   --color-text-inverse:  #FFFFFF;
   --color-text-on-brand: #FFFFFF;
 
@@ -152,8 +152,8 @@
     --color-border-strong:#475569;
 
     --color-text-primary:  #F9FAFB;
-    --color-text-secondary:#9CA3AF;
-    --color-text-disabled: #4B5563;
+    --color-text-secondary:#CBD5E1;
+    --color-text-disabled: #94A3B8;
     --color-text-inverse:  #111827;
   }
 }
@@ -166,7 +166,7 @@
   --color-border-strong:#475569;
 
   --color-text-primary:  #F9FAFB;
-  --color-text-secondary:#9CA3AF;
-  --color-text-disabled: #4B5563;
+  --color-text-secondary:#CBD5E1;
+  --color-text-disabled: #94A3B8;
   --color-text-inverse:  #111827;
 }

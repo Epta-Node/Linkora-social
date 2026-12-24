@@ -2,6 +2,7 @@
 
 import React, { useRef } from "react";
 import { MediaItem } from "@/hooks/useMediaUpload";
+import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 import { Image as ImageIcon, X, Loader2 } from "lucide-react";
 
 export interface MediaUploadProps {
@@ -95,10 +96,11 @@ export function MediaUpload({
               key={img.id}
               className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-100"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              <ResponsiveImage
                 src={img.previewUrl}
                 alt="Upload preview"
+                fill
+                sizes="(min-width: 640px) 120px, 50vw"
                 className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
               />
               {/* Pending upload overlay */}

@@ -17,6 +17,7 @@ import { CreatorTokenPanel } from "@/components/profile/CreatorTokenPanel";
 import { ProfileTabs } from "@/components/profile/ProfileTabs";
 import { VerificationBadge } from "@/components/VerificationBadge";
 import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { ProfileHeaderSkeleton } from "@/components/skeletons";
 import { toast } from "@/lib/toast";
 import { getErrorMessage } from "@/lib/errorClassifier";
@@ -271,8 +272,14 @@ export default function ProfilePage() {
 
   if (state.status === "not-found") {
     return (
-      <div className="flex h-screen items-center justify-center bg-[var(--bg-primary)] text-[var(--text-muted)]">
-        {WEB_STRINGS.profile.notFound}
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-primary)] px-4">
+        <EmptyState
+          variant="profile"
+          title={WEB_STRINGS.profile.notFound}
+          description="We could not locate an on-chain profile for this Stellar address."
+          primaryAction={{ label: "Explore Feed", href: "/feed" }}
+          secondaryAction={{ label: "Search Profiles", href: "/search?tab=profiles" }}
+        />
       </div>
     );
   }

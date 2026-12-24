@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import { parseTokenAmount } from "./usePools";
 import { getErrorMessage } from "@/lib/errorClassifier";
 import { toast } from "@/lib/toast";
+import { analytics } from "@/lib/analyticsClient";
 
 export type TipStatus =
   | "idle"
@@ -36,6 +37,14 @@ export function useTip() {
       setError(null);
       setResult(null);
 
+      analytics.trackTipAttempt({
+        postId,
+        tipper,
+        tokenAddress,
+        amount: amountRaw,
+        outcome: "attempted",
+      });
+
       try {
         const _amount = parseTokenAmount(amountRaw, decimals);
 
@@ -58,6 +67,14 @@ export function useTip() {
           ledger: 12345682,
         });
         setStatus("success");
+        analytics.trackTipAttempt({
+          postId,
+          tipper,
+          tokenAddress,
+          amount: amountRaw,
+          outcome: "success",
+          txHash,
+        });
         toast.success({
           title: "Tip confirmed",
           txHash,

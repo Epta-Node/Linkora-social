@@ -7,6 +7,7 @@ import { useFollowMutation } from "@/hooks/useFollowMutation";
 import { submitFollowTransaction } from "@/lib/followTransaction";
 import { AnimatedList } from "@/components/AnimatedList";
 import { VerificationBadge, type VerificationLevel } from "@/components/VerificationBadge";
+import { ResponsiveImage } from "@/components/ui/ResponsiveImage";
 
 export interface FollowUser {
   address: string;
@@ -203,10 +204,12 @@ export function FollowList({ address, type }: FollowListProps) {
               }`}
             >
               <div className="flex w-full items-center gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <ResponsiveImage
                   src={getBlockieSvg(user.address)}
                   alt={`${user.username}'s avatar`}
+                  width={40}
+                  height={40}
+                  sizes="40px"
                   className="h-10 w-10 flex-shrink-0 rounded-full border border-[var(--border)]"
                 />
                 <div className="min-w-0 flex-1">

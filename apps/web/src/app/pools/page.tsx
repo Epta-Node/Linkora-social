@@ -6,6 +6,7 @@ import { useAllPools, useTokenMeta } from "@/hooks/usePools";
 import { useWallet } from "@/hooks/useWallet";
 import { PoolCard, PoolCardSkeleton } from "@/components/pools/PoolCard";
 import { PoolEmptyState } from "@/components/pools/PoolEmptyState";
+import { EmptyState } from "@/components/ui/EmptyState";
 import type { PoolData } from "@/hooks/usePools";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -196,15 +197,18 @@ export default function PoolsPage() {
 
       {/* Filtered empty state */}
       {pools.length > 0 && filteredAndSortedPools.length === 0 && (
-        <div style={styles.filteredEmptyState} role="status">
-          <p style={styles.filteredEmptyText}>
-            {filter === "my-pools" && !connected
-              ? "Connect your wallet to view pools you administer."
-              : "No pools match the selected filters."}
-          </p>
-          <button type="button" onClick={clearFilters} style={styles.clearFiltersBtn}>
-            Clear filters
-          </button>
+        <div style={styles.filteredEmptyState}>
+          <EmptyState
+            variant="pools"
+            title="No matching pools"
+            description={
+              filter === "my-pools" && !connected
+                ? "Connect your wallet to view pools you administer."
+                : "No pools match the selected filters. Reset filters or create a new pool."
+            }
+            primaryAction={{ label: "Clear filters", onClick: clearFilters }}
+            secondaryAction={{ label: "Create a pool", href: "/pools/new" }}
+          />
         </div>
       )}
 
