@@ -1,0 +1,6 @@
+{
+  "name": "Bad Version App",
+  "version": "v1.0.0-beta",
+  "entryPoint": "https://example.com/index.html",
+  "permissions": ["wallet.sign"]
+}
