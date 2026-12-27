@@ -14,7 +14,7 @@ This is the master table of contents for all Linkora developer documentation.
 
 | Document                                        | Description                                  |
 | ----------------------------------------------- | -------------------------------------------- |
-| [System Architecture](./ARCHITECTURE.md)        | Component overview and data flows            |
+| [System Architecture](./ARCHITECTURE.md)        | Component inventory, request lifecycles (incl. oracle and DM relay), error paths, consistency guarantees |
 | [Monorepo Developer Guide](./MONOREPO_GUIDE.md) | pnpm workspace structure and filter commands |
 
 ## Smart Contracts
