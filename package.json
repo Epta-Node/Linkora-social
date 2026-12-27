@@ -39,7 +39,7 @@
       "prettier --write"
     ],
     "*.rs": [
-      "bash -c 'cd packages/contracts && cargo fmt'"
+      "rustfmt --edition 2021"
     ]
   },
   "packageManager": "pnpm@9.15.9",

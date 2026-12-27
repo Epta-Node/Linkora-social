@@ -534,6 +534,57 @@ pnpm --filter @linkora/mobile a11y:lint
 pnpm --filter @linkora/mobile exec jest theme utils/__tests__/a11y.test.ts components
 ```
 
+## Pre-commit Hook
+
+Linkora uses [Husky](https://typicode.github.io/husky/) and [lint-staged](https://github.com/lint-staged/lint-staged) to enforce formatting before every commit. The hook is installed automatically when you run `pnpm install` (via the `prepare` script).
+
+### What the hook does
+
+The pre-commit hook runs lint-staged, reading the `"lint-staged"` configuration in the root `package.json` and applying checks **only to the files you have staged** (`git add`). Unstaged files, tracked files you have not modified, and files outside the staged set are never touched — lint-staged stashes unstaged changes for the duration of the run and restores them afterwards.
+
+The hook resolves lint-staged in version order: the repository's pinned copy in `node_modules/.bin` (what you get after `pnpm install`), then `pnpm exec lint-staged`, and only as a last resort the pinned upstream version via `npx --yes lint-staged@15.2.10`. It never invokes an unpinned `npx lint-staged`, which can resolve to a cached version the configuration was not written for.
+
+| Glob | Command | Effect |
+|---|---|---|
+| `*.{ts,tsx}` | `eslint --fix` then `prettier --write` | Auto-fixes lint and formatting issues in staged TypeScript files |
+| `*.{js,jsx,json,md,yaml,yml}` | `prettier --write` | Auto-formats staged JS, JSON, Markdown, and YAML files |
+| `*.rs` | `rustfmt --edition 2021` | Formats each staged Rust file in-place |
+
+After lint-staged runs, any auto-fixed files are re-staged automatically before the commit is recorded.
+
+### Why the Rust entry uses `rustfmt` directly
+
+Earlier versions of the config used `bash -c 'cd packages/contracts && cargo fmt'`, which ran `cargo fmt` over the entire workspace regardless of which files were staged. The current config passes each staged `.rs` file directly to `rustfmt --edition 2021` (matching the `edition = "2021"` of every crate in `packages/contracts`), and `rustfmt` picks up `packages/contracts/rustfmt.toml` (`max_width = 100`) from the file's own directory chain.
+
+### Skipping the hook
+
+If you need to commit without running the hook (for example, a work-in-progress commit on a local branch), use the `--no-verify` flag:
+
+```bash
+git commit --no-verify -m "wip: in-progress"
+```
+
+Do not use `--no-verify` on commits intended for review. CI enforces the same formatting and lint rules, so a commit that bypasses the hook locally will fail CI.
+
+### Testing the hook configuration
+
+A self-test script verifies that the hook and lint-staged configuration are wired correctly:
+
+```bash
+bash tests/hooks/test-pre-commit.sh
+```
+
+It combines static assertions (the hook delegates to lint-staged, the globs cover TypeScript and Rust, the Rust entry is per-file `rustfmt` rather than workspace `cargo fmt`) with functional checks executed in a throwaway git repository seeded with this repository's lint-staged configuration, so your working tree is never modified:
+
+- a staged well-formatted file produces a lint-staged exit 0 and the simulated commit proceeds,
+- a staged unparseable JSON file produces a non-zero lint-staged exit, which is what the hook turns into a rejected commit,
+- a misformatted tracked file that is **not staged** is left byte-for-byte untouched, proving staged-only scoping,
+- when `rustfmt` is on PATH, a misformatted staged `.rs` file is reformatted in place by the `*.rs` entry.
+
+CI runs the same script on every pull request that touches the hook, `package.json`, or the test itself (`.github/workflows/hook-self-test.yml`), installing the pinned `prettier` and `lint-staged` versions first so CI and local runs behave identically. Note that lint-staged 15 refuses to run on Git older than 2.32; on such machines the functional checks are reported as skipped with that reason.
+
+---
+
 ## Branch Naming
 
 | Prefix   | Use for                             |

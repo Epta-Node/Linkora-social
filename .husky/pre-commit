@@ -1,4 +1,16 @@
 #!/bin/sh
 # Run lint-staged to check TypeScript/JavaScript and Rust files.
 # lint-staged configuration lives in the root package.json.
-npx lint-staged
+#
+# Prefer the lint-staged version pinned in this repo's package.json
+# (node_modules/.bin), fall back to pnpm's workspace resolution, and only as a
+# last resort fetch the pinned upstream version with npx. An unpinned
+# `npx lint-staged` resolves to whatever npx has cached, which can diverge
+# from the version the configuration was written for.
+if [ -x node_modules/.bin/lint-staged ]; then
+  exec node_modules/.bin/lint-staged
+elif command -v pnpm >/dev/null 2>&1; then
+  exec pnpm exec lint-staged
+else
+  exec npx --yes lint-staged@15.2.10
+fi
