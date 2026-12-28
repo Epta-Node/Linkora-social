@@ -162,22 +162,54 @@ docker run --rm \
 
 ## Key environment variables
 
-| Variable | Required | Default | Description |
-| -------- | -------- | ------- | ----------- |
-| `DATABASE_URL` | ✅ | — | PostgreSQL connection string (shared with indexer) |
-| `SOROBAN_RPC_URL` | ✅ | — | Soroban RPC endpoint |
-| `CONTRACT_ID` | ✅ | — | Deployed Linkora contract address |
-| `NETWORK_PASSPHRASE` | ✅ | Testnet | Stellar network passphrase |
-| `SECRETS` | ✅ | — | Key loader URI (`env:VAR` or `file:///path`) |
-| `ORACLE_API_TOKENS` | ✅ | — | Bearer tokens for oracle read endpoints |
-| `REDIS_URL` | prod only | — | Redis for shared rate-limit store |
-| `ADMIN_SECRET` | optional | — | Bearer token for `POST /admin/rotate-key` |
-| `PORT` | optional | `4000` | HTTP listen port |
-| `WINDOW_LEDGERS` | optional | `1000` | Ledgers per analytics computation window |
-| `DAILY_STATS_CRON` | optional | `0 0 * * *` | Cron schedule for daily creator stats |
+The defaults and constraints below follow the service configuration code.
+`—` means unset; variables marked required must be set before startup.
 
-See [`.env.example`](./.env.example) for the full list including rate-limit
-tuning, attestation cache sizing, and connection pool options.
+| Variable | Purpose | Default | Constraints |
+| -------- | ------- | ------- | ----------- |
+| `DATABASE_URL` | PostgreSQL database shared with the indexer | — (required) | Must be a connection string accepted by `pg` and point to the indexer database. |
+| `SOROBAN_RPC_URL` | Soroban RPC endpoint | — (required) | Must identify a reachable Soroban RPC endpoint. |
+| `CONTRACT_ID` | Deployed Linkora contract address | — (required) | Must identify the contract deployed on the configured network. |
+| `NETWORK_PASSPHRASE` | Stellar signing and transaction network | `Test SDF Network ; September 2015` | Use the passphrase for the same network as the RPC endpoint and contract. |
+| `SECRETS` | Selects the signing-key source | `env:ORACLE_PRIVATE_KEY_HEX` | Use `file:///absolute/path` for a mounted secret or `env:NAME` (or a bare environment-variable name) for local development. Prefer a secret file in production. |
+| `ORACLE_PRIVATE_KEY_HEX` | Signing key used when `SECRETS` selects the environment backend | — | Must contain a 32-byte hex seed. Environment-backed keys are intended for local development only. |
+| `ORACLE_NAME` | Oracle identity included with attestations | `default` | Free-form name identifying this oracle. |
+| `WINDOW_LEDGERS` | Ledger range used for analytics polling | `1000` | Parsed as a `BigInt`; use a positive integer ledger count. |
+| `PORT` | HTTP listen port | `4000` | Parsed as an integer; use a valid TCP port (1–65535). |
+| `SHUTDOWN_DRAIN_TIMEOUT_MS` | Maximum graceful-shutdown drain time | `30000` | Integer milliseconds. |
+| `NODE_ENV` | Selects production, test, or development behavior | Unset | Set to `production` in production; that mode requires `REDIS_URL` unless the in-memory rate-limit opt-out is explicit. |
+| `LOG_LEVEL` | Pino logging threshold | `info` | Use a Pino level such as `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. |
+| `TRUSTED_PROXIES` | Proxies trusted when resolving client IPs | `127.0.0.1/32,127.0.0.1,::1/128,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | Comma-separated IP addresses or CIDRs. Setting this replaces the built-in list. |
+| `ORACLE_API_TOKENS` | Active bearer tokens for protected read endpoints | — (no tokens) | Comma- or newline-separated tokens; optionally append `@<ISO-8601 expiry>` to an entry. With no valid token configured, protected requests fail closed. |
+| `ORACLE_API_TOKEN` | Primary bearer token during rotation | Unset | Optional single token; supports the same optional `@<ISO-8601 expiry>` suffix. |
+| `ORACLE_API_PREVIOUS_TOKEN` | Previous bearer token during rotation overlap | Unset | Optional single token; supports the same optional `@<ISO-8601 expiry>` suffix. |
+| `ORACLE_API_TOKENS_FILE` | Mounted file containing read API bearer tokens | Unset | Optional file path; entries may be comma- or newline-separated and are reloaded when the file changes. |
+| `ADMIN_SECRET` | Bearer secret for `POST /admin/rotate-key` | Unset (empty disables admin routes) | Use a high-entropy secret; an empty value disables admin routes. |
+| `REDIS_URL` | Shared rate-limit store | Unset | Required when `NODE_ENV=production`, unless `ALLOW_IN_MEMORY_RATE_LIMIT` explicitly permits a single-replica in-memory store. |
+| `ALLOW_IN_MEMORY_RATE_LIMIT` | Explicitly permits per-process rate limiting | `false` | `1`, `true`, or `yes` (case-insensitive) enables it. Only use for a deliberately single-replica production deployment. |
+| `ORACLE_RATE_LIMIT_WINDOW_MS` | Per-IP rate-limit window | `60000` | Integer milliseconds; use a positive value. |
+| `ORACLE_RATE_LIMIT_MAX_REQUESTS` | Maximum requests per IP per window | `10` | Integer request count; use a positive value. |
+| `ORACLE_RATE_LIMIT_BYPASS_IPS` | IPs exempt from rate limiting | Empty list | Comma-separated IP addresses; whitespace and empty entries are ignored. |
+| `ORACLE_RATE_LIMIT_MAX_ENTRIES` | Maximum tracked keys in the in-memory rate limiter | `100000` | Use a positive integer; excess keys are evicted by LRU. |
+| `ORACLE_RATE_LIMIT_CLEANUP_INTERVAL_MS` | In-memory rate-limit stale-entry sweep interval | `300000` | Integer milliseconds; `0` disables periodic cleanup. |
+| `ATTESTATION_CACHE_MAX_SIZE` | Maximum cached signed attestations | `10000` | Integer; must be at least `1`. |
+| `ATTESTATION_CACHE_TTL_MS` | Attestation cache time-to-live | `3600000` | Integer milliseconds; must be non-negative. `0` disables TTL expiry. |
+| `ATTESTATION_CACHE_STATS_INTERVAL_MS` | Cache hit/miss and eviction logging interval | `300000` | Integer milliseconds; `0` disables periodic stats logging. |
+| `DB_POOL_MAX` | Maximum PostgreSQL pool connections | `20` | Integer accepted by `pg.Pool`; use a positive value. |
+| `DB_POOL_IDLE_TIMEOUT_MS` | Idle connection lifetime | `10000` | Integer milliseconds passed to `pg.Pool`; `0` disables idle timeout. |
+| `DB_POOL_CONNECTION_TIMEOUT_MS` | Maximum wait for a PostgreSQL connection | `5000` | Integer milliseconds passed to `pg.Pool`; `0` disables the timeout. |
+| `DB_POOL_STATS_INTERVAL_MS` | PostgreSQL pool utilization logging interval | `0` | Integer milliseconds; `0` disables periodic pool stats. |
+| `DAILY_STATS_CRON` | Daily creator-stats schedule | `0 0 * * *` | Must be a valid cron expression or the literal `off` to disable the job. |
+| `DAILY_STATS_INTERVAL_MS` | Width of each daily stats aggregation window | `86400000` | Positive finite integer milliseconds. |
+| `ORACLE_MAX_CATCHUP_RUNS` | Maximum missed daily runs recovered at startup | `7` | Non-negative integer; older missed runs are skipped with a warning. |
+| `AGGREGATION_WINDOWS` | Earnings breakdown windows, in ascending order | `24h,7d,30d` | Comma-separated unique `<count><m, h, or d>` values; each must be 1 minute–10 years and the list must be non-empty and ascending. |
+| `AGGREGATION_SERIES_WINDOW` | Horizon of the by-day earnings series | `30d` | One `<count><m, h, or d>` window (1 minute–10 years); must cover the largest `AGGREGATION_WINDOWS` entry. |
+| `AGGREGATION_CONTRACT_WINDOW` | Window posted to the on-chain aggregate slot | `24h` | One valid aggregation window; it must also appear in `AGGREGATION_WINDOWS`. |
+| `LEADERBOARD_PERIODS` | Calendar leaderboard periods served | `weekly,monthly` | Comma-separated, unique, non-empty list containing only `weekly` and/or `monthly`. |
+| `TEST_DATABASE_URL` | External PostgreSQL used by the oracle test database helper | Unset | Test-only connection string; tests create an isolated schema. If unset, the helper requires local `initdb` and `pg_ctl` binaries. |
+
+See [`.env.example`](./.env.example) for a commented local-development
+configuration and secret-handling guidance.
 
 ---
 
