@@ -31,21 +31,41 @@ Linkora is an open-source SocialFi platform built on Stellar and Soroban. It com
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  Soroban Smart Contract  (packages/contracts)                   │
+│  Soroban Smart Contract  (packages/contracts)                    │
 │  Profiles · Posts · Tips · Pools · Governance · Moderation      │
+│  Token Factory · Vesting · Referral · Multicall                 │
+│  Oracle attestation (verify_analytics_attestation)              │
 └───────────┬────────────────────────┬────────────────────────────┘
-            │ contract calls (XDR)   │ events (Stellar RPC)
+            │ contract calls (XDR)   │ events (Stellar RPC getEvents)
             ▼                        ▼
 ┌──────────────────────┐   ┌─────────────────────────────────────┐
-│  SDK (packages/sdk)  │   │  Indexer (services/indexer)         │
-│  LinkoraClient       │   │  PostgreSQL · full-text search API  │
-│  TransactionQueue    │   └─────────────────────────────────────┘
-└──────────┬───────────┘                   │  REST / WebSocket
-           │                               ▼
-           │              ┌────────────────────────────────────┐
-           └─────────────►│  Web (apps/web) · Mobile (apps/mobile) │
-                          │  Next.js 15 · Expo / React Native  │
-                          └────────────────────────────────────┘
+│  SDK (packages/sdk)  │   │  Indexer (services/indexer)          │
+│  LinkoraClient       │   │  PostgreSQL · Redis cache · search    │
+│  TransactionQueue    │   │  REST API · WebSocket                  │
+│  EventSubscriber     │   └──────────────┬──────────────────────┘
+│  FeeEstimator        │                  │
+│  Multicall           │                  │  REST / WebSocket
+│  Mini-app validator  │                  ▼
+└──────┬───────────────┘   ┌────────────────────────────────────┐
+       │                   │  Web (apps/web) · Mobile (apps/mobile) │
+       └──────────────────►│  Next.js 15 · Expo / React Native  │
+                           └──────────────┬───────────────────────┘
+                                          │
+                        ┌────────────────┴────────────────┐
+                        ▼                                  ▼
+      ┌──────────────────────────┐      ┌────────────────────────────────┐
+      │  DM Relay                │      │  Analytics Oracle              │
+      │  (services/dm-relay)     │      │  (services/analytics-oracle)   │
+      │  E2EE WebSocket + REST   │      │  Reads indexer PostgreSQL,      │
+      │  X25519 + ChaCha20      │      │  signs attestations back to    │
+      │  PostgreSQL · Redis      │      │  the contract; serves earnings │
+      │  offline queue · TTL     │      │  and leaderboard routes         │
+      └──────────────────────────┘      └────────────────────────────────┘
+                                                 │
+                               ┌─────────────────┘
+                               │ verify_analytics_attestation (XDR)
+                               ▼
+                     Soroban Contract (on-chain)
 ```
 
 ---
