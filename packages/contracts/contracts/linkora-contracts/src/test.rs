@@ -10293,11 +10293,8 @@ fn bump_storage_entries_extends_existing_ttl_and_skips_missing_keys() {
     });
     assert!(ttl_before < LEDGER_THRESHOLD);
 
-    let results = client.bump_storage_entries(&vec![
-        &env,
-        StorageKey::Post(1),
-        StorageKey::Post(999),
-    ]);
+    let results =
+        client.bump_storage_entries(&vec![&env, StorageKey::Post(1), StorageKey::Post(999)]);
     assert_eq!(results, vec![&env, true, false]);
 
     let ttl_after = env.as_contract(&contract_id, || {

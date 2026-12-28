@@ -1,8 +1,12 @@
 # Linkora API Reference
 
-> **Scope note.** This document covers indexer HTTP authentication and the Soroban contract
-> storage layout. Contract function and event details are documented alongside the contract
-> implementation in `packages/contracts/contracts/linkora-contracts/src/lib.rs`.
+> **Scope note.** This document covers indexer HTTP authentication, the Soroban contract
+> storage layout, and the generated contract reference below. The functions and events
+> sections are rendered from the Rust doc comments in `packages/contracts` by
+> `packages/codegen/generate-contract-docs.ts` — regenerate with `pnpm contract-docs` and
+> never edit them by hand; document the contract source instead. Generation fails when a
+> public contract function or event has no doc comment, so the reference cannot drift from
+> the implementation.
 
 ---
 
@@ -12,6 +16,7 @@
 2. [Soroban Storage Layout](#2-soroban-storage-layout)
    - [Contract Version Metadata](#22-contract-version-metadata)
    - [Contract Error Codes](#contract-error-codes)
+   - [Contract Functions and Events (generated)](#contract-functions-and-events-generated)
 3. [The Signed Message](#3-the-signed-message)
 4. [Canonical Path](#4-canonical-path)
 5. [Body Hash](#5-body-hash)
@@ -275,6 +280,2053 @@ from the enum.
 
 `RentError::Expired` (code `1`) is reserved for the storage-rent guard path when an entry's
 TTL lapsed before it could be bumped.
+
+<!-- generated-contract-reference-begin — regenerate with `pnpm contract-docs` (packages/codegen/generate-contract-docs.ts) -->
+
+## Contract Functions and Events (generated)
+
+This section is generated from the Rust doc comments in `packages/contracts` by
+`packages/codegen/generate-contract-docs.ts`. Regenerate it with `pnpm contract-docs`;
+CI runs `pnpm contract-docs:check` and fails when the committed file is stale.
+Generation itself fails when any public contract function or `#[contractevent]`
+declaration lacks a doc comment, so an undocumented signature cannot ship silently.
+
+### linkora-contracts
+
+`LinkoraContract` — the core social and DeFi primitives of the Linkora
+protocol in a single Soroban contract: profiles, posts and tips, pools,
+governance, moderation and appeals, credentials and DM keys, storage-rent
+management, and analytics-oracle attestation verification.
+
+The generated function and event reference for every contract crate lives
+in `docs/CONTRACT_API.md`; regenerate it with `pnpm contract-docs`.
+
+Entry points: **145** · Events: **71**
+
+#### Functions
+
+**`initialize`**
+
+```rust
+pub fn initialize(env: Env, admin: Address, treasury: Address, fee_bps: u32)
+```
+
+Initializes the contract with an admin, treasury, and protocol fee.
+- `admin`: Admin address authorizing the action.
+- `treasury`: Treasury address receiving protocol fees.
+- `fee_bps`: Fee in basis points.
+
+**`grant_role`**
+
+```rust
+pub fn grant_role(env: Env, admin: Address, account: Address, role: Role)
+```
+
+Grants a role to an account.
+- `admin`: Admin address authorizing the action.
+- `account`: Account to update.
+- `role`: Role to grant or revoke.
+
+**`revoke_role`**
+
+```rust
+pub fn revoke_role(env: Env, admin: Address, account: Address, role: Role)
+```
+
+Revokes a role from an account.
+- `admin`: Admin address authorizing the action.
+- `account`: Account to update.
+- `role`: Role to grant or revoke.
+
+**`has_role`**
+
+```rust
+pub fn has_role(env: Env, account: Address, role: Role) -> bool
+```
+
+Returns whether an account holds the given role.
+- `account`: Account to update.
+- `role`: Role to grant or revoke.
+
+Returns: `bool`.
+
+**`get_admin`**
+
+```rust
+pub fn get_admin(env: Env) -> Address
+```
+
+Returns the current active admin (the `ADMIN` instance slot set at
+`initialize`). Used to assert that proposing a transfer does not by
+itself change the active admin.
+
+**`get_pending_admin`**
+
+```rust
+pub fn get_pending_admin(env: Env) -> Option<Address>
+```
+
+Returns the pending admin candidate, if a two-step transfer is
+currently proposed and not yet expired.
+
+**`propose_admin`**
+
+```rust
+pub fn propose_admin(env: Env, admin: Address, proposed_admin: Address)
+```
+
+Propose a new admin (step 1 of a two-step admin transfer).
+
+The caller must hold the Admin role. Proposing records a pending
+candidate plus an expiry, but does NOT change the active admin. The
+pending candidate must call `accept_admin` before the timeout to
+finalize the transfer. A second proposal overwrites the pending
+candidate.
+
+**`accept_admin`**
+
+```rust
+pub fn accept_admin(env: Env, admin: Address)
+```
+
+Accept a pending admin transfer (step 2). Only the pending admin may
+call this. Finalizes the transfer by installing the pending admin as
+the active admin and clearing the pending state. Rejects when there is
+no pending transfer, the caller is not the pending admin, or the
+transfer has expired.
+
+**`revoke_admin`**
+
+```rust
+pub fn revoke_admin(env: Env, admin: Address)
+```
+
+Revoke (cancel) a pending admin transfer. Only an admin may call this.
+Clears the pending state without changing the active admin.
+
+**`set_profile`**
+
+```rust
+pub fn set_profile(env: Env, user: Address, username: String, creator_token: Address)
+```
+
+Creates or updates a user profile.
+- `user`: User address.
+- `username`: Username to set or look up.
+- `creator_token`: Creator token address associated with the profile.
+
+**`get_profile`**
+
+```rust
+pub fn get_profile(env: Env, user: Address) -> Option<Profile>
+```
+
+Returns a user profile, if present.
+- `user`: User address.
+
+Returns: `Option<Profile>`.
+
+**`get_profile_count`**
+
+```rust
+pub fn get_profile_count(env: Env) -> u64
+```
+
+Returns the total number of unique addresses that have ever called `set_profile`,
+i.e. the number of profiles ever created. This counter is never decremented —
+updating an existing profile does not increment it again.
+
+**`delete_profile`**
+
+```rust
+pub fn delete_profile(env: Env, user: Address)
+```
+
+Deletes a user profile and associated data.
+- `user`: User address.
+
+**`batch_cleanup_profile`**
+
+```rust
+pub fn batch_cleanup_profile(env: Env, user: Address, max_entries: u32)
+```
+
+Cleans up profile-related storage entries in batches.
+- `user`: User address.
+- `max_entries`: Maximum number of entries to process.
+
+**`get_address_by_username`**
+
+```rust
+pub fn get_address_by_username(env: Env, username: String) -> Option<Address>
+```
+
+Returns the address that owns a username, if any.
+- `username`: Username to set or look up.
+
+Returns: `Option<Address>`.
+
+**`set_credential_authority`**
+
+```rust
+pub fn set_credential_authority(env: Env, admin: Address, pubkey: BytesN<32>)
+```
+
+Register or rotate the trusted Ed25519 authority key that signs credential
+root updates. Admin only.
+
+**`update_credential_root`**
+
+```rust
+pub fn update_credential_root(env: Env, user: Address, new_root: BytesN<32>, signature: BytesN<64>)
+```
+
+Replace a user's credential root with `new_root`. The call must
+carry an Ed25519 `signature` from the registered credential authority binding
+the user to the new root; all-zero roots are rejected.
+
+**`verify_credential`**
+
+```rust
+pub fn verify_credential(env: Env, user: Address, proof: Vec<BytesN<32>>, leaf: BytesN<32>, nullifier: BytesN<32>) -> bool
+```
+
+Verify a Merkle proof that `leaf` is committed by the user's current
+credential root, then record `nullifier` so the same proof cannot be replayed
+within the epoch. Returns whether the proof verified.
+
+**`prune_nullifiers`**
+
+```rust
+pub fn prune_nullifiers(env: Env, user: Address, epoch: u32, nullifiers: Vec<BytesN<32>>)
+```
+
+Remove nullifiers from a superseded credential epoch. This is safe to
+call permissionlessly because a nullifier in an old epoch can never be
+accepted against the user's current credential root.
+
+**`get_credential_root`**
+
+```rust
+pub fn get_credential_root(env: Env, user: Address) -> Option<BytesN<32>>
+```
+
+Returns the credential root for a user, if set.
+- `user`: User address.
+
+Returns: `Option<BytesN<32>>`.
+
+**`publish_dm_key`**
+
+```rust
+pub fn publish_dm_key(env: Env, user: Address, x25519_pubkey: BytesN<32>)
+```
+
+Publish a user's X25519 public key for encrypted direct messages.
+This key is separate from the Stellar signing key for security reasons.
+
+**`get_dm_key`**
+
+```rust
+pub fn get_dm_key(env: Env, user: Address) -> Option<BytesN<32>>
+```
+
+Retrieve a user's X25519 public key for encrypted direct messages.
+Returns None if the user has not published a DM key.
+
+**`follow`**
+
+```rust
+pub fn follow(env: Env, follower: Address, followee: Address)
+```
+
+Creates a follow edge from follower to followee.
+- `follower`: Address performing the follow.
+- `followee`: Address being followed.
+
+**`batch_follow`**
+
+```rust
+pub fn batch_follow(env: Env, follower: Address, followees: Vec<Address>)
+```
+
+Follow a bounded set of users after validating every relationship.
+An invalid or blocked target fails before the first edge is written.
+
+**`unfollow`**
+
+```rust
+pub fn unfollow(env: Env, follower: Address, followee: Address)
+```
+
+Removes a follow edge from follower to followee.
+- `follower`: Address performing the follow.
+- `followee`: Address being followed.
+
+**`get_following`**
+
+```rust
+pub fn get_following(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address>
+```
+
+Returns a paginated list of addresses a user follows.
+- `user`: User address.
+- `offset`: Pagination offset.
+- `limit`: Maximum number of items to return.
+
+Returns: `Vec<Address>`.
+
+**`get_followers`**
+
+```rust
+pub fn get_followers(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address>
+```
+
+Returns a paginated list of a user's followers.
+- `user`: User address.
+- `offset`: Pagination offset.
+- `limit`: Maximum number of items to return.
+
+Returns: `Vec<Address>`.
+
+**`get_suggested_follows`**
+
+```rust
+pub fn get_suggested_follows(env: Env, user: Address, offset: u32, limit: u32) -> Vec<Address>
+```
+
+Read-only "who to follow" discovery: distinct accounts followed by the
+user's followees (2-hop), excluding the user and anyone the user already
+follows. Paginated; at most `MAX_SUGGEST_SCAN` graph edges are inspected
+per call, so a page can come back short on dense graphs.
+
+**`migrate_follow_graph`**
+
+```rust
+pub fn migrate_follow_graph(env: Env, admin: Address, users: Vec<Address>)
+```
+
+Admin function to migrate users from the legacy Vec-based social graph
+to the new adjacency-set layout. Processable in chunks of up to 50
+users per call. Idempotent: already-migrated edges are skipped.
+
+**`block_user`**
+
+```rust
+pub fn block_user(env: Env, blocker: Address, blocked: Address, reason: Option<String>)
+```
+
+Blocks a user and records an optional reason.
+- `blocker`: Address creating the block.
+- `blocked`: Address being blocked.
+- `reason`: Optional reason for the block.
+
+**`unblock_user`**
+
+```rust
+pub fn unblock_user(env: Env, blocker: Address, blocked: Address)
+```
+
+Unblocks a previously blocked user.
+- `blocker`: Address creating the block.
+- `blocked`: Address being blocked.
+
+**`is_blocked`**
+
+```rust
+pub fn is_blocked(env: Env, blocker: Address, blocked: Address) -> bool
+```
+
+Returns whether one user has blocked another.
+- `blocker`: Address creating the block.
+- `blocked`: Address being blocked.
+
+Returns: `bool`.
+
+**`create_post`**
+
+```rust
+pub fn create_post(env: Env, author: Address, content: String) -> u64
+```
+
+Creates a new post for the author.
+- `author`: Post author address.
+- `content`: Post content.
+
+Returns: `u64`.
+
+**`batch_create_post`**
+
+```rust
+pub fn batch_create_post(env: Env, author: Address, contents: Vec<String>) -> Vec<u64>
+```
+
+Create up to `MAX_BATCH_POST_SIZE` posts in one call. Each content is
+validated with the same rules as `create_post`, and every post emits its
+own `PostCreatedEvent`. Returns the new post IDs in input order. The batch
+is atomic: one invalid content reverts the whole call.
+
+**`get_post_count`**
+
+```rust
+pub fn get_post_count(env: Env) -> u64
+```
+
+Returns the total number of posts ever created, not the current active count.
+This counter is never decremented when posts are deleted.
+
+**`get_post`**
+
+```rust
+pub fn get_post(env: Env, id: u64) -> Option<Post>
+```
+
+Returns a post by ID, if present.
+- `id`: Post ID.
+
+Returns: `Option<Post>`.
+
+**`set_post_content_hash`**
+
+```rust
+pub fn set_post_content_hash(env: Env, author: Address, post_id: u64, content_hash: BytesN<32>)
+```
+
+Anchor an off-chain content hash (e.g. a digest binding an IPFS CID) to
+a post the caller authored. Stored under a parallel key, so the `Post`
+layout is untouched and posts created before this feature read back
+unchanged (with no hash).
+
+**`get_post_content_hash`**
+
+```rust
+pub fn get_post_content_hash(env: Env, post_id: u64) -> Option<BytesN<32>>
+```
+
+Read the off-chain content hash anchored to a post, if one was set.
+
+**`verify_post_content_hash`**
+
+```rust
+pub fn verify_post_content_hash(env: Env, post_id: u64, expected: BytesN<32>) -> bool
+```
+
+True when `expected` matches the content hash anchored to `post_id`.
+
+**`edit_post`**
+
+```rust
+pub fn edit_post(env: Env, author: Address, post_id: u64, content: String) -> BytesN<32>
+```
+
+Edit a post's content in place, keeping a hash chain of prior versions.
+
+The sha256 of the content being replaced is appended to the post's
+edit history (oldest first) so earlier versions can be audited
+without storing their text. The history holds at most
+`MAX_POST_EDIT_HISTORY` hashes; beyond that the oldest is dropped.
+Publishes `PostEditedEvent` and returns the new content hash.
+
+Only the author can edit. Posts removed by moderation and committed
+posts that are not revealed yet cannot be edited (`PostNotEditable`).
+
+**`get_post_edit_history`**
+
+```rust
+pub fn get_post_edit_history(env: Env, post_id: u64) -> Vec<BytesN<32>>
+```
+
+Content hashes of a post's prior versions, oldest first. Empty when
+the post was never edited.
+
+**`commit_post`**
+
+```rust
+pub fn commit_post(env: Env, author: Address, content_hash: BytesN<32>, reveal_time: u64) -> u64
+```
+
+Commit to the content of a new post without publishing it yet.
+
+The author commits `content_hash` — the sha256 of the bytes that will be
+revealed — and the earliest `reveal_time` at which the content may be
+revealed. The hash is the sha256 of the exact string passed to
+`reveal_post`, so a salt can be used by prefixing it to the content
+(`sha256(salt || content)`).
+
+A placeholder post is created right away, so the post is visible in
+feeds and indexers while it is committed. Reveal it with
+`reveal_post` once `reveal_time` has passed.
+
+**`reveal_post`**
+
+```rust
+pub fn reveal_post(env: Env, author: Address, post_id: u64, content: String)
+```
+
+Reveal the content of a committed post.
+
+Reverts when the post was not committed ("post is not committed"), when
+the caller is not the author ("only author can reveal post"), before
+`reveal_time` ("reveal time not reached") and when the revealed
+content does not hash to the committed hash ("content hash mismatch").
+
+**`get_committed_post`**
+
+```rust
+pub fn get_committed_post(env: Env, post_id: u64) -> Option<CommittedPost>
+```
+
+The commit state of a post, or `None` when the post is not committed
+(never committed, or already revealed).
+
+**`delete_post`**
+
+```rust
+pub fn delete_post(env: Env, author: Address, post_id: u64)
+```
+
+Deletes a post authored by the caller.
+- `author`: Post author address.
+- `post_id`: Post ID.
+
+**`remove_post`**
+
+```rust
+pub fn remove_post(env: Env, caller: Address, post_id: u64)
+```
+
+Removes a post through moderation.
+- `caller`: Caller address.
+- `post_id`: Post ID.
+
+**`set_min_post_interval_seconds`**
+
+```rust
+pub fn set_min_post_interval_seconds(env: Env, admin: Address, interval: u64)
+```
+
+Sets the minimum interval between posts by the same author.
+- `admin`: Admin address authorizing the action.
+- `interval`: Minimum interval in seconds.
+
+**`set_config`**
+
+```rust
+pub fn set_config(env: Env, admin: Address, interval: u64)
+```
+
+Sets the minimum post interval (legacy config entry point).
+- `admin`: Admin address authorizing the action.
+- `interval`: Minimum interval in seconds.
+
+**`get_min_post_interval_seconds`**
+
+```rust
+pub fn get_min_post_interval_seconds(env: Env) -> u64
+```
+
+Returns the minimum interval between posts.
+
+Returns: `u64`.
+
+**`batch_cleanup_post`**
+
+```rust
+pub fn batch_cleanup_post(env: Env, post_id: u64, max_entries: u32)
+```
+
+Cleans up post-related storage entries in batches.
+- `post_id`: Post ID.
+- `max_entries`: Maximum number of entries to process.
+
+**`get_posts_by_author`**
+
+```rust
+pub fn get_posts_by_author(env: Env, author: Address, offset: u32, limit: u32) -> Vec<u64>
+```
+
+Returns a paginated list of post IDs for an author.
+- `author`: Post author address.
+- `offset`: Pagination offset.
+- `limit`: Maximum number of items to return.
+
+Returns: `Vec<u64>`.
+
+**`get_recent_posts`**
+
+```rust
+pub fn get_recent_posts(env: Env, offset: u32, limit: u32) -> Vec<u64>
+```
+
+Best-effort global recency feed: post IDs, newest first, skipping
+tombstoned posts (`DeletedPost`). `offset` and `limit` count live posts
+only. At most `MAX_RECENT_SCAN` raw IDs are examined per call, so a page
+can come back shorter than `limit` after heavy deletion. Intended for
+minimal clients; the indexer remains the source of truth for feeds.
+
+**`get_recent_posts_page`**
+
+```rust
+pub fn get_recent_posts_page(env: Env, start_after: u64, limit: u32) -> (Vec<u64>, u64)
+```
+
+Cursor-based global feed pagination, newest first. Pass `0` for the
+first page and the returned cursor for each subsequent page. A zero limit
+selects the default page size; explicit limits are capped at 50. The
+returned cursor is zero when the scan has reached the beginning.
+
+The cursor tracks the last raw post ID scanned (including tombstones), so
+deleted posts cannot cause gaps or repeats between pages. Each call scans
+at most `MAX_RECENT_SCAN` IDs to keep execution bounded.
+
+**`like_post`**
+
+```rust
+pub fn like_post(env: Env, user: Address, post_id: u64)
+```
+
+Likes a post on behalf of a user.
+- `user`: User address.
+- `post_id`: Post ID.
+
+**`batch_like`**
+
+```rust
+pub fn batch_like(env: Env, user: Address, post_ids: Vec<u64>) -> u32
+```
+
+Like several posts in one invocation. Duplicate likes are skipped.
+Returns the number of newly applied likes.
+
+**`get_like_count`**
+
+```rust
+pub fn get_like_count(env: Env, post_id: u64) -> u64
+```
+
+Returns the like count for a post.
+- `post_id`: Post ID.
+
+Returns: `u64`.
+
+**`has_liked`**
+
+```rust
+pub fn has_liked(env: Env, user: Address, post_id: u64) -> bool
+```
+
+Returns whether a user has liked a post.
+- `user`: User address.
+- `post_id`: Post ID.
+
+Returns: `bool`.
+
+**`tip`**
+
+```rust
+pub fn tip(env: Env, tipper: Address, post_id: u64, token: Address, amount: i128)
+```
+
+Transfers a tip from a tipper to a post author.
+- `tipper`: Address sending the tip.
+- `post_id`: Post ID.
+- `token`: Token contract address.
+- `amount`: Amount to transfer.
+
+**`batch_tip`**
+
+```rust
+pub fn batch_tip(env: Env, tipper: Address, token: Address, deposit: i128, payouts: Vec<TipPayout>) -> u32
+```
+
+Tip several recipients in one transaction.
+
+`deposit` is the total the tipper commits; the sum of `payouts`
+amounts must equal it exactly or the call fails with
+[`ContractError::BatchTotalMismatch`] before any funds move. The batch
+holds 1 to `MAX_BATCH_TIP_SIZE` entries. Each amount is split with the
+protocol fee like [`Self::tip`]; recipient shares are paid directly and
+the combined fee goes to the treasury in one transfer. Emits one
+`BatchTipEvent` per recipient and a closing `BatchTipSummaryEvent`.
+Returns the number of recipients paid.
+
+**`create_pool`**
+
+```rust
+pub fn create_pool(env: Env, admin: Address, pool_id: Symbol, token: Address, initial_admins: Vec<Address>, threshold: u32)
+```
+
+Create a named pool with an admin set and M-of-N withdrawal threshold.
+
+**`create_pool_with_gate`**
+
+```rust
+pub fn create_pool_with_gate(env: Env, admin: Address, pool_id: Symbol, token: Address, initial_admins: Vec<Address>, threshold: u32, gate_token: Option<Address>, min_balance: i128)
+```
+
+Create a pool that additionally enforces a token gate: joining requires
+holding at least `min_balance` of `gate_token`. Pass `None` to create the pool
+without a gate.
+
+**`join_pool`**
+
+```rust
+pub fn join_pool(env: Env, caller: Address, pool_id: Symbol)
+```
+
+Adds the caller as a member of an existing pool.
+- `caller`: Caller address.
+- `pool_id`: Pool identifier.
+
+Fails with `AlreadyMember` if the caller is already a pool member.
+
+**`is_pool_member`**
+
+```rust
+pub fn is_pool_member(env: Env, pool_id: Symbol, member: Address) -> bool
+```
+
+Returns whether an address is a member of a pool.
+- `pool_id`: Pool identifier.
+- `member`: Address to check for membership.
+
+Returns: `bool`.
+
+**`pool_deposit`**
+
+```rust
+pub fn pool_deposit(env: Env, depositor: Address, pool_id: Symbol, token: Address, amount: i128)
+```
+
+Deposit `amount` of the pool's token into `pool_id`, crediting
+`depositor` as a member and increasing the pool's recorded balance.
+
+**`pool_withdraw`**
+
+```rust
+pub fn pool_withdraw(env: Env, signers: Vec<Address>, pool_id: Symbol, amount: i128, recipient: Address, min_out_amount: Option<i128>, deadline: Option<u64>)
+```
+
+Withdraw from a pool. Requires `threshold` valid admin signatures.
+
+`min_out_amount` is the minimum amount the recipient must receive. The
+received amount is `requested - requested * fee_bps / 10_000` (see
+`pool_withdraw_received_amount`); when it is below `min_out_amount` the
+withdrawal reverts with `"slippage exceeded"` and publishes a
+`WithdrawalSlippageExceededEvent`.
+
+`deadline` is a Unix timestamp: once the ledger timestamp is past it the
+withdrawal reverts with `"deadline expired"`.
+
+**`set_pool_withdrawal_timelock`**
+
+```rust
+pub fn set_pool_withdrawal_timelock(env: Env, signers: Vec<Address>, pool_id: Symbol, timelock_seconds: u64)
+```
+
+Configure the withdrawal timelock delay (in seconds) for a pool.
+Requires `threshold` valid pool admin signatures.
+
+**`get_pool_withdrawal_timelock`**
+
+```rust
+pub fn get_pool_withdrawal_timelock(env: Env, pool_id: Symbol) -> u64
+```
+
+Return the configured withdrawal timelock delay (in seconds) for a pool,
+defaulting to `DEFAULT_POOL_WITHDRAWAL_TIMELOCK_SECONDS`.
+
+**`request_pool_withdrawal`**
+
+```rust
+pub fn request_pool_withdrawal(env: Env, signers: Vec<Address>, pool_id: Symbol, amount: i128, recipient: Address) -> u64
+```
+
+Queue a timelocked withdrawal request from a pool.
+
+Records the request with the current ledger timestamp and reserves the
+requested amount from the pool's available balance until the request is
+executed after the timelock elapses or cancelled.
+
+**`execute_pool_withdrawal`**
+
+```rust
+pub fn execute_pool_withdrawal(env: Env, caller: Address, request_id: u64)
+```
+
+Execute a pending timelocked pool withdrawal once its timelock has elapsed.
+
+Fails with the remaining lock time in the error message if called early.
+
+**`cancel_pool_withdrawal`**
+
+```rust
+pub fn cancel_pool_withdrawal(env: Env, signers: Vec<Address>, request_id: u64)
+```
+
+Cancel a pending timelocked pool withdrawal request and release its
+reserved balance back to the pool.
+
+**`get_withdrawal_request`**
+
+```rust
+pub fn get_withdrawal_request(env: Env, request_id: u64) -> Option<WithdrawalRequest>
+```
+
+Fetch a timelocked withdrawal request by ID.
+
+**`get_pool`**
+
+```rust
+pub fn get_pool(env: Env, pool_id: Symbol) -> Option<Pool>
+```
+
+Get pool.
+- `pool_id`: Pool identifier.
+
+Returns: `Option<Pool>`.
+
+**`get_pool_admins`**
+
+```rust
+pub fn get_pool_admins(env: Env, pool_id: Symbol) -> Option<Vec<Address>>
+```
+
+Get pool admins.
+- `pool_id`: Pool identifier.
+
+Returns: `Option<Vec<Address>>`.
+
+**`add_pool_admin`**
+
+```rust
+pub fn add_pool_admin(env: Env, signers: Vec<Address>, pool_id: Symbol, new_admin: Address)
+```
+
+Add pool admin.
+- `signers`: Signers.
+- `pool_id`: Pool identifier.
+- `new_admin`: New admin.
+
+**`remove_pool_admin`**
+
+```rust
+pub fn remove_pool_admin(env: Env, signers: Vec<Address>, pool_id: Symbol, admin: Address)
+```
+
+Remove pool admin.
+- `signers`: Signers.
+- `pool_id`: Pool identifier.
+- `admin`: Admin address authorizing the action.
+
+**`update_pool_threshold`**
+
+```rust
+pub fn update_pool_threshold(env: Env, signers: Vec<Address>, pool_id: Symbol, threshold: u32)
+```
+
+Update pool threshold.
+- `signers`: Signers.
+- `pool_id`: Pool identifier.
+- `threshold`: Threshold.
+
+**`set_fee`**
+
+```rust
+pub fn set_fee(env: Env, admin: Address, fee_bps: u32)
+```
+
+Set fee.
+- `admin`: Admin address authorizing the action.
+- `fee_bps`: Fee in basis points.
+
+**`set_treasury`**
+
+```rust
+pub fn set_treasury(env: Env, admin: Address, treasury: Address)
+```
+
+Set treasury.
+- `admin`: Admin address authorizing the action.
+- `treasury`: Treasury address receiving protocol fees.
+
+**`get_fee_bps`**
+
+```rust
+pub fn get_fee_bps(env: Env) -> u32
+```
+
+Get fee bps.
+
+Returns: `u32`.
+
+**`get_treasury`**
+
+```rust
+pub fn get_treasury(env: Env) -> Option<Address>
+```
+
+Get treasury.
+
+Returns: `Option<Address>`.
+
+**`set_tip_cooldown_window`**
+
+```rust
+pub fn set_tip_cooldown_window(env: Env, admin: Address, cooldown_ledgers: u32)
+```
+
+Set tip cooldown window.
+- `admin`: Admin address authorizing the action.
+- `cooldown_ledgers`: Cooldown ledgers.
+
+**`get_tip_cooldown_window`**
+
+```rust
+pub fn get_tip_cooldown_window(env: Env) -> u32
+```
+
+Get tip cooldown window.
+
+Returns: `u32`.
+
+**`set_upgrade_timelock`**
+
+```rust
+pub fn set_upgrade_timelock(env: Env, admin: Address, timelock_ledgers: u32)
+```
+
+Configure the upgrade proposal timelock. Admin only.
+
+**`get_upgrade_timelock`**
+
+```rust
+pub fn get_upgrade_timelock(env: Env) -> u32
+```
+
+Get upgrade timelock.
+
+Returns: `u32`.
+
+**`get_contract_version`**
+
+```rust
+pub fn get_contract_version(env: Env) -> ContractVersion
+```
+
+Version metadata of the deployed Wasm (Issue #2011).
+
+Returns the crate's semantic version (from `Cargo.toml`) and the
+storage layout revision this build expects. Both are compile-time
+constants: the call reads no storage, needs no auth, and works before
+`initialize`. Clients should compare `layout_revision` with the value
+they were built against and refuse to decode stored data on a
+mismatch. This is distinct from `ContractState.version`, which counts
+upgrades performed on this instance.
+
+**`gov_init_config`**
+
+```rust
+pub fn gov_init_config(env: Env, admin: Address, quorum: u32, time_lock_ledgers: u32, vote_window_ledgers: u32, quorum_decay_rate_bps: u32, quorum_floor: u32)
+```
+
+Initialize or re-tune governance: quorum, proposal time-lock, vote window,
+quorum decay rate and quorum floor. Admin only.
+
+**`gov_get_config`**
+
+```rust
+pub fn gov_get_config(env: Env) -> GovConfig
+```
+
+Gov get config.
+
+Returns: `GovConfig`.
+
+**`gov_get_all_config`**
+
+```rust
+pub fn gov_get_all_config(env: Env) -> GovSettings
+```
+
+Every governance-tunable value in one call (Issue #2012).
+
+Read-only and unauthenticated. Unlike `gov_get_config` it does not
+panic before `gov_init_config`: `gov_configured` is `false` and `gov`
+is all zeros instead. The individual getters are unchanged and return
+the same values as the matching fields here.
+
+**`gov_propose`**
+
+```rust
+pub fn gov_propose(env: Env, proposer: Address, parameter: GovParameter, new_value: u64, new_address: Option<Address>, metadata: ProposalMetadata) -> u64
+```
+
+Create a governance proposal changing `parameter` to `new_value` (or to
+`new_address` for the parameters that take one), escrowing the configured
+submission deposit when mandatory deposits are enabled. Returns the proposal id.
+
+**`gov_vote`**
+
+```rust
+pub fn gov_vote(env: Env, voter: Address, proposal_id: u64, support: bool)
+```
+
+Gov vote.
+- `voter`: Voter.
+- `proposal_id`: Proposal id.
+- `support`: Support.
+
+**`gov_delegate`**
+
+```rust
+pub fn gov_delegate(env: Env, delegator: Address, delegate: Address)
+```
+
+Delegate governance voting power to another address (Issue #1664)
+
+**`gov_revoke_delegation`**
+
+```rust
+pub fn gov_revoke_delegation(env: Env, delegator: Address)
+```
+
+Revoke voting power delegation (Issue #1664)
+
+**`gov_get_delegate`**
+
+```rust
+pub fn gov_get_delegate(env: Env, delegator: Address) -> Option<Address>
+```
+
+Get current delegate for a delegator, if any (Issue #1664)
+
+**`effective_quorum`**
+
+```rust
+pub fn effective_quorum(env: Env, proposal_id: u64) -> u32
+```
+
+Effective quorum.
+- `proposal_id`: Proposal id.
+
+Returns: `u32`.
+
+**`gov_execute`**
+
+```rust
+pub fn gov_execute(env: Env, proposal_id: u64)
+```
+
+Gov execute.
+- `proposal_id`: Proposal id.
+
+**`gov_veto`**
+
+```rust
+pub fn gov_veto(env: Env, signers: Vec<Address>, pool_id: Symbol, proposal_id: u64)
+```
+
+Gov veto.
+- `signers`: Signers.
+- `pool_id`: Pool identifier.
+- `proposal_id`: Proposal id.
+
+**`gov_get_proposal`**
+
+```rust
+pub fn gov_get_proposal(env: Env, proposal_id: u64) -> GovProposal
+```
+
+Gov get proposal.
+- `proposal_id`: Proposal id.
+
+Returns: `GovProposal`.
+
+**`gov_set_deposit_config`**
+
+```rust
+pub fn gov_set_deposit_config(env: Env, admin: Address, token: Address, min_deposit: i128)
+```
+
+Configure the governance proposal submission deposit token and amount.
+Setting `min_deposit` to `0` disables mandatory deposits. Admin only.
+
+**`gov_get_deposit_config`**
+
+```rust
+pub fn gov_get_deposit_config(env: Env) -> Option<GovDepositConfig>
+```
+
+Get the current governance proposal deposit configuration, if set.
+
+**`gov_set_expiry_ledgers`**
+
+```rust
+pub fn gov_set_expiry_ledgers(env: Env, admin: Address, expiry_ledgers: u32)
+```
+
+Configure the proposal expiry window in ledgers. Admin only.
+Setting `expiry_ledgers` to `0` disables proposal expiry.
+
+**`gov_get_proposal_deposit`**
+
+```rust
+pub fn gov_get_proposal_deposit(env: Env, proposal_id: u64) -> Option<ProposalDeposit>
+```
+
+Get the escrowed deposit record for a governance proposal, if any.
+
+**`gov_withdraw_proposal`**
+
+```rust
+pub fn gov_withdraw_proposal(env: Env, proposer: Address, proposal_id: u64)
+```
+
+Withdraw an active governance proposal by its proposer, closing it and
+refunding any escrowed deposit immediately.
+
+**`gov_close_proposal`**
+
+```rust
+pub fn gov_close_proposal(env: Env, proposal_id: u64) -> GovStatus
+```
+
+Close an active governance proposal that has expired or failed to meet
+quorum after its voting window closed, transitioning it to `Expired` or
+`Failed` so the proposer can claim their escrowed deposit refund.
+
+**`gov_claim_deposit_refund`**
+
+```rust
+pub fn gov_claim_deposit_refund(env: Env, proposer: Address, proposal_id: u64) -> i128
+```
+
+Claim the escrowed submission deposit for a closed governance proposal.
+
+Fails while the proposal is still `Active`, if called by anyone other
+than the original proposer, or if the deposit has already been refunded.
+
+**`register_oracle`**
+
+```rust
+pub fn register_oracle(env: Env, admin: Address, name: Symbol, pubkey: BytesN<32>)
+```
+
+Register a new Ed25519 oracle public key. Admin only.
+
+Re-registering an existing name is rejected; use `rotate_oracle` to
+replace a key. Emits `OracleRegisteredEvent` with the oracle name,
+public key, and the current ledger number.
+
+**`rotate_oracle`**
+
+```rust
+pub fn rotate_oracle(env: Env, admin: Address, name: Symbol, new_pubkey: BytesN<32>)
+```
+
+Rotate the Ed25519 public key for an existing oracle. Admin only.
+
+Emits `OracleRotatedEvent` with the old and new public keys and the
+current ledger number.
+
+**`verify_analytics_attestation`**
+
+```rust
+pub fn verify_analytics_attestation(env: Env, oracle_name: Symbol, report_cbor: soroban_sdk::Bytes, signature: BytesN<64>, creator: Address, window_start: u64, window_end: u64) -> bool
+```
+
+Verify a signed analytics attestation.
+
+Computes `sha256(report_cbor)`, verifies the Ed25519 `signature` against the
+registered oracle pubkey, checks the nullifier has not been used, records it,
+and emits `AttestationVerifiedEvent`. Returns `true` on success.
+
+**`upgrade`**
+
+```rust
+pub fn upgrade(env: Env, upgrader: Address, new_wasm_hash: BytesN<32>)
+```
+
+Upgrade.
+- `upgrader`: Upgrader.
+- `new_wasm_hash`: New wasm hash.
+
+**`propose_upgrade`**
+
+```rust
+pub fn propose_upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>)
+```
+
+Propose upgrade.
+- `admin`: Admin address authorizing the action.
+- `new_wasm_hash`: New wasm hash.
+
+**`execute_upgrade`**
+
+```rust
+pub fn execute_upgrade(env: Env, admin: Address)
+```
+
+Execute upgrade.
+- `admin`: Admin address authorizing the action.
+
+**`pay_rent`**
+
+```rust
+pub fn pay_rent(env: Env, user: Address, token: Address, amount: i128)
+```
+
+Pay rent.
+- `user`: User address.
+- `token`: Token contract address.
+- `amount`: Amount to transfer.
+
+**`report_post`**
+
+```rust
+pub fn report_post(env: Env, reporter: Address, post_id: u64, token: Address, stake_amount: i128, reason_hash: BytesN<32>)
+```
+
+File a moderation report against `post_id`, staking `stake_amount` of
+`token`; `reason_hash` binds the report to its off-chain reason.
+
+**`set_report_expiry_ledgers`**
+
+```rust
+pub fn set_report_expiry_ledgers(env: Env, admin: Address, expiry_ledgers: u32)
+```
+
+Configure how long a pending moderation report may remain unresolved.
+Expired reports can be dismissed by anyone with `dismiss_expired_report`.
+
+**`get_report_expiry_ledgers`**
+
+```rust
+pub fn get_report_expiry_ledgers(env: Env) -> u32
+```
+
+Get report expiry ledgers.
+
+Returns: `u32`.
+
+**`dismiss_expired_report`**
+
+```rust
+pub fn dismiss_expired_report(env: Env, post_id: u64, reporter: Address)
+```
+
+Dismiss a pending report after its configured expiry and send its stake
+to the treasury. This is permissionless so stale reports can be cleaned
+up without relying on the original reporter or a moderator.
+
+**`get_rent_expiry`**
+
+```rust
+pub fn get_rent_expiry(env: Env, user: Address) -> u32
+```
+
+Get rent expiry.
+- `user`: User address.
+
+Returns: `u32`.
+
+**`set_rent_rate_bps`**
+
+```rust
+pub fn set_rent_rate_bps(env: Env, admin: Address, rate: u32)
+```
+
+Set rent rate bps.
+- `admin`: Admin address authorizing the action.
+- `rate`: Rate.
+
+**`get_rent_rate_bps`**
+
+```rust
+pub fn get_rent_rate_bps(env: Env) -> u32
+```
+
+Get rent rate bps.
+
+Returns: `u32`.
+
+**`batch_bump_user_graph`**
+
+```rust
+pub fn batch_bump_user_graph(env: Env, admin: Address, user: Address) -> u32
+```
+
+Batch bump user graph.
+- `admin`: Admin address authorizing the action.
+- `user`: User address.
+
+Returns: `u32`.
+
+**`review_report`**
+
+```rust
+pub fn review_report(env: Env, moderator: Address, signers: Vec<Address>, post_id: u64, reporter: Address, verdict: ReportStatus)
+```
+
+Moderator resolution of a pending report: records the verdict, updates
+the reporter's reputation, and removes the post when the report is upheld.
+
+**`get_reporter_reputation`**
+
+```rust
+pub fn get_reporter_reputation(env: Env, reporter: Address) -> i32
+```
+
+Get reporter reputation.
+- `reporter`: Reporter.
+
+Returns: `i32`.
+
+**`appeal_moderation`**
+
+```rust
+pub fn appeal_moderation(env: Env, appellant: Address, post_id: u64, reason_hash: BytesN<32>)
+```
+
+File an appeal against a moderation decision. Only the removed post's
+author may appeal, only while the window opened by `review_report` is
+still open, and only once per moderation decision.
+
+**`review_appeal`**
+
+```rust
+pub fn review_appeal(env: Env, reviewer: Address, post_id: u64, approve: bool)
+```
+
+Record a reviewer's verdict on an open appeal. Reviewers are the `mods`
+pool admins; distinct reviewers are counted, and once `pool.threshold`
+approve the post is restored, or once that many reject the appeal is
+rejected.
+
+**`get_appeal`**
+
+```rust
+pub fn get_appeal(env: Env, post_id: u64) -> Option<Appeal>
+```
+
+Read the appeal filed against a post's moderation decision, if any.
+
+**`set_appeal_config`**
+
+```rust
+pub fn set_appeal_config(env: Env, admin: Address, gov_token: Address, stake_token: Address, appeal_stake: i128, moderator_slash: i128)
+```
+
+Configure the governance appeal workflow. Admin only.
+
+**`get_appeal_config`**
+
+```rust
+pub fn get_appeal_config(env: Env) -> Option<AppealConfig>
+```
+
+Get appeal config.
+
+Returns: `Option<AppealConfig>`.
+
+**`stake_moderator_bond`**
+
+```rust
+pub fn stake_moderator_bond(env: Env, moderator: Address, amount: i128)
+```
+
+Bond `amount` of the appeal stake token as a moderator. The bond backs
+the moderator's decisions: it is slashed when an appeal overturns one.
+
+**`unstake_moderator_bond`**
+
+```rust
+pub fn unstake_moderator_bond(env: Env, moderator: Address, amount: i128)
+```
+
+Withdraw bonded stake. Not allowed while an appeal against one of the
+moderator's decisions is still being voted on.
+
+**`get_moderator_bond`**
+
+```rust
+pub fn get_moderator_bond(env: Env, moderator: Address) -> Option<ModeratorBond>
+```
+
+Get moderator bond.
+- `moderator`: Moderator.
+
+Returns: `Option<ModeratorBond>`.
+
+**`appeal_removal`**
+
+```rust
+pub fn appeal_removal(env: Env, appellant: Address, post_id: u64, reason: String) -> u64
+```
+
+File a governance appeal against the moderation removal of `post_id`.
+Only the post's author, once per post, while the appeal window opened
+by `review_report` is still open. Returns the appeal id.
+
+**`vote_appeal`**
+
+```rust
+pub fn vote_appeal(env: Env, voter: Address, appeal_id: u64, vote: bool)
+```
+
+Vote on an open appeal with the voter's whole governance token
+balance, which is held by the contract until the appeal is resolved.
+One vote per holder; the appellant and the original moderator cannot
+vote.
+
+**`resolve_appeal`**
+
+```rust
+pub fn resolve_appeal(env: Env, appeal_id: u64) -> bool
+```
+
+Settle an appeal once its 7-day voting period is over. Callable by
+anyone. Returns whether the appeal passed.
+
+**`withdraw_appeal_vote`**
+
+```rust
+pub fn withdraw_appeal_vote(env: Env, voter: Address, appeal_id: u64) -> i128
+```
+
+Return the governance tokens a voter put behind their vote, once the
+appeal is resolved. Returns the amount.
+
+**`get_gov_appeal`**
+
+```rust
+pub fn get_gov_appeal(env: Env, appeal_id: u64) -> Option<GovAppeal>
+```
+
+Get gov appeal.
+- `appeal_id`: Appeal id.
+
+Returns: `Option<GovAppeal>`.
+
+**`get_post_gov_appeal`**
+
+```rust
+pub fn get_post_gov_appeal(env: Env, post_id: u64) -> Option<u64>
+```
+
+Id of the governance appeal filed for `post_id`, if any.
+
+**`get_appeal_vote`**
+
+```rust
+pub fn get_appeal_vote(env: Env, appeal_id: u64, voter: Address) -> Option<AppealVote>
+```
+
+Get appeal vote.
+- `appeal_id`: Appeal id.
+- `voter`: Voter.
+
+Returns: `Option<AppealVote>`.
+
+**`get_report`**
+
+```rust
+pub fn get_report(env: Env, post_id: u64, reporter: Address) -> Option<Report>
+```
+
+Get report.
+- `post_id`: Post ID.
+- `reporter`: Reporter.
+
+Returns: `Option<Report>`.
+
+**`get_report_count`**
+
+```rust
+pub fn get_report_count(env: Env, post_id: u64) -> u32
+```
+
+Get report count.
+- `post_id`: Post ID.
+
+Returns: `u32`.
+
+**`pause`**
+
+```rust
+pub fn pause(env: Env)
+```
+
+Pause.
+
+**`unpause`**
+
+```rust
+pub fn unpause(env: Env)
+```
+
+Unpause.
+
+**`is_paused`**
+
+```rust
+pub fn is_paused(env: Env) -> bool
+```
+
+Is paused.
+
+Returns: `bool`.
+
+**`pause_module`**
+
+```rust
+pub fn pause_module(env: Env, admin: Address, module: PauseModule)
+```
+
+Pause a single module. Other modules keep running. Requires the Pauser
+role (Admin is also accepted). Emits `ModulePausedEvent`.
+
+**`unpause_module`**
+
+```rust
+pub fn unpause_module(env: Env, admin: Address, module: PauseModule)
+```
+
+Resume a single module. Emits `ModuleUnpausedEvent`.
+
+**`is_module_paused`**
+
+```rust
+pub fn is_module_paused(env: Env, module: PauseModule) -> bool
+```
+
+Returns true when this module's own flag is set. The global `is_paused`
+flag is not included.
+
+**`bump_storage_entries`**
+
+```rust
+pub fn bump_storage_entries(env: Env, keys: Vec<StorageKey>) -> Vec<bool>
+```
+
+Extend the TTL of a bounded batch of persistent storage entries.
+
+Returns one boolean per input key, in input order: `true` means the
+persistent entry existed and its TTL was extended; `false` means it
+was absent (or is not in persistent storage) and was skipped. This is
+permissionless and charges no application-level fee; callers pay only the
+network's intrinsic transaction costs.
+
+Empty batches are a no-op. Batches larger than 50 keys are rejected.
+
+#### Events
+
+| Event | Emitted when | Payload | Topics |
+| --- | --- | --- | --- |
+| `RentPaidEvent` | Emitted when a profile's storage rent is paid: records the payer, the token and amount used, and the ledger the profile's storage is extended to. | `version: u32`, `user: Address`, `payer: Address`, `token: Address`, `amount: i128`, `extended_to_ledger: u32` | `version`, `user`, `payer`, `token` |
+| `ProfileSetEvent` | Emitted when a profile is created or its username updated. | `version: u32`, `user: Address`, `username: String` | `version`, `user` |
+| `FollowEvent` | Emitted when a follow edge is created. | `version: u32`, `follower: Address`, `followee: Address` | `version`, `follower`, `followee` |
+| `UnfollowEvent` | Emitted when a follow edge is removed. | `version: u32`, `follower: Address`, `followee: Address` | `version`, `follower`, `followee` |
+| `FollowerRemovedEvent` | Emitted by `unfollow` only when a follow edge was actually removed, so indexers can drop the edge and update both counts without re-reading storage. A no-op unfollow still emits `UnfollowEvent` (unchanged) but never this event. `followers_count` is the followee's and `following_count` the follower's count after the removal. | `version: u32`, `followee: Address`, `follower: Address`, `followers_count: u32`, `following_count: u32` | `version`, `followee`, `follower` |
+| `BlockEvent` | Emitted when a user blocks another user, with an optional reason. | `version: u32`, `blocker: Address`, `blocked: Address`, `reason: Option<String>` | `version`, `blocker`, `blocked` |
+| `UnblockEvent` | Emitted when an existing block edge is removed. | `version: u32`, `blocker: Address`, `blocked: Address` | `version`, `blocker`, `blocked` |
+| `PostCreatedEvent` | Emitted when a post is created, carrying its ID and author. | `version: u32`, `id: u64`, `author: Address` | `version`, `id`, `author` |
+| `PostCommittedEvent` | Published when a creator commits to a post's content hash and reveal time. The post exists as a placeholder until it is revealed. | `version: u32`, `post_id: u64`, `author: Address`, `content_hash: BytesN<32>`, `reveal_time: u64` | `version`, `post_id`, `author` |
+| `PostRevealedEvent` | Published when a committed post is revealed. The revealed content hashes to the hash committed in the `PostCommittedEvent`. | `version: u32`, `post_id: u64`, `author: Address`, `content_hash: BytesN<32>` | `version`, `post_id`, `author` |
+| `TipEvent` | Emitted when a tip executes: `amount` is the full tip and `fee` the protocol fee routed to the treasury, so the author receives `amount - fee`. | `version: u32`, `tipper: Address`, `post_id: u64`, `amount: i128`, `fee: i128` | `version`, `tipper`, `post_id` |
+| `BatchTipEvent` | Emitted once per recipient settled by `batch_tip`. | `version: u32`, `tipper: Address`, `recipient: Address`, `token: Address`, `amount: i128`, `fee: i128` | `version`, `tipper`, `recipient` |
+| `BatchTipSummaryEvent` | Emitted once per `batch_tip` call after every recipient is paid. | `version: u32`, `tipper: Address`, `token: Address`, `count: u32`, `total: i128`, `fee: i128` | `version`, `tipper` |
+| `PoolDepositEvent` | Emitted when tokens are deposited into a pool. | `version: u32`, `depositor: Address`, `pool_id: Symbol`, `amount: i128` | `version`, `depositor`, `pool_id` |
+| `PoolWithdrawEvent` | Emitted when a withdrawal from a pool completes. | `version: u32`, `recipient: Address`, `pool_id: Symbol`, `amount: i128` | `version`, `recipient`, `pool_id` |
+| `PoolTimelockUpdatedEvent` | Emitted when a pool's withdrawal timelock is reconfigured. | `version: u32`, `pool_id: Symbol`, `timelock_seconds: u64` | `version`, `pool_id` |
+| `PoolWithdrawalRequestedEvent` | Emitted when a delayed pool withdrawal is scheduled; `unlock_at` is the earliest ledger at which the request can be executed. | `version: u32`, `request_id: u64`, `pool_id: Symbol`, `recipient: Address`, `amount: i128`, `requested_at: u64`, `unlock_at: u64` | `version`, `request_id`, `pool_id` |
+| `PoolWithdrawalExecutedEvent` | Emitted when a previously requested delayed withdrawal executes after its timelock elapsed. | `version: u32`, `request_id: u64`, `pool_id: Symbol`, `recipient: Address`, `amount: i128` | `version`, `request_id`, `pool_id` |
+| `PoolWithdrawalCancelledEvent` | Emitted when a pending delayed withdrawal request is cancelled before execution. | `version: u32`, `request_id: u64`, `pool_id: Symbol`, `amount: i128` | `version`, `request_id`, `pool_id` |
+| `WithdrawalSlippageExceededEvent` | Published when a withdrawal would deliver less than the caller's `min_out_amount`. The withdrawal then reverts, so the event is rolled back with the failed invocation and is only observable in the failed-call diagnostics (it never lands in the committed ledger events). | `version: u32`, `pool_id: Symbol`, `requested_amount: i128`, `received_amount: i128`, `min_out_amount: i128` | `version`, `pool_id` |
+| `PoolCreatedEvent` | Emitted when a pool is registered with its token, initial admin set and signer threshold. | `version: u32`, `pool_id: Symbol`, `token: Address`, `admins: Vec<Address>`, `threshold: u32` | `version`, `pool_id` |
+| `PoolJoinedEvent` | Emitted when a member joins a token-gated pool. | `version: u32`, `pool_id: Symbol`, `member: Address` | `version`, `pool_id`, `member` |
+| `LikePostEvent` | Emitted when a like is toggled on a post. | `version: u32`, `user: Address`, `post_id: u64` | `version`, `user`, `post_id` |
+| `ContractUpgraded` | Emitted when an upgrade activates a new contract WASM hash. | `new_wasm_hash: BytesN<32>` |  |
+| `PausedEvent` | Emitted when the whole contract is paused by an admin. | `version: u32`, `admin: Address` | `version`, `admin` |
+| `UnpausedEvent` | Emitted when the whole contract is unpaused by an admin. | `version: u32`, `admin: Address` | `version`, `admin` |
+| `ModulePausedEvent` | Emitted when a single module is paused by an admin. | `version: u32`, `module: PauseModule`, `admin: Address` | `version` |
+| `ModuleUnpausedEvent` | Emitted when a single module is unpaused by an admin. | `version: u32`, `module: PauseModule`, `admin: Address` | `version` |
+| `PostDeleted` | Emitted when the author tombstones their own post; the record is kept for rent cleanup and feed backfills skip it. | `post_id: u64`, `author: Address` | `post_id`, `author` |
+| `PostRemoved` | Emitted when a moderator removes a post. | `post_id: u64`, `removed_by: Address` | `post_id`, `removed_by` |
+| `ProfileDeletedEvent` | Emitted when a profile is tombstoned along with its last username. | `version: u32`, `user: Address`, `username: String` | `version`, `user` |
+| `ProposalCreatedEvent` | Emitted when a pool multi-signature spend proposal is created. | `version: u32`, `pool_id: Symbol`, `proposal_id: u64`, `proposer: Address`, `amount: i128`, `recipient: Address` | `version`, `pool_id`, `proposal_id` |
+| `ProposalSignedEvent` | Emitted when an admin signs (approves) a pool proposal. | `version: u32`, `pool_id: Symbol`, `proposal_id: u64`, `signer: Address` | `version`, `pool_id`, `proposal_id` |
+| `ProposalExecutedEvent` | Emitted when a pool proposal reaches its signer threshold and the spend is transferred to its recipient. | `version: u32`, `pool_id: Symbol`, `proposal_id: u64`, `amount: i128`, `recipient: Address` | `version`, `pool_id`, `proposal_id` |
+| `PoolAdminAddedEvent` | Emitted when an admin is added to a pool's signer set. | `version: u32`, `pool_id: Symbol`, `new_admin: Address` | `version`, `pool_id` |
+| `PoolAdminRemovedEvent` | Emitted when an admin is removed from a pool's signer set. | `version: u32`, `pool_id: Symbol`, `admin: Address` | `version`, `pool_id` |
+| `PoolThresholdUpdatedEvent` | Emitted when a pool's signer threshold changes. | `version: u32`, `pool_id: Symbol`, `old_threshold: u32`, `new_threshold: u32` | `version`, `pool_id` |
+| `DmKeyPublishedEvent` | Emitted when a user registers the X25519 public key used to encrypt direct messages to them; indexers store it for sender lookup. | `version: u32`, `user: Address`, `public_key: BytesN<32>` | `version`, `user` |
+| `CredentialAuthorityUpdatedEvent` | Emitted when the trusted credential authority key is set or rotated. `old_authority` is `None` when no authority was previously configured. | `version: u32`, `admin: Address`, `old_authority: Option<BytesN<32>>`, `new_authority: BytesN<32>` | `version`, `admin` |
+| `CredentialRootUpdatedEvent` | Emitted when a user replaces their credential Merkle root. | `version: u32`, `user: Address`, `root: BytesN<32>` | `version`, `user` |
+| `CredentialVerifiedEvent` | Emitted when a credential proof verifies; `nullifier` is recorded so the same proof cannot be replayed within the epoch. | `version: u32`, `user: Address`, `nullifier: BytesN<32>` | `version`, `user`, `nullifier` |
+| `FeeUpdatedEvent` | Emitted when governance changes a basis-point fee; `name` identifies which fee instance changed. | `version: u32`, `name: Symbol`, `old_fee_bps: u32`, `new_fee_bps: u32` | `version`, `name` |
+| `TreasuryUpdatedEvent` | Emitted when governance changes a treasury address; `name` identifies which treasury changed. | `version: u32`, `name: Symbol`, `old_treasury: Address`, `new_treasury: Address` | `version`, `name` |
+| `RoleGrantedEvent` | Emitted when `sender` grants a role to an account. | `version: u32`, `role: Role`, `account: Address`, `sender: Address` | `version`, `role`, `account` |
+| `RoleRevokedEvent` | Emitted when `sender` revokes a role from an account. | `version: u32`, `role: Role`, `account: Address`, `sender: Address` | `version`, `role`, `account` |
+| `AdminProposedEvent` | Emitted when a two-step admin handoff proposes a new admin, with the ledger at which the proposal expires. | `version: u32`, `proposer: Address`, `proposed_admin: Address`, `expiry_ledger: u32` | `version`, `proposer` |
+| `AdminAcceptedEvent` | Emitted when a proposed admin accepts the handoff. | `version: u32`, `new_admin: Address`, `sender: Address` | `version`, `new_admin` |
+| `AdminRevokedEvent` | Emitted when the calling admin renounces admin rights. | `version: u32`, `sender: Address` | `version`, `sender` |
+| `GovProposalCreatedEvent` | Emitted when a governance parameter proposal is created. | `version: u32`, `proposal_id: u64`, `proposer: Address`, `parameter: GovParameter`, `new_value: u64` | `version`, `proposal_id` |
+| `GovVoteEvent` | Emitted when a governance vote is cast for or against a proposal. | `version: u32`, `proposal_id: u64`, `voter: Address`, `support: bool` | `version`, `proposal_id`, `voter` |
+| `GovProposalExecutedEvent` | Emitted when an accepted governance proposal applies its parameter change. | `version: u32`, `proposal_id: u64`, `parameter: GovParameter`, `new_value: u64` | `version`, `proposal_id` |
+| `GovProposalVetoedEvent` | Emitted when a governance proposal is vetoed during its time-lock window. | `version: u32`, `proposal_id: u64` | `version`, `proposal_id` |
+| `GovDepositEscrowedEvent` | Emitted when a proposer's governance deposit is escrowed. | `version: u32`, `proposal_id: u64`, `proposer: Address`, `token: Address`, `amount: i128` | `version`, `proposal_id`, `proposer` |
+| `GovProposalClosedEvent` | Emitted when a governance proposal closes in its terminal status. | `version: u32`, `proposal_id: u64`, `status: GovStatus` | `version`, `proposal_id` |
+| `GovDepositRefundedEvent` | Emitted when a proposer's governance deposit is refunded at proposal closure. | `version: u32`, `proposal_id: u64`, `proposer: Address`, `token: Address`, `amount: i128`, `status: GovStatus` | `version`, `proposal_id`, `proposer` |
+| `EmergencyBypassEvent` | Emitted when an emergency action executes through the bypass path. | `version: u32`, `action: Symbol` | `version`, `action` |
+| `AttestationVerifiedEvent` | Emitted when a registered analytics oracle's signed attestation verifies and is stored; carries the attested creator and ledger window. | `version: u32`, `oracle_name: Symbol`, `report_hash: BytesN<32>`, `creator: Address`, `window_start: u64`, `window_end: u64` | `version`, `oracle_name`, `report_hash` |
+| `OracleRegisteredEvent` | Emitted when a new analytics oracle is registered.  `ledger` is the ledger sequence at registration time and serves as the event's timestamp. | `version: u32`, `oracle_name: Symbol`, `pubkey: BytesN<32>`, `ledger: u32` | `version`, `oracle_name` |
+| `ProfileCleanupEvent` | Emitted after a bounded profile cleanup pass. | `version: u32`, `user: Address`, `entries_removed: u32` | `version`, `user` |
+| `PostCleanupEvent` | Emitted after a bounded post cleanup pass. | `version: u32`, `post_id: u64`, `entries_removed: u32` | `version`, `post_id` |
+| `OracleRotatedEvent` | Emitted when an existing analytics oracle's public key is rotated. | `version: u32`, `oracle_name: Symbol`, `old_pubkey: BytesN<32>`, `new_pubkey: BytesN<32>`, `ledger: u32` | `version`, `oracle_name` |
+| `PostReportedEvent` | Emitted when a post is reported with the reporter's staked amount. | `version: u32`, `post_id: u64`, `reporter: Address`, `stake_amount: i128` | `version`, `post_id`, `reporter` |
+| `PostRemovedByModerationEvent` | Emitted when a reported post is removed by moderation. | `version: u32`, `post_id: u64`, `reporter: Address` | `version`, `post_id`, `reporter` |
+| `ReportDismissedEvent` | Emitted when a report is dismissed; `reason` labels the outcome. | `version: u32`, `post_id: u64`, `reporter: Address`, `reason: Symbol` | `version`, `post_id`, `reporter` |
+| `PostEditedEvent` | Published by `edit_post` (issue #2013). `content_hash` is the sha256 of the new content; `previous_hash` is the hash that was appended to the post's edit history. | `version: u32`, `post_id: u64`, `author: Address`, `content_hash: BytesN<32>`, `previous_hash: BytesN<32>` | `version`, `post_id`, `author` |
+| `PostContentHashSetEvent` | Emitted when an author anchors an off-chain content hash to a post. | `version: u32`, `post_id: u64`, `author: Address`, `content_hash: BytesN<32>` | `version`, `post_id`, `author` |
+| `AppealFiledEvent` | Emitted when a moderation appeal is filed for a removed post. | `version: u32`, `post_id: u64`, `appellant: Address` | `version`, `post_id`, `appellant` |
+| `AppealResolvedEvent` | Emitted when a moderation appeal resolves, with the verdict. | `version: u32`, `post_id: u64`, `approved: bool` | `version`, `post_id`, `approved` |
+| `GovAppealFiledEvent` | Emitted when a governance appeal is filed with its stake and voting deadline. | `version: u32`, `appeal_id: u64`, `post_id: u64`, `appellant: Address`, `stake_amount: i128`, `voting_ends_at: u64` | `version`, `appeal_id`, `post_id` |
+| `GovAppealVotedEvent` | Emitted when a weighted governance appeal vote is cast. | `version: u32`, `appeal_id: u64`, `voter: Address`, `support: bool`, `weight: i128` | `version`, `appeal_id`, `voter` |
+| `GovAppealResolvedEvent` | Emitted when a governance appeal resolves, including vote tallies and any slashed amounts. | `version: u32`, `appeal_id: u64`, `post_id: u64`, `passed: bool`, `votes_for: i128`, `votes_against: i128`, `moderator_slashed: i128`, `appellant_slashed: i128` | `version`, `appeal_id`, `post_id` |
+
+### linkora-multicall
+
+`LinkoraMulticall` — run several contract calls as one atomic transaction.
+
+A Soroban transaction holds a single `InvokeHostFunction` operation, so
+"follow + tip + join pool" normally costs three transactions and three
+wallet prompts. `execute` takes the whole list instead and invokes each call
+in order from inside one transaction:
+
+- **Atomic.** If any call fails, `execute` fails and the host rolls back
+  every change the earlier calls made. There is no partial success.
+- **One signature.** The caller authorizes `execute` once. Sub-calls that
+  call `caller.require_auth()` (e.g. `follow(caller, …)`, `tip(caller, …)`
+  and the token transfer inside `tip`) are covered by that same
+  authorization tree, which simulation records for the wallet to sign.
+- **Access control.** `execute` requires the caller's auth, and every call
+  still runs the target contract's own checks, so a batch can only do what
+  the caller could do with separate transactions. A call that acts for a
+  different account fails unless that account authorized it too.
+- **No re-entry.** A call may not target the multicall contract itself.
+
+Entry points: **2** · Events: **1**
+
+#### Functions
+
+**`execute`**
+
+```rust
+pub fn execute(env: Env, caller: Address, calls: Vec<Call>) -> Vec<Val>
+```
+
+Invoke every call in `calls`, in order, and return their results in the
+same order. Fails, rolling back all of them, if any call fails.
+
+**`get_max_calls`**
+
+```rust
+pub fn get_max_calls() -> u32
+```
+
+Largest batch `execute` accepts.
+
+#### Events
+
+| Event | Emitted when | Payload | Topics |
+| --- | --- | --- | --- |
+| `BatchExecutedEvent` | Emitted once per successful batch. | `version: u32`, `caller: Address`, `call_count: u32` | `version`, `caller` |
+
+### linkora-referral
+
+Source: `packages/contracts/contracts/linkora-referral/src/lib.rs`.
+
+Entry points: **11** · Events: **3**
+
+#### Functions
+
+**`initialize`**
+
+```rust
+pub fn initialize(env: Env, admin: Address, token_address: Address)
+```
+
+Initialise the referral program. Must be called exactly once.
+
+@param admin Address allowed to change the referral rate (governance).
+@param token Address of the SEP-41 token used to pay referral rewards.
+
+**`register_code`**
+
+```rust
+pub fn register_code(env: Env, user: Address, code: String)
+```
+
+Register a referral code for `user`.
+
+Precondition: `user` must authorize the call (`require_auth`).
+@param user The wallet that owns the code.
+@param code The referral code to register.
+
+**`register_with_code`**
+
+```rust
+pub fn register_with_code(env: Env, user: Address, code: String)
+```
+
+Attribute `user` to the owner of `code`.
+
+Anti-abuse: a wallet can only use one referral code, ever.
+
+Precondition: `user` must authorize the call (`require_auth`).
+@param user The new wallet being referred.
+@param code The referral code to use.
+
+**`claim_reward`**
+
+```rust
+pub fn claim_reward(env: Env, referred: Address, tip_amount: i128)
+```
+
+Pay the referral reward for the first tip of a referred wallet.
+
+The reward is `tip_amount * rate_bps / 10_000` and is transferred from
+the referred wallet to the referrer. Only the first tip of a referred
+wallet is eligible.
+
+Precondition: `referred` must authorize the call (`require_auth`).
+@param referred The wallet that earned the tip.
+@param tip_amount The tip amount the reward is calculated from.
+
+**`set_referral_rate`**
+
+```rust
+pub fn set_referral_rate(env: Env, new_rate_bps: u32)
+```
+
+Change the referral reward rate. Admin (governance) only.
+
+@param new_rate_bps The new rate in basis points (max 10_000 = 100%).
+
+**`get_referral_rate`**
+
+```rust
+pub fn get_referral_rate(env: Env) -> u32
+```
+
+Read the current referral reward rate in basis points.
+
+**`get_code_owner`**
+
+```rust
+pub fn get_code_owner(env: Env, code: String) -> Option<Address>
+```
+
+The address that owns a referral code.
+
+**`get_code_of`**
+
+```rust
+pub fn get_code_of(env: Env, user: Address) -> Option<String>
+```
+
+The referral code registered by an address.
+
+**`get_referrer`**
+
+```rust
+pub fn get_referrer(env: Env, user: Address) -> Option<Address>
+```
+
+The referrer attributed to a wallet, if any.
+
+**`get_rewarded`**
+
+```rust
+pub fn get_rewarded(env: Env, user: Address) -> bool
+```
+
+Whether the first-tip referral reward was already paid for a wallet.
+
+**`referral_reward_amount`**
+
+```rust
+pub fn referral_reward_amount(tip_amount: i128, rate_bps: u32) -> i128
+```
+
+The referral reward for a tip amount at a given rate.
+
+#### Events
+
+| Event | Emitted when | Payload | Topics |
+| --- | --- | --- | --- |
+| `ReferralRegisteredEvent` | Emitted when a user registers a referral code. | `version: u32`, `user: Address`, `code: String`, `referred: Address` | `version`, `user`, `code` |
+| `ReferralRewardPaidEvent` | Emitted when a referral reward is paid out to a referrer. | `version: u32`, `referrer: Address`, `referred: Address`, `tip_amount: i128`, `reward_amount: i128`, `rate_bps: u32` | `version`, `referrer`, `referred` |
+| `ReferralRateUpdatedEvent` | Emitted when the referral rate is changed. | `version: u32`, `old_rate_bps: u32`, `new_rate_bps: u32` | `version` |
+
+### linkora-vesting
+
+`LinkoraVesting` — token vesting for creator grant distribution.
+
+The admin locks `total_amount` of a token for a beneficiary. Nothing can be
+claimed before the cliff; after that the vested amount grows linearly from
+the vest's start until `start + duration`, when everything is vested:
+
+```text
+vested(t) = 0                                   if t < start + cliff
+          = total * (t - start) / duration      if start + cliff <= t < start + duration
+          = total                               if t >= start + duration
+```
+
+Revoking a vest freezes the vested amount at the revocation time: the
+beneficiary can still claim whatever had vested, and the unvested rest goes
+back to the treasury straight away.
+
+Entry points: **12** · Events: **3**
+
+#### Functions
+
+**`initialize`**
+
+```rust
+pub fn initialize(env: Env, admin: Address, treasury: Address)
+```
+
+One-time setup. `treasury` receives unvested tokens when a vest is revoked.
+
+**`create_vest`**
+
+```rust
+pub fn create_vest(env: Env, beneficiary: Address, token: Address, total_amount: i128, cliff_seconds: u64, duration_seconds: u64) -> u64
+```
+
+Lock `total_amount` of `token` for `beneficiary`, vesting linearly over
+`duration_seconds` from now with nothing claimable before
+`cliff_seconds`. The admin funds the vest in the same call. Returns the
+new vest id.
+
+**`claim`**
+
+```rust
+pub fn claim(env: Env, vest_id: u64) -> i128
+```
+
+Transfer everything that has vested and not been claimed yet to the
+vest's beneficiary, who must authorize the call. Returns the amount paid.
+
+**`revoke`**
+
+```rust
+pub fn revoke(env: Env, vest_id: u64) -> i128
+```
+
+Stop a vest. Tokens vested so far stay claimable by the beneficiary;
+the unvested rest is returned to the treasury. Returns that amount.
+
+**`set_treasury`**
+
+```rust
+pub fn set_treasury(env: Env, treasury: Address)
+```
+
+Change where revoked tokens are sent.
+
+**`get_vest`**
+
+```rust
+pub fn get_vest(env: Env, vest_id: u64) -> Option<Vest>
+```
+
+Returns a vest by ID, if present.
+- `vest_id`: Vest identifier.
+
+Returns: `Option<Vest>`.
+
+**`get_vests_of`**
+
+```rust
+pub fn get_vests_of(env: Env, beneficiary: Address) -> Vec<u64>
+```
+
+Ids of every vest created for `beneficiary`, oldest first.
+
+**`get_vested_amount`**
+
+```rust
+pub fn get_vested_amount(env: Env, vest_id: u64) -> i128
+```
+
+Total vested so far (claimed or not), frozen at the revocation time for
+a revoked vest.
+
+**`get_claimable_amount`**
+
+```rust
+pub fn get_claimable_amount(env: Env, vest_id: u64) -> i128
+```
+
+What `claim` would pay right now.
+
+**`get_vest_count`**
+
+```rust
+pub fn get_vest_count(env: Env) -> u64
+```
+
+Returns the total number of vests created.
+
+Returns: `u64`.
+
+**`get_admin`**
+
+```rust
+pub fn get_admin(env: Env) -> Option<Address>
+```
+
+Get admin.
+
+Returns: `Option<Address>`.
+
+**`get_treasury`**
+
+```rust
+pub fn get_treasury(env: Env) -> Option<Address>
+```
+
+Get treasury.
+
+Returns: `Option<Address>`.
+
+#### Events
+
+| Event | Emitted when | Payload | Topics |
+| --- | --- | --- | --- |
+| `VestCreatedEvent` | Emitted when a vesting schedule is created for a beneficiary. | `version: u32`, `vest_id: u64`, `beneficiary: Address`, `token: Address`, `total_amount: i128`, `start_time: u64`, `cliff_seconds: u64`, `duration_seconds: u64` | `version`, `vest_id`, `beneficiary` |
+| `TokensClaimedEvent` | Emitted when a beneficiary claims vested tokens; `total_claimed` is the cumulative amount claimed across the vest. | `version: u32`, `vest_id: u64`, `beneficiary: Address`, `amount: i128`, `total_claimed: i128` | `version`, `vest_id`, `beneficiary` |
+| `VestRevokedEvent` | Emitted when an admin revokes a vest: `returned_amount` goes back to the admin and `vested_amount` to the beneficiary. | `version: u32`, `vest_id: u64`, `beneficiary: Address`, `returned_amount: i128`, `vested_amount: i128` | `version`, `vest_id`, `beneficiary` |
+
+### token-factory
+
+Source: `packages/contracts/contracts/token-factory/src/lib.rs`.
+
+Entry points: **7** · Events: **2**
+
+#### Functions
+
+**`initialize`**
+
+```rust
+pub fn initialize(env: Env, admin: Address, token_wasm_hash: BytesN<32>)
+```
+
+Initialise the factory. Must be called exactly once after deployment;
+panics with `"already initialized"` on any subsequent call.
+
+@param admin Address stored as the factory administrator; required to
+  authorize `update_token_wasm`.
+@param token_wasm_hash WASM hash of the SEP-41 token contract that
+  `deploy_creator_token` will instantiate for new creator tokens.
+Side effects: sets instance storage (`ADMIN`, `TOKEN_WASM`, `INIT`)
+and extends the instance TTL.
+
+**`update_token_wasm`**
+
+```rust
+pub fn update_token_wasm(env: Env, new_wasm_hash: BytesN<32>)
+```
+
+Replace the token WASM hash used for new deployments.
+Does NOT retroactively affect already-deployed child tokens.
+
+Precondition: admin-only — requires auth from the address stored by
+`initialize`.
+@param new_wasm_hash WASM hash used by subsequent `deploy_creator_token` calls.
+Side effects: overwrites instance storage (`TOKEN_WASM`) and extends the instance TTL.
+
+**`get_token_wasm_hash`**
+
+```rust
+pub fn get_token_wasm_hash(env: Env) -> BytesN<32>
+```
+
+Read the currently stored token WASM hash.
+
+@return The WASM hash that `deploy_creator_token` currently deploys.
+Side effect: extends the instance TTL on every read.
+
+**`get_token_metadata`**
+
+```rust
+pub fn get_token_metadata(env: Env, token: Address) -> Option<TokenMetadata>
+```
+
+Look up the on-chain metadata recorded for a deployed creator token.
+
+@param token Address of a token previously returned by `deploy_creator_token`.
+@return The token's metadata, or `None` if this factory did not deploy it.
+
+**`get_tokens_by_creator`**
+
+```rust
+pub fn get_tokens_by_creator(env: Env, creator: Address) -> Vec<Address>
+```
+
+List every token a creator has deployed through this factory.
+
+@param creator Account passed as `deployer` to `deploy_creator_token`.
+@return Token addresses in deployment order (empty if none).
+
+**`deploy_creator_token`**
+
+```rust
+pub fn deploy_creator_token(env: Env, deployer: Address, name: String, symbol: String, decimals: u32, initial_supply: i128) -> Address
+```
+
+Deploy a minimal SEP-41 token contract on behalf of `deployer`.
+
+- Derives a deterministic address via `env.deployer().with_address(deployer, salt)`.
+- Initialises the child token (name, symbol, decimals, deployer as admin).
+- Mints `initial_supply` to `deployer`.
+- Emits `CreatorTokenDeployedEvent`.
+
+Precondition: `deployer` must authorize the call (`require_auth`).
+@param deployer Account that will own/administer the new token and receive `initial_supply`.
+@param name Human-readable token name.
+@param symbol Token symbol/ticker; combined with `deployer` to derive the deployment salt.
+@param decimals Decimal places for the new SEP-41 token.
+@param initial_supply Amount minted to `deployer` on deployment; skipped if `<= 0`.
+@return Address of the newly deployed token contract.
+
+**`derive_salt`**
+
+```rust
+pub fn derive_salt(env: &Env, deployer: &Address, symbol: &String) -> BytesN<32>
+```
+
+Derive a deterministic CREATE2-style salt for a (deployer, symbol) pair,
+so a given deployer can deploy at most one token per symbol at a
+predictable address.
+
+@param deployer Account requesting the deployment.
+@param symbol Token symbol being deployed.
+@return sha256 of `deployer`'s XDR bytes concatenated with `symbol`'s bytes.
+
+#### Events
+
+| Event | Emitted when | Payload | Topics |
+| --- | --- | --- | --- |
+| `CreatorTokenDeployedEvent` | Emitted when a creator token is successfully deployed via the factory. | `version: u32`, `deployer: Address`, `token_address: Address`, `name: String`, `symbol: String` | `version`, `deployer`, `token_address` |
+| `CreatorTokenRegisteredEvent` | Emitted when a deployed creator token is recorded in the metadata registry. | `version: u32`, `creator: Address`, `token_address: Address`, `symbol: String`, `deployed_ledger: u32` | `version`, `creator`, `token_address` |
+
+<!-- generated-contract-reference-end -->
+
 
 ## 1. Stellar HTTP Authentication (v1)
 

@@ -7,7 +7,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "generate": "tsx generate.ts",
-    "check": "tsx generate.ts --check"
+    "check": "tsx generate.ts --check",
+    "docs": "tsx generate-contract-docs.ts",
+    "docs:check": "tsx generate-contract-docs.ts --check"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^15.1.0"

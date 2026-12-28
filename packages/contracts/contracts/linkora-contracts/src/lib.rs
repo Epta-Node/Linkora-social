@@ -1,4 +1,12 @@
 #![no_std]
+//! `LinkoraContract` — the core social and DeFi primitives of the Linkora
+//! protocol in a single Soroban contract: profiles, posts and tips, pools,
+//! governance, moderation and appeals, credentials and DM keys, storage-rent
+//! management, and analytics-oracle attestation verification.
+//!
+//! The generated function and event reference for every contract crate lives
+//! in `docs/CONTRACT_API.md`; regenerate it with `pnpm contract-docs`.
+
 extern crate alloc;
 use soroban_sdk::{
     contract, contractevent, contractimpl, contracttype, symbol_short, token, Address, Bytes,
@@ -654,6 +662,8 @@ fn pause_bit(module: PauseModule) -> u32 {
 
 // ── Events ────────────────────────────────────────────────────────────────────
 
+/// Emitted when a profile's storage rent is paid: records the payer, the token
+/// and amount used, and the ledger the profile's storage is extended to.
 #[contractevent]
 #[derive(Clone)]
 pub struct RentPaidEvent {
@@ -669,6 +679,7 @@ pub struct RentPaidEvent {
     pub extended_to_ledger: u32,
 }
 
+/// Emitted when a profile is created or its username updated.
 #[contractevent]
 #[derive(Clone)]
 pub struct ProfileSetEvent {
@@ -679,6 +690,7 @@ pub struct ProfileSetEvent {
     pub username: String,
 }
 
+/// Emitted when a follow edge is created.
 #[contractevent]
 #[derive(Clone)]
 pub struct FollowEvent {
@@ -690,6 +702,7 @@ pub struct FollowEvent {
     pub followee: Address,
 }
 
+/// Emitted when a follow edge is removed.
 #[contractevent]
 #[derive(Clone)]
 pub struct UnfollowEvent {
@@ -719,6 +732,7 @@ pub struct FollowerRemovedEvent {
     pub following_count: u32,
 }
 
+/// Emitted when a user blocks another user, with an optional reason.
 #[contractevent]
 #[derive(Clone)]
 pub struct BlockEvent {
@@ -731,6 +745,7 @@ pub struct BlockEvent {
     pub reason: Option<String>,
 }
 
+/// Emitted when an existing block edge is removed.
 #[contractevent]
 #[derive(Clone)]
 pub struct UnblockEvent {
@@ -742,6 +757,7 @@ pub struct UnblockEvent {
     pub blocked: Address,
 }
 
+/// Emitted when a post is created, carrying its ID and author.
 #[contractevent]
 #[derive(Clone)]
 pub struct PostCreatedEvent {
@@ -782,6 +798,8 @@ pub struct PostRevealedEvent {
     pub content_hash: BytesN<32>,
 }
 
+/// Emitted when a tip executes: `amount` is the full tip and `fee` the
+/// protocol fee routed to the treasury, so the author receives `amount - fee`.
 #[contractevent]
 #[derive(Clone)]
 pub struct TipEvent {
@@ -832,6 +850,7 @@ pub struct BatchTipSummaryEvent {
     pub fee: i128,
 }
 
+/// Emitted when tokens are deposited into a pool.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolDepositEvent {
@@ -844,6 +863,7 @@ pub struct PoolDepositEvent {
     pub amount: i128,
 }
 
+/// Emitted when a withdrawal from a pool completes.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolWithdrawEvent {
@@ -856,6 +876,7 @@ pub struct PoolWithdrawEvent {
     pub amount: i128,
 }
 
+/// Emitted when a pool's withdrawal timelock is reconfigured.
 #[contractevent(topics = ["pool_timelock_updated"])]
 #[derive(Clone)]
 pub struct PoolTimelockUpdatedEvent {
@@ -866,6 +887,8 @@ pub struct PoolTimelockUpdatedEvent {
     pub timelock_seconds: u64,
 }
 
+/// Emitted when a delayed pool withdrawal is scheduled; `unlock_at` is the
+/// earliest ledger at which the request can be executed.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolWithdrawalRequestedEvent {
@@ -881,6 +904,8 @@ pub struct PoolWithdrawalRequestedEvent {
     pub unlock_at: u64,
 }
 
+/// Emitted when a previously requested delayed withdrawal executes
+/// after its timelock elapsed.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolWithdrawalExecutedEvent {
@@ -894,6 +919,8 @@ pub struct PoolWithdrawalExecutedEvent {
     pub amount: i128,
 }
 
+/// Emitted when a pending delayed withdrawal request is cancelled
+/// before execution.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolWithdrawalCancelledEvent {
@@ -922,6 +949,8 @@ pub struct WithdrawalSlippageExceededEvent {
     pub min_out_amount: i128,
 }
 
+/// Emitted when a pool is registered with its token, initial admin set and
+/// signer threshold.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolCreatedEvent {
@@ -934,6 +963,7 @@ pub struct PoolCreatedEvent {
     pub threshold: u32,
 }
 
+/// Emitted when a member joins a token-gated pool.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolJoinedEvent {
@@ -945,6 +975,7 @@ pub struct PoolJoinedEvent {
     pub member: Address,
 }
 
+/// Emitted when a like is toggled on a post.
 #[contractevent]
 #[derive(Clone)]
 pub struct LikePostEvent {
@@ -956,12 +987,14 @@ pub struct LikePostEvent {
     pub post_id: u64,
 }
 
+/// Emitted when an upgrade activates a new contract WASM hash.
 #[contractevent]
 #[derive(Clone)]
 pub struct ContractUpgraded {
     pub new_wasm_hash: BytesN<32>,
 }
 
+/// Emitted when the whole contract is paused by an admin.
 #[contractevent]
 #[derive(Clone)]
 pub struct PausedEvent {
@@ -971,6 +1004,7 @@ pub struct PausedEvent {
     pub admin: Address,
 }
 
+/// Emitted when the whole contract is unpaused by an admin.
 #[contractevent]
 #[derive(Clone)]
 pub struct UnpausedEvent {
@@ -980,6 +1014,7 @@ pub struct UnpausedEvent {
     pub admin: Address,
 }
 
+/// Emitted when a single module is paused by an admin.
 #[contractevent]
 #[derive(Clone)]
 pub struct ModulePausedEvent {
@@ -989,6 +1024,7 @@ pub struct ModulePausedEvent {
     pub admin: Address,
 }
 
+/// Emitted when a single module is unpaused by an admin.
 #[contractevent]
 #[derive(Clone)]
 pub struct ModuleUnpausedEvent {
@@ -998,6 +1034,8 @@ pub struct ModuleUnpausedEvent {
     pub admin: Address,
 }
 
+/// Emitted when the author tombstones their own post; the record is kept for
+/// rent cleanup and feed backfills skip it.
 #[contractevent]
 #[derive(Clone)]
 pub struct PostDeleted {
@@ -1007,6 +1045,7 @@ pub struct PostDeleted {
     pub author: Address,
 }
 
+/// Emitted when a moderator removes a post.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PostRemoved {
@@ -1016,6 +1055,7 @@ pub struct PostRemoved {
     pub removed_by: Address,
 }
 
+/// Emitted when a profile is tombstoned along with its last username.
 #[contractevent]
 #[derive(Clone)]
 pub struct ProfileDeletedEvent {
@@ -1026,6 +1066,7 @@ pub struct ProfileDeletedEvent {
     pub username: String,
 }
 
+/// Emitted when a pool multi-signature spend proposal is created.
 #[contractevent]
 #[derive(Clone)]
 pub struct ProposalCreatedEvent {
@@ -1040,6 +1081,7 @@ pub struct ProposalCreatedEvent {
     pub recipient: Address,
 }
 
+/// Emitted when an admin signs (approves) a pool proposal.
 #[contractevent]
 #[derive(Clone)]
 pub struct ProposalSignedEvent {
@@ -1052,6 +1094,8 @@ pub struct ProposalSignedEvent {
     pub signer: Address,
 }
 
+/// Emitted when a pool proposal reaches its signer threshold and the
+/// spend is transferred to its recipient.
 #[contractevent]
 #[derive(Clone)]
 pub struct ProposalExecutedEvent {
@@ -1065,6 +1109,7 @@ pub struct ProposalExecutedEvent {
     pub recipient: Address,
 }
 
+/// Emitted when an admin is added to a pool's signer set.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolAdminAddedEvent {
@@ -1075,6 +1120,7 @@ pub struct PoolAdminAddedEvent {
     pub new_admin: Address,
 }
 
+/// Emitted when an admin is removed from a pool's signer set.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolAdminRemovedEvent {
@@ -1085,6 +1131,7 @@ pub struct PoolAdminRemovedEvent {
     pub admin: Address,
 }
 
+/// Emitted when a pool's signer threshold changes.
 #[contractevent]
 #[derive(Clone)]
 pub struct PoolThresholdUpdatedEvent {
@@ -1096,6 +1143,8 @@ pub struct PoolThresholdUpdatedEvent {
     pub new_threshold: u32,
 }
 
+/// Emitted when a user registers the X25519 public key used to encrypt
+/// direct messages to them; indexers store it for sender lookup.
 #[contractevent]
 #[derive(Clone)]
 pub struct DmKeyPublishedEvent {
@@ -1119,6 +1168,7 @@ pub struct CredentialAuthorityUpdatedEvent {
     pub new_authority: BytesN<32>,
 }
 
+/// Emitted when a user replaces their credential Merkle root.
 #[contractevent]
 #[derive(Clone)]
 pub struct CredentialRootUpdatedEvent {
@@ -1129,6 +1179,8 @@ pub struct CredentialRootUpdatedEvent {
     pub root: BytesN<32>,
 }
 
+/// Emitted when a credential proof verifies; `nullifier` is recorded so
+/// the same proof cannot be replayed within the epoch.
 #[contractevent]
 #[derive(Clone)]
 pub struct CredentialVerifiedEvent {
@@ -1140,6 +1192,8 @@ pub struct CredentialVerifiedEvent {
     pub nullifier: BytesN<32>,
 }
 
+/// Emitted when governance changes a basis-point fee; `name` identifies
+/// which fee instance changed.
 #[contractevent]
 #[derive(Clone)]
 pub struct FeeUpdatedEvent {
@@ -1151,6 +1205,8 @@ pub struct FeeUpdatedEvent {
     pub new_fee_bps: u32,
 }
 
+/// Emitted when governance changes a treasury address; `name` identifies
+/// which treasury changed.
 #[contractevent]
 #[derive(Clone)]
 pub struct TreasuryUpdatedEvent {
@@ -1162,6 +1218,7 @@ pub struct TreasuryUpdatedEvent {
     pub new_treasury: Address,
 }
 
+/// Emitted when `sender` grants a role to an account.
 #[contractevent]
 #[derive(Clone)]
 pub struct RoleGrantedEvent {
@@ -1174,6 +1231,7 @@ pub struct RoleGrantedEvent {
     pub sender: Address,
 }
 
+/// Emitted when `sender` revokes a role from an account.
 #[contractevent]
 #[derive(Clone)]
 pub struct RoleRevokedEvent {
@@ -1188,6 +1246,8 @@ pub struct RoleRevokedEvent {
 
 // ── Admin transfer events (Issue #2019) ─────────────────────────────────
 
+/// Emitted when a two-step admin handoff proposes a new admin, with the
+/// ledger at which the proposal expires.
 #[contractevent]
 #[derive(Clone)]
 pub struct AdminProposedEvent {
@@ -1199,6 +1259,7 @@ pub struct AdminProposedEvent {
     pub expiry_ledger: u32,
 }
 
+/// Emitted when a proposed admin accepts the handoff.
 #[contractevent]
 #[derive(Clone)]
 pub struct AdminAcceptedEvent {
@@ -1209,6 +1270,7 @@ pub struct AdminAcceptedEvent {
     pub sender: Address,
 }
 
+/// Emitted when the calling admin renounces admin rights.
 #[contractevent]
 #[derive(Clone)]
 pub struct AdminRevokedEvent {
@@ -1218,6 +1280,7 @@ pub struct AdminRevokedEvent {
     pub sender: Address,
 }
 
+/// Emitted when a governance parameter proposal is created.
 #[contractevent]
 #[derive(Clone)]
 pub struct GovProposalCreatedEvent {
@@ -1230,6 +1293,7 @@ pub struct GovProposalCreatedEvent {
     pub new_value: u64,
 }
 
+/// Emitted when a governance vote is cast for or against a proposal.
 #[contractevent]
 #[derive(Clone)]
 pub struct GovVoteEvent {
@@ -1242,6 +1306,8 @@ pub struct GovVoteEvent {
     pub support: bool,
 }
 
+/// Emitted when an accepted governance proposal applies its parameter
+/// change.
 #[contractevent]
 #[derive(Clone)]
 pub struct GovProposalExecutedEvent {
@@ -1253,6 +1319,8 @@ pub struct GovProposalExecutedEvent {
     pub new_value: u64,
 }
 
+/// Emitted when a governance proposal is vetoed during its time-lock
+/// window.
 #[contractevent]
 #[derive(Clone)]
 pub struct GovProposalVetoedEvent {
@@ -1262,6 +1330,7 @@ pub struct GovProposalVetoedEvent {
     pub proposal_id: u64,
 }
 
+/// Emitted when a proposer's governance deposit is escrowed.
 #[contractevent(topics = ["gov_deposit_escrowed"])]
 #[derive(Clone)]
 pub struct GovDepositEscrowedEvent {
@@ -1275,6 +1344,7 @@ pub struct GovDepositEscrowedEvent {
     pub amount: i128,
 }
 
+/// Emitted when a governance proposal closes in its terminal status.
 #[contractevent]
 #[derive(Clone)]
 pub struct GovProposalClosedEvent {
@@ -1285,6 +1355,8 @@ pub struct GovProposalClosedEvent {
     pub status: GovStatus,
 }
 
+/// Emitted when a proposer's governance deposit is refunded at
+/// proposal closure.
 #[contractevent(topics = ["gov_deposit_refunded"])]
 #[derive(Clone)]
 pub struct GovDepositRefundedEvent {
@@ -1299,6 +1371,7 @@ pub struct GovDepositRefundedEvent {
     pub status: GovStatus,
 }
 
+/// Emitted when an emergency action executes through the bypass path.
 #[contractevent]
 #[derive(Clone)]
 pub struct EmergencyBypassEvent {
@@ -1308,6 +1381,8 @@ pub struct EmergencyBypassEvent {
     pub action: Symbol,
 }
 
+/// Emitted when a registered analytics oracle's signed attestation
+/// verifies and is stored; carries the attested creator and ledger window.
 #[contractevent]
 #[derive(Clone)]
 pub struct AttestationVerifiedEvent {
@@ -1372,6 +1447,7 @@ pub struct OracleRotatedEvent {
     pub ledger: u32,
 }
 
+/// Emitted when a post is reported with the reporter's staked amount.
 #[contractevent]
 #[derive(Clone)]
 pub struct PostReportedEvent {
@@ -1384,6 +1460,7 @@ pub struct PostReportedEvent {
     pub stake_amount: i128,
 }
 
+/// Emitted when a reported post is removed by moderation.
 #[contractevent]
 #[derive(Clone)]
 pub struct PostRemovedByModerationEvent {
@@ -1395,6 +1472,7 @@ pub struct PostRemovedByModerationEvent {
     pub reporter: Address,
 }
 
+/// Emitted when a report is dismissed; `reason` labels the outcome.
 #[contractevent]
 #[derive(Clone)]
 pub struct ReportDismissedEvent {
@@ -1423,6 +1501,8 @@ pub struct PostEditedEvent {
     pub previous_hash: BytesN<32>,
 }
 
+/// Emitted when an author anchors an off-chain content hash to a
+/// post.
 #[contractevent]
 #[derive(Clone)]
 pub struct PostContentHashSetEvent {
@@ -1435,6 +1515,7 @@ pub struct PostContentHashSetEvent {
     pub content_hash: BytesN<32>,
 }
 
+/// Emitted when a moderation appeal is filed for a removed post.
 #[contractevent]
 #[derive(Clone)]
 pub struct AppealFiledEvent {
@@ -1446,6 +1527,7 @@ pub struct AppealFiledEvent {
     pub appellant: Address,
 }
 
+/// Emitted when a moderation appeal resolves, with the verdict.
 #[contractevent]
 #[derive(Clone)]
 pub struct AppealResolvedEvent {
@@ -1457,6 +1539,8 @@ pub struct AppealResolvedEvent {
     pub approved: bool,
 }
 
+/// Emitted when a governance appeal is filed with its stake and voting
+/// deadline.
 #[contractevent(topics = ["appeal_filed"])]
 #[derive(Clone)]
 pub struct GovAppealFiledEvent {
@@ -1471,6 +1555,7 @@ pub struct GovAppealFiledEvent {
     pub voting_ends_at: u64,
 }
 
+/// Emitted when a weighted governance appeal vote is cast.
 #[contractevent(topics = ["appeal_voted"])]
 #[derive(Clone)]
 pub struct GovAppealVotedEvent {
@@ -1484,6 +1569,8 @@ pub struct GovAppealVotedEvent {
     pub weight: i128,
 }
 
+/// Emitted when a governance appeal resolves, including vote tallies and
+/// any slashed amounts.
 #[contractevent(topics = ["appeal_resolved"])]
 #[derive(Clone)]
 pub struct GovAppealResolvedEvent {
@@ -2184,7 +2271,9 @@ impl LinkoraContract {
         .publish(&env);
     }
 
-        /// Public contract entry point.
+    /// Replace a user's credential root with `new_root`. The call must
+    /// carry an Ed25519 `signature` from the registered credential authority binding
+    /// the user to the new root; all-zero roots are rejected.
     pub fn update_credential_root(
         env: Env,
         user: Address,
@@ -2233,7 +2322,9 @@ impl LinkoraContract {
         .publish(&env);
     }
 
-        /// Public contract entry point.
+    /// Verify a Merkle proof that `leaf` is committed by the user's current
+    /// credential root, then record `nullifier` so the same proof cannot be replayed
+    /// within the epoch. Returns whether the proof verified.
     pub fn verify_credential(
         env: Env,
         user: Address,
@@ -3988,7 +4079,9 @@ impl LinkoraContract {
         );
     }
 
-        /// Public contract entry point.
+    /// Create a pool that additionally enforces a token gate: joining requires
+    /// holding at least `min_balance` of `gate_token`. Pass `None` to create the pool
+    /// without a gate.
     pub fn create_pool_with_gate(
         env: Env,
         admin: Address,
@@ -4144,7 +4237,8 @@ impl LinkoraContract {
         env.storage().persistent().get(&member_key).unwrap_or(false)
     }
 
-        /// Public contract entry point.
+    /// Deposit `amount` of the pool's token into `pool_id`, crediting
+    /// `depositor` as a member and increasing the pool's recorded balance.
     pub fn pool_deposit(
         env: Env,
         depositor: Address,
@@ -4941,7 +5035,8 @@ impl LinkoraContract {
 
     // ── Governance ────────────────────────────────────────────────────────────
 
-        /// Public contract entry point.
+    /// Initialize or re-tune governance: quorum, proposal time-lock, vote window,
+    /// quorum decay rate and quorum floor. Admin only.
     pub fn gov_init_config(
         env: Env,
         admin: Address,
@@ -5040,7 +5135,9 @@ impl LinkoraContract {
         }
     }
 
-        /// Public contract entry point.
+    /// Create a governance proposal changing `parameter` to `new_value` (or to
+    /// `new_address` for the parameters that take one), escrowing the configured
+    /// submission deposit when mandatory deposits are enabled. Returns the proposal id.
     pub fn gov_propose(
         env: Env,
         proposer: Address,
@@ -6062,7 +6159,8 @@ impl LinkoraContract {
         .publish(&env);
     }
 
-        /// Public contract entry point.
+    /// File a moderation report against `post_id`, staking `stake_amount` of
+    /// `token`; `reason_hash` binds the report to its off-chain reason.
     pub fn report_post(
         env: Env,
         reporter: Address,
@@ -6414,7 +6512,8 @@ impl LinkoraContract {
         keys
     }
 
-        /// Public contract entry point.
+    /// Moderator resolution of a pending report: records the verdict, updates
+    /// the reporter's reputation, and removes the post when the report is upheld.
     pub fn review_report(
         env: Env,
         moderator: Address,

@@ -1,0 +1,50 @@
+name: Contract Docs
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "packages/contracts/**"
+      - "docs/CONTRACT_API.md"
+      - "packages/codegen/generate-contract-docs.ts"
+      - "packages/codegen/package.json"
+      - ".github/workflows/contract-docs.yml"
+  pull_request:
+    paths:
+      - "packages/contracts/**"
+      - "docs/CONTRACT_API.md"
+      - "packages/codegen/generate-contract-docs.ts"
+      - "packages/codegen/package.json"
+      - ".github/workflows/contract-docs.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  contract-reference:
+    name: Verify generated CONTRACT_API reference
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Node version is pinned in .node-version (single source of truth
+          # across CI, setup.sh, and package.json engines fields).
+          node-version-file: ".node-version"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The generator parses the Rust sources directly, so no cargo build is
+      # required — the check runs in seconds even on a full contracts change.
+      - name: Fail on undocumented public signatures, then compare reference
+        run: pnpm contract-docs:check
