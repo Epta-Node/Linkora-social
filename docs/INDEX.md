@@ -21,7 +21,7 @@ This is the master table of contents for all Linkora developer documentation.
 
 | Document                                                     | Description                                               |
 | ------------------------------------------------------------ | --------------------------------------------------------- |
-| [Contract API Reference](./CONTRACT_API.md)                  | Full function reference, storage layout, event schema     |
+| [Contract API Reference](./CONTRACT_API.md)                  | Generated function/event reference, storage layout, error codes |
 | [Governance Guide](./GOVERNANCE.md)                          | On-chain governance: proposals, voting, quorum, execution |
 | [Contract Archival ADR](./adr/ADR-002-tombstone-archival.md) | Tombstone lifecycle, cleanup permissions, rent policy     |
 

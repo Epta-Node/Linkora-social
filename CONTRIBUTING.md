@@ -710,7 +710,7 @@ Add unit tests beside the contract implementation (the existing crate uses `src/
 - Use the Soroban SDK types and storage APIs already established in the target contract; avoid introducing custom serialization or ad-hoc storage keys without a compatibility reason.
 - Make arithmetic checked and explicit. Define token units and precision, avoid lossy integer conversions, and test overflow, underflow, zero, and maximum supported values.
 - Emit stable, structured events for state transitions. Include enough identifiers for the indexer to reconstruct the change, but never put secrets or private message contents in events.
-- Preserve existing contract interfaces and storage layouts unless the issue explicitly requires a migration. Explain any breaking change and update SDK bindings and API/event documentation in the same PR.
+- Preserve existing contract interfaces and storage layouts unless the issue explicitly requires a migration. Explain any breaking change and update SDK bindings and API/event documentation in the same PR, regenerating the contract reference with `pnpm contract-docs`.
 - Treat all cross-contract calls and external values as untrusted. Check returned results and ensure a failed call cannot leave partially updated state.
 - Prefer deterministic behavior. Do not depend on wall-clock time, random values, or network state unless the contract design explicitly requires it and the dependency is testable.
 - Add a focused regression test for every reported bug and keep tests independent of live RPC endpoints.
@@ -733,6 +733,24 @@ and a storage layout revision (see [Contract Version Metadata](./docs/CONTRACT_A
   the migration path (a migration entry point such as `migrate_follow_graph`, or a fresh
   deployment).
 - Never decrease or reuse a revision number.
+
+### Contract reference generation
+
+The function and event reference in [`docs/CONTRACT_API.md`](./docs/CONTRACT_API.md) is generated from the Rust doc comments in `packages/contracts` by `packages/codegen/generate-contract-docs.ts` — it is not hand-maintained.
+
+```bash
+pnpm contract-docs          # regenerate the reference from the contract sources
+pnpm contract-docs:check    # what CI runs: fail if the committed file is stale
+```
+
+The rules that keep the reference from drifting:
+
+- **Every public contract entry point and every `#[contractevent]` declaration must carry a `///` doc comment.** Generation fails with the exact list of undocumented items (`crate: function \`name\`` / `crate: event \`Name\``), so an undocumented public signature cannot reach the reference — or CI — silently.
+- The generator reads `<crate>/src/lib.rs` directly; it does not build the workspace, so regeneration is fast and works without cargo. Contract crates are discovered the same way the TypeScript codegen discovers them: workspace members whose `crate-type` includes `cdylib`.
+- Rendered per crate: the `//!` module documentation as the introduction, every `pub fn` inside a contract `impl` with its full signature and doc comment, and an event table with doc comment, payload fields, and the fields marked `#[topic]`.
+- The output is written between two HTML markers in `docs/CONTRACT_API.md` (`generated-contract-reference-begin` / `-end`). Everything outside the markers — storage layout, version metadata, error codes, the HTTP authentication sections — remains hand-written. Do not edit content between the markers; document the contract source and regenerate.
+- CI (`.github/workflows/contract-docs.yml`) runs `pnpm contract-docs:check` on every pull request touching `packages/contracts/**`, `docs/CONTRACT_API.md`, or the generator itself.
+- The storage-layout and error-code tables are guarded separately: the error table is enforced by `src/tests/error_codes.rs`, and the `StorageKey` inventory follows `src/lib.rs` — update both together when keys change.
 
 ### Property-based and fuzz testing
 

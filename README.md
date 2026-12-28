@@ -147,7 +147,7 @@ The complete, organized documentation index lives at [`docs/INDEX.md`](./docs/IN
 | [Contributor Onboarding](./docs/ONBOARDING.md)                       | Fresh Ubuntu 22.04 to running stack, common errors, architecture map  |
 | [Documentation Index](./docs/INDEX.md)                               | Master table of contents for all developer docs                       |
 | [Monorepo Developer Guide](./docs/MONOREPO_GUIDE.md)                 | pnpm workspace structure, dependency management, and filter commands  |
-| [Contract API Reference](./docs/CONTRACT_API.md)                     | Full function reference, storage layout, and event schema             |
+| [Contract API Reference](./docs/CONTRACT_API.md)                     | Generated function/event reference, storage layout, error codes        |
 | [Governance Guide](./docs/GOVERNANCE.md)                             | On-chain governance: proposals, voting, quorum, and execution         |
 | [SDK Reference](./docs/SDK_REFERENCE.md)                             | Typed TypeScript client, transaction queue, and event API             |
 | [SDK Quickstart](./docs/sdk/QUICKSTART.md)                           | Initialize the client and call profile, post, follow, and tip methods |

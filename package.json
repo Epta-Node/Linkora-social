@@ -12,6 +12,8 @@
     "test:integration": "pnpm --filter contracts test:integration",
     "codegen": "pnpm build:contracts && pnpm --filter @linkora/codegen generate",
     "codegen:check": "pnpm build:contracts && pnpm --filter @linkora/codegen check",
+    "contract-docs": "pnpm --filter @linkora/codegen docs",
+    "contract-docs:check": "pnpm --filter @linkora/codegen docs:check",
     "typecheck": "turbo run typecheck",
     "format": "turbo run format",
     "prepare": "husky",

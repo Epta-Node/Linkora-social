@@ -83,6 +83,7 @@ pub enum VestingError {
 
 // ── Events ────────────────────────────────────────────────────────────────────
 
+/// Emitted when a vesting schedule is created for a beneficiary.
 #[contractevent(topics = ["vest_created"])]
 #[derive(Clone)]
 pub struct VestCreatedEvent {
@@ -99,6 +100,8 @@ pub struct VestCreatedEvent {
     pub duration_seconds: u64,
 }
 
+/// Emitted when a beneficiary claims vested tokens; `total_claimed` is
+/// the cumulative amount claimed across the vest.
 #[contractevent(topics = ["tokens_claimed"])]
 #[derive(Clone)]
 pub struct TokensClaimedEvent {
@@ -112,6 +115,8 @@ pub struct TokensClaimedEvent {
     pub total_claimed: i128,
 }
 
+/// Emitted when an admin revokes a vest: `returned_amount` goes back to
+/// the admin and `vested_amount` to the beneficiary.
 #[contractevent(topics = ["vest_revoked"])]
 #[derive(Clone)]
 pub struct VestRevokedEvent {
