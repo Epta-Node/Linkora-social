@@ -1,0 +1,44 @@
+name: Pre-commit Hook Self-test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".husky/pre-commit"
+      - "package.json"
+      - "tests/hooks/**"
+      - ".prettierrc"
+  pull_request:
+    paths:
+      - ".husky/pre-commit"
+      - "package.json"
+      - "tests/hooks/**"
+      - ".prettierrc"
+
+jobs:
+  hook-self-test:
+    name: Verify pre-commit hook covers staged files only
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+
+      - name: Setup Rust toolchain (rustfmt)
+        uses: dtolnay/rust-toolchain@stable
+
+      # The self-test prefers binaries from node_modules/.bin; install the
+      # exact versions pinned in package.json so CI exercises the same
+      # formatter/lint-staged behaviour contributors get locally after
+      # `pnpm install`.
+      - name: Install pinned hook toolchain
+        run: npm install --no-save --no-audit --no-fund prettier@3.8.3 lint-staged@15.2.10
+
+      - name: Run hook self-test
+        run: bash tests/hooks/test-pre-commit.sh
