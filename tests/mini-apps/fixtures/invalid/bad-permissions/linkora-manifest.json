@@ -1,0 +1,6 @@
+{
+  "name": "Bad Permission App",
+  "version": "2.0.0",
+  "entryPoint": "https://example.com/index.html",
+  "permissions": ["wallet.getAddress", "wallet.signTransaction"]
+}

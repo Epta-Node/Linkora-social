@@ -1,0 +1,8 @@
+{
+  "name": "Extra Field App",
+  "version": "1.0.0",
+  "entryPoint": "https://example.com/index.html",
+  "permissions": ["profile.read"],
+  "entry": "index.html",
+  "minSdkVersion": "1.0.0"
+}

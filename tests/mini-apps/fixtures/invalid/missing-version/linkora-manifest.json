@@ -1,0 +1,5 @@
+{
+  "name": "Missing Version App",
+  "entryPoint": "https://example.com/app/index.html",
+  "permissions": ["wallet.read"]
+}

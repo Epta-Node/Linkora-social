@@ -1,0 +1,8 @@
+{
+  "name": "Valid Test App",
+  "version": "1.0.0",
+  "description": "A well-formed manifest used in validator tests.",
+  "entryPoint": "https://example.com/app/index.html",
+  "icon": "https://example.com/app/icon.png",
+  "permissions": ["wallet.read", "profile.read"]
+}

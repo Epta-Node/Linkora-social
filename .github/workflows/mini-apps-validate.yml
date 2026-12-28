@@ -1,0 +1,37 @@
+name: Mini-App Manifest Validation
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "examples/mini-apps/**/linkora-manifest.json"
+      - "docs/mini-apps/manifest.schema.json"
+      - "scripts/validate-manifests.sh"
+      - "tests/mini-apps/**"
+  pull_request:
+    paths:
+      - "examples/mini-apps/**/linkora-manifest.json"
+      - "docs/mini-apps/manifest.schema.json"
+      - "scripts/validate-manifests.sh"
+      - "tests/mini-apps/**"
+
+jobs:
+  validate-manifests:
+    name: Validate mini-app manifests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+
+      - name: Run manifest validation test suite
+        run: bash tests/mini-apps/test-manifest-validation.sh
+
+      - name: Validate example app manifests
+        run: bash scripts/validate-manifests.sh examples/mini-apps

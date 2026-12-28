@@ -2,10 +2,6 @@
   "name": "Creator Token",
   "version": "1.0.0",
   "description": "View a creator token balance and tip with the creator token.",
-  "entry": "index.html",
-  "permissions": ["profile.get", "wallet.getAddress", "wallet.signTransaction"],
-  "author": "Linkora Contributors",
-  "homepage": "https://github.com/Epta-Node/Linkora-social",
-  "categories": ["creator", "payments"],
-  "minSdkVersion": "1.0.0"
+  "entryPoint": "index.html",
+  "permissions": ["profile.read", "wallet.read", "wallet.sign"]
 }
