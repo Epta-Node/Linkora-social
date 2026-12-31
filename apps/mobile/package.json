@@ -27,7 +27,7 @@
     "jest-expo": "~57.0.2",
     "react-test-renderer": "19.2.3",
     "ts-jest": "^29.4.12",
-    "typescript": "~6.0.3"
+    "typescript": "~7.1.2"
   },
   "dependencies": {
     "@expo/metro-runtime": "~57.0.7",
